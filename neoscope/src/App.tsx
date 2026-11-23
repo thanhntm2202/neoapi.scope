@@ -163,6 +163,10 @@ export function App() {
   }, [loadBootstrap]);
 
   useEffect(() => {
+    if (boot?.settings?.mode === 'LIVE') setAutoRefresh(true);
+  }, [boot?.settings?.mode]);
+
+  useEffect(() => {
     if (!boot) return;
     let cancelled = false;
     const ds = boot?.settings?.dataset_mode || dataset || '';
@@ -308,12 +312,13 @@ export function App() {
     }
   }, [dataset, loadBootstrap]);
 
-  // Optional 5s auto-refresh for LIVE mode
+  // LIVE: đồng bộ RAW → curated → phân tích rồi làm mới dashboard mỗi 5 giây
   useEffect(() => {
     if (!autoRefresh || boot?.settings?.mode !== 'LIVE') return;
     const timer = window.setInterval(async () => {
       try {
         const qs = dataset ? `?dataset=${encodeURIComponent(dataset)}` : '';
+        await fetch(`/api/live-sync${qs}`, { method: 'POST' }).catch(() => {});
         const res = await fetch(`/api/live-status${qs}`);
         if (res.ok) {
           const data = await res.json();
@@ -948,7 +953,7 @@ export function App() {
                     checked={autoRefresh}
                     onChange={(e) => setAutoRefresh(e.target.checked)}
                   />
-                  <span>Tự làm mới mỗi 5s (LIVE)</span>
+                  <span>Tự đồng bộ &amp; làm mới mỗi 5s (LIVE)</span>
                 </label>
               )}
             </div>

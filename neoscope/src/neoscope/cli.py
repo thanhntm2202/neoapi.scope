@@ -88,6 +88,31 @@ def cmd_analyze(args) -> None:
     logger.info("Resilience: {} episode", len(resilience))
 
 
+def cmd_live_sync(args) -> None:
+    """Đồng bộ capture LIVE đang chạy: RAW mới → curated → LHS/cảnh báo.
+
+    Chỉ xử lý capture live mới nhất có ít nhất một stockInfo. Capture này có thể
+    chưa có manifest vì recorder vẫn đang chạy; dữ liệu chỉ được xem là capture
+    trung gian, không thay manifest/không đánh dấu là phiên đã hoàn tất.
+    """
+    settings = load_settings(args.config)
+    if settings.mode != "LIVE":
+        raise RuntimeError("`neoscope live-sync` chỉ dùng khi NEOSCOPE_MODE=LIVE.")
+
+    from .data.pipeline import process_session
+    from .data.store import list_session_dirs, read_raw
+
+    dirs = list_session_dirs(settings.data_path(), mode=settings.dataset_mode)
+    candidates = [d for d in dirs if next(read_raw(d, "stockInfo"), None) is not None]
+    if not candidates:
+        raise RuntimeError("Chưa có capture LIVE chứa stockInfo để đồng bộ.")
+
+    latest = candidates[-1]
+    out = process_session(settings, latest, force=True)
+    cmd_analyze(args)
+    logger.info("LIVE-SYNC xong: {}", out.name)
+
+
 def cmd_validate(args) -> None:
     from .analytics import validation as V
     from .analytics.calibration import run_walk_forward
@@ -181,7 +206,10 @@ def cmd_record(args) -> None:
     session_dir = _new_live_capture_dir(settings)
     if settings.provider == "NEO":
         from .neo_api.ws import NeoMarketWS
-        asyncio.run(NeoMarketWS(settings, session_dir).run())
+        try:
+            asyncio.run(NeoMarketWS(settings, session_dir).run())
+        except KeyboardInterrupt:
+            logger.info("Đã dừng ghi NEO theo yêu cầu.")
     else:
         from .ssi_api.ws import SsiMarketWS
         SsiMarketWS(settings, session_dir).run()
@@ -279,6 +307,8 @@ def main() -> None:
     p = sub.add_parser("process", help="RAW → curated")
     p.add_argument("--force", action="store_true")
     p.set_defaults(fn=cmd_process)
+    p = sub.add_parser("live-sync", help="đồng bộ capture LIVE mới nhất: process + analyze")
+    p.set_defaults(fn=cmd_live_sync)
     p = sub.add_parser("analyze", help="LHS + cảnh báo + resilience")
     p.set_defaults(fn=cmd_analyze)
     p = sub.add_parser("validate", help="walk-forward + kiểm chứng")

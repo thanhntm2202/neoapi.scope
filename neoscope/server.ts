@@ -1,5 +1,6 @@
 import express from 'express';
 import fs from 'fs';
+import { spawn } from 'node:child_process';
 import path from 'path';
 import { marked } from 'marked';
 import {
@@ -67,6 +68,50 @@ const ALLOWED_DOCS = new Set([
   'references.md',
 ]);
 
+let liveSyncRunning = false;
+
+function resolvePythonExecutable(): string {
+  const configured = process.env.PYTHON_PATH?.trim();
+  if (configured) return configured;
+  const windowsVenv = path.join(REPO_ROOT, '..', '.venv', 'Scripts', 'python.exe');
+  if (process.platform === 'win32' && fs.existsSync(windowsVenv)) return windowsVenv;
+  const unixVenv = path.join(REPO_ROOT, '..', '.venv', 'bin', 'python');
+  if (fs.existsSync(unixVenv)) return unixVenv;
+  return process.platform === 'win32' ? 'python.exe' : 'python3';
+}
+
+async function runLiveSync(provider: 'SSI' | 'NEO'): Promise<{ ok: boolean; output: string; error?: string }> {
+  if (liveSyncRunning) return { ok: false, output: '', error: 'LIVE-SYNC đang chạy; bỏ qua lượt trùng.' };
+  liveSyncRunning = true;
+  const python = resolvePythonExecutable();
+  return await new Promise((resolve) => {
+    const child = spawn(python, ['-m', 'neoscope.cli', '--mode', 'LIVE', 'live-sync'], {
+      cwd: REPO_ROOT,
+      env: { ...process.env, NEOSCOPE_MODE: 'LIVE', NEOSCOPE_PROVIDER: provider },
+      windowsHide: true,
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => { stdout += chunk.toString(); });
+    child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
+    const timer = setTimeout(() => {
+      child.kill('SIGTERM');
+      resolve({ ok: false, output: stdout, error: 'LIVE-SYNC quá thời gian 120 giây.' });
+    }, 120_000);
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      liveSyncRunning = false;
+      if (code === 0) resolve({ ok: true, output: stdout });
+      else resolve({ ok: false, output: stdout, error: stderr.trim() || `LIVE-SYNC thoát mã ${code}.` });
+    });
+    child.on('error', (error) => {
+      clearTimeout(timer);
+      liveSyncRunning = false;
+      resolve({ ok: false, output: stdout, error: error.message });
+    });
+  });
+}
+
 async function createServer() {
   const app = express();
   app.use(express.json({ limit: '2mb' }));
@@ -89,6 +134,29 @@ async function createServer() {
       dataset_mode: settings.dataset_mode,
       liveStatus: readLiveStatus(settings.provider),
     });
+  });
+
+  app.post('/api/live-sync', async (req, res) => {
+    try {
+      const dataset = req.query.dataset ? String(req.query.dataset) : undefined;
+      const settings = loadSettings(dataset);
+      if (settings.mode !== 'LIVE') {
+        return res.status(400).json({ ok: false, error: 'LIVE-SYNC chỉ dùng với dữ liệu LIVE.' });
+      }
+      const provider = settings.provider;
+      if (provider !== 'SSI' && provider !== 'NEO') {
+        return res.status(400).json({ ok: false, error: 'Provider LIVE không hợp lệ.' });
+      }
+      dataCache.clear();
+      const result = await runLiveSync(provider);
+      if (!result.ok) {
+        return res.status(409).json(result);
+      }
+      dataCache.clear();
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: err?.message || 'LIVE-SYNC thất bại.' });
+    }
   });
 
   app.get('/api/provider/status', (req, res) => {

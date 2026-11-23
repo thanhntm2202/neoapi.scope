@@ -11,11 +11,11 @@ import { loadSettings } from './config.ts';
 test('testNeoApiConnection fails gracefully without credentials and succeeds on mocked JWT response', async () => {
   const prevUser = process.env.NEO_USERNAME;
   const prevPass = process.env.NEO_PASSWORD;
+  const s = loadSettings();
   delete process.env.NEO_USERNAME;
   delete process.env.NEO_PASSWORD;
 
   try {
-    const s = loadSettings();
     const missingRes = await testNeoApiConnection(s);
     assert.equal(missingRes.ok, false);
     assert.equal(missingRes.stage, 'CREDENTIALS');

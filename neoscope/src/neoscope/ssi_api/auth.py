@@ -13,7 +13,6 @@ def sdk_config(settings: Settings):
 
     cfg = settings.ssi_api
     return Config(
-        client_id=env_secret("SSI_CLIENT_ID"),
         api_key=env_secret("SSI_API_KEY"),
         api_secret=env_secret("SSI_API_SECRET"),
         api_url=str(cfg.api_url),

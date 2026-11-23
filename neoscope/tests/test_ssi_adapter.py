@@ -354,7 +354,7 @@ def test_recorder_uses_only_market_data_stream_and_closes_capture(
         Auth=FakeAuth, Stream=FakeStream,
         Config=lambda **kwargs: SimpleNamespace(**kwargs),
     ))
-    monkeypatch.setenv("SSI_CLIENT_ID", "client-test")
+    monkeypatch.delenv("SSI_CLIENT_ID", raising=False)
     monkeypatch.setenv("SSI_API_KEY", "key-test")
     monkeypatch.setenv("SSI_API_SECRET", "secret-test")
     monkeypatch.setenv("SSI_OTP", otp)

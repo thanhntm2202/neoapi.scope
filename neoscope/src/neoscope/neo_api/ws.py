@@ -145,22 +145,24 @@ class NeoMarketWS:
             except NotImplementedError:
                 pass
         self._write_status("starting")
-        while not self._stop.is_set():
-            try:
-                await self._run_once()
-                backoff = 1.0
-            except asyncio.CancelledError:
-                break
-            except Exception as e:  # noqa: BLE001 — chủ đích: mọi lỗi kết nối đều retry
-                if self._stop.is_set():
-                    break
-                logger.warning("NEO WS đứt ({}: {}) — tái kết nối sau {:.0f}s", type(e).__name__, e, backoff)
-                self._write_status("reconnecting", f"{type(e).__name__}")
+        try:
+            while not self._stop.is_set():
                 try:
-                    await asyncio.wait_for(self._stop.wait(), timeout=backoff)
-                except asyncio.TimeoutError:
-                    pass
-                backoff = min(backoff * 2, 60.0)
-        self.writer.close()
-        self._write_status("stopped", self._stop_detail)
-        logger.info("NEO WS: dừng ghi, {} thông điệp", self._msg_count)
+                    await self._run_once()
+                    backoff = 1.0
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:  # noqa: BLE001 — chủ đích: mọi lỗi kết nối đều retry
+                    if self._stop.is_set():
+                        break
+                    logger.warning("NEO WS đứt ({}: {}) — tái kết nối sau {:.0f}s", type(e).__name__, e, backoff)
+                    self._write_status("reconnecting", f"{type(e).__name__}: {e}")
+                    try:
+                        await asyncio.wait_for(self._stop.wait(), timeout=backoff)
+                    except asyncio.TimeoutError:
+                        pass
+                    backoff = min(backoff * 2, 60.0)
+        finally:
+            self.writer.close()
+            self._write_status("stopped", self._stop_detail)
+            logger.info("NEO WS: dừng ghi, {} thông điệp", self._msg_count)

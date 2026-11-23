@@ -76,7 +76,6 @@ class SsiTokenManager:
 
     def _request_token(self) -> SsiToken:
         payload = {
-            "clientId": env_secret("SSI_CLIENT_ID"),
             "apiKey": env_secret("SSI_API_KEY"),
             "apiSecret": env_secret("SSI_API_SECRET"),
         }
