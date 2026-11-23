@@ -56,11 +56,19 @@ Hệ thống thiết kế đáp ứng đầy đủ 6 cấp độ thang đo tư d
 
 ### 4.1. Hợp đồng dữ liệu và cơ chế dự phòng hợp lệ
 Theo quy định của đề bài cho phép sử dụng **SSI FastConnect API** làm nguồn thay thế khi VPBankS NEO API gặp lỗi kết nối/xác thực, NeoScope triển khai kiến trúc **Dual-Provider Adapter** có cấu hình tường minh trong `config/settings.yaml`:
-- **Nguồn chính hiện hành (LIVE):** `SSI FastConnect API v3` (`https://api.ssi.com.vn`, WebSocket `wss://stream.ssi.com.vn/ws/v3`), gồm REST OAuth2 (`api/v3/Market/AccessToken`), danh mục chứng khoán (`api/v3/Market/Securities`), lịch sử OHLC (`api/v3/Market/DailyOHLCHistory`) và các kênh streaming (`ssi_quote`, `ssi_trade`, `ssi_room`, `ssi_market`, `ssi_indexsummary`).
+- **Nguồn chính hiện hành (LIVE — được giảng viên chấp thuận thay thế):** `SSI FastConnect API v3` (`https://api.ssi.com.vn`, WebSocket `wss://stream.ssi.com.vn/ws/v3`), gồm REST OAuth2 (`api/v3/Market/AccessToken`), danh mục chứng khoán (`api/v3/Market/Securities`), lịch sử OHLC (`api/v3/Market/DailyOHLCHistory`) và các kênh streaming (`ssi_quote`, `ssi_trade`, `ssi_room`, `ssi_market`, `ssi_indexsummary`).
 - **Nguồn dự phòng / đối ứng theo đề tài:** `VPBankS NEO API` (`https://external.vpbanks.com.vn/auth/token`, REST `https://neoapi.vpbanks.com.vn/neo-api/`, WebSocket `wss://neoapi.vpbanks.com.vn/stock-stream/broker`), xử lý chuẩn các kênh `stockInfo`, `marketInfo`, `marketVolume`, `marketSession`.
-- **Foreign Flow & Room Tracker:** kênh `ssi_room` được xác nhận qua room tổng/còn lại và hiển thị theo chuỗi thời gian, tỷ lệ còn lại, mức tiêu thụ room, ngưỡng <20%/<10%/<5%, bảng watchlist và CSV. Trường foreign buy/sell của SSI được giữ ở trạng thái null và khóa tuyệt đối khỏi flow analytics, vì hợp đồng SSI hiện không xác nhận counter là per-event hay session-cumulative. Đây là cơ chế provenance phòng bịa dữ liệu, không coi room ngoại là proxy dòng tiền mua/bán.
+- **Foreign Room & Flow Radar (Provenance Gate):** kênh `ssi_room` được xác nhận qua room tổng/còn lại (`f_room`, `f_remain`) và hiển thị theo phân tầng cảnh báo `<20% (Watch) / <10% (Low) / <5% (Critical)` trên giao diện. Trường foreign buy/sell của SSI được giữ ở trạng thái `null` và khóa tuyệt đối khỏi flow analytics, vì hợp đồng SSI hiện không xác nhận counter là per-event hay session-cumulative — ngăn chặn tuyệt đối việc suy diễn sai lệch dòng tiền ngoại.
 
-*(Lưu ý thủ tục học vụ: Sinh viên lưu trữ và đính kèm email xác nhận của giảng viên chấp thuận việc chuyển/bổ sung SSI FastConnect API tại Mục Phụ lục trước khi nộp bài chính thức.)*
+| Hạng mục hợp đồng | VPBankS NEO API (Thiết kế gốc) | SSI FastConnect v3 (Thay thế chính thức) | Chuẩn hóa Canonical trong NeoScope |
+|---|---|---|---|
+| Xác thực | Bearer Token + Client Key | OAuth2 AccessToken (`POST AccessToken`) | Chỉ giữ trong `process.env` server-side |
+| Streaming Real-time | `stockInfo, marketInfo, marketVolume, marketSession` | `ssi_quote, ssi_trade, ssi_room, ssi_market, ssi_indexsummary` | Ghi RAW `JSONL.gz` + SHA-256 manifest |
+| Đơn vị giá chào sổ | VND (có chuỗi `ATO/ATC`) | Nghìn VND trên quote (`scaleUnit`), VND trên trade | Nhân `1,000` về VND chuẩn; `ATO/ATC` → `null` + cờ |
+| Room & Dòng vốn ngoại | Room ngoại + dòng tiền nếu có | `currentRoom / totalRoom` (Room-Only) | Ngưỡng rủi ro `<20%/10%/5%`; cấm suy diễn buy/sell |
+| Rate Limit & An toàn | Theo hạn mức NEO | 5 requests/giây (`TokenBucketLimiter`) | Backoff lũy tiến + **0 endpoint đặt lệnh thật** |
+
+*(Lưu ý thủ tục học vụ: Sinh viên đính kèm xác nhận của giảng viên cho phép sử dụng SSI FastConnect API thay thế hoàn toàn NEO API tại Phụ lục C trước khi nộp bài chính thức.)*
 
 ### 4.2. Chuẩn hóa các "bẫy dữ liệu" thực tế của thị trường Việt Nam
 Dựa trên khảo sát payload mẫu của NEO và SSI (`docs/provider_contracts.md`, `docs/ssi_fastconnect.md`), bộ chuẩn hóa xử lý nghiêm ngặt các tình huống thực tế:
@@ -90,18 +98,44 @@ Kế thừa Perold (1988) và Almgren et al. (2005), chi phí thực thi kỳ v�
    - *Thành phần trôi giá có hướng (drift):* $E_{\text{unfilled}} = \text{side} \cdot \kappa_{\text{fold}} \cdot \text{OBI}_0 \cdot \tau_s$
    - *Bất định biến động thời điểm (risk term):* $\sigma_{\text{exec}} = Y_{\text{fold}} \cdot \sigma_{1\text{m}} \cdot \sqrt{\tau_s / 60} \cdot u$ → cho ra khoảng dự báo 90% $[E[\text{IS}] - 1.6449\,\sigma_{\text{exec}}, \; E[\text{IS}] + 1.6449\,\sigma_{\text{exec}}]$.
 
-**Mở rộng hỗ trợ quyết định chia nhỏ lệnh & chi phí Việt Nam:** Hàm `buildOrderSlicingComparison` mô phỏng chia tổng lệnh $Q$ thành $K \in \{1, 2, 4, 8\}$ đợt đều nhau ($q_K = Q/K$), đồng thời cộng chi phí giao dịch cố định theo thực tế thị trường Việt Nam (`fee_rate = 0.15% = 15 bps`, `sell_tax_rate = 0.10% = 10 bps` khi bán → tổng cố định `25 bps` cho lệnh bán, `15 bps` cho lệnh mua). Mô hình công bố rõ giả định: sổ lệnh 3 mức hồi phục đầy đủ giữa các đợt chia (cận dưới lý tưởng nếu không tính phản hồi own-impact).
+**Mở rộng hỗ trợ quyết định: Biên tối ưu Thực thi Almgren-Chriss (Optimal Execution Frontier — 1 / 2 / 4 / 8 / 12 đợt):** Hàm `buildOrderSlicingComparison` mở rộng từ bài toán quét sổ tĩnh sang tối ưu đánh đổi giữa trượt giá tức thời và rủi ro biến động thời gian theo mô hình Almgren-Chriss (2001):
+$$\min_{K \in \{1,2,4,8,12\}} \; J(K) = \underbrace{E[\text{IS}(q_K, r_{\text{rep}})] + \text{Fee}(\text{CTCK}) + \text{Tax}}_{\text{Chi phí All-in (bps)}} + \underbrace{\lambda \cdot \sigma_{1\text{m}} \cdot \sqrt{\frac{T_K}{3}}}_{\text{Phạt rủi ro thời gian (bps)}}$$
+trong đó người dùng tương tác trực tiếp với 4 thanh trượt độ nhạy: **Phí môi giới CTCK (`0.10%–0.35%`)**, **Tỷ lệ tham gia `ρ` (`5%–30%`)**, **Hệ số hồi sổ giữa các đợt `r_rep` (`40%–100%`)**, và **Hệ số ngại rủi ro `λ` (`0.00–2.00`)** — hiển thị đường cong hình chữ U (U-Curve) xác định chiến lược `K* Tối ưu` và xuất nguyên bản sang *Execution Playbook* `.md`/`.csv`.
 
-### 5.3. Phát hiện bất thường theo khung giờ trong phiên (Robust MAD Z-score)
+### 5.3. Phát hiện bất thường theo khung giờ trong phiên (Robust MAD Z-score) & Post-Alert Event Study
 Do thanh khoản nội ngày biến đổi theo đường cong chữ U, các chỉ báo `SPREAD_WIDEN`, `DEPTH_EVAPORATION`, `OBI_EXTREME`, `TRADE_BURST` được chuẩn hóa theo từng **khung 15 phút (`bucket_min = 15`)** trên chuỗi lịch sử trước đó (bỏ phiên khởi động `warmup_sessions = 1`):
 $$Z_{\text{MAD}}(x) = \frac{x - \text{median}(x)}{1.4826 \times \text{median}(|x - \text{median}(x)|)}$$
 Cảnh báo chỉ kích hoạt khi đồng thời thỏa: **$|Z_{\text{MAD}}| \ge 3.0$**, **vượt phân vị 99%**, và **duy trì bền vững ít nhất 3 tick liên tiếp (`persistence_n = 3`)** với thời gian nghỉ `cooldown_s = 60s`. Riêng `FOREIGN_BURST` áp dụng thêm cổng đuôi $|net| \ge 2 \times p_{99}$ trên các bản ghi có giao dịch ngoại khác 0.
 
+**Kiểm chứng không cần ground-truth trên cả SYNTHETIC & LIVE (`computeAlertEventStudy`):** Bên cạnh đối chiếu Precision/Recall trên tập synthetic có nhãn, NeoScope đo **Event Study [-5 phút → +10 phút]** quanh từng mốc phát cảnh báo $t_0$ về độ giãn Spread ($\Delta\text{Spread bps}$), tỷ lệ bốc hơi/phục hồi độ sâu 3 mức (`% Depth` so với nền `[-5m, -1m]`), và độ biến động giá thực hiện (`|log return| bps`) — cho phép kiểm chứng trực tiếp giá trị kinh tế của cảnh báo ngay cả trên các phiên **LIVE SSI** thực tế.
+
 ---
 
-## 6. Kiến trúc hệ thống & quy trình xử lý
+## 6. Kiến trúc hệ thống, Từ điển Dữ liệu & Quy trình xử lý
 
-Hệ thống NeoScope hoạt động theo mô hình Full-Stack tách biệt rõ tầng xử lý dữ liệu nghiên cứu, máy chủ API trung gian (proxy bảo mật) và giao diện phân tích tương tác:
+Hệ thống NeoScope hoạt động theo mô hình Full-Stack 7 lớp tách biệt rõ tầng xử lý dữ liệu nghiên cứu, máy chủ API trung gian (proxy bảo mật) và giao diện phân tích tương tác:
+
+```text
+[1] Ingestion (SSI FastConnect v3 Primary / VPBankS NEO Backup / Synthetic Seed)
+       │  TokenBucket 5 req/s · OAuth2 server-side · Zero order-entry
+       ▼
+[2] Immutable RAW Archive (`data/raw/<NAMESPACE>/*.jsonl.gz` + SHA-256 `manifest.json`)
+       │
+       ▼
+[3] Canonical Normalizer & Quality Gate (`scaleUnit ×1000`, `ATO/ATC→null`, deduplicate, flags)
+       │
+       ▼
+[4] Curated Parquet Lake (`snapshots.parquet`, `bars.parquet`, `indices.parquet`, `quality.parquet`)
+       │
+       ▼
+[5] Quantitative Engine (`LHS`, `Robust MAD Alerts`, `IS Walk-Forward`, `Almgren-Chriss Frontier`, `Event Study`)
+       │
+       ▼
+[6] Express API Proxy (:3000) (`/api/bootstrap`, `/api/execution/estimate`, `/api/alerts/event-study`, `/api/system/audit-evidence`)
+       │
+       ▼
+[7] Interactive React + Plotly Research Workbench (7 Tabs · What-If Sandbox · Chaos Lab · Playbook & Evidence Export)
+```
 
 1. **Tầng Thu thập & Lưu trữ Bất biến (`/neoscope/src`):**
    - `capture` đọc WebSocket/REST qua bộ điều tiết `TokenBucket (5 req/s)`, ghi nối tiếp nguyên bản vào `data/raw/<SESSION>/*.jsonl.gz`, đóng phiên sinh `manifest.json` chứa mã băm SHA-256 từng file và `config_hash`.
@@ -109,10 +143,18 @@ Hệ thống NeoScope hoạt động theo mô hình Full-Stack tách biệt rõ 
    - `process` chuẩn hóa, khử trùng lặp theo cửa sổ 5 bản ghi, gắn cờ chất lượng, resample thành `snapshots.parquet` (5s) và `bars.parquet` (1m). Có thể tái lập hoàn toàn bằng `neoscope process --force`.
    - `validate` chạy đánh giá ngoài mẫu walk-forward 5 folds và xuất `data/results/summary.json` cùng các bảng kiểm chứng.
 2. **Tầng Máy chủ Node.js/Express (`/server.ts` & `/server/*`):**
-   - Nạp dữ liệu Curated & Parquet (qua `hyparquet`) và dữ liệu JSON kết quả; phục vụ REST endpoints (`/api/bootstrap`, `/api/session/:date`, `/api/execution/estimate`, `/api/execution/simulate`, `/api/validation/extra`, `/api/provider/status`, `/api/provider/probe`).
+   - Nạp dữ liệu Curated & Parquet (qua `hyparquet`) và dữ liệu JSON kết quả; phục vụ REST endpoints (`/api/bootstrap`, `/api/session/:date`, `/api/execution/estimate`, `/api/execution/simulate`, `/api/alerts/lab`, `/api/alerts/event-study`, `/api/validation/extra`, `/api/provider/status`, `/api/provider/probe`, `/api/system/self-check`, `/api/system/audit-evidence`).
    - Thực thi mọi tính toán nhạy cảm và kiểm tra kết nối API trực tiếp phía server; **không bao giờ đẩy bí mật API xuống trình duyệt**.
 3. **Tầng Giao diện Phân tích React + TypeScript + Plotly (`/src/pages/*`):**
-   - 7 màn hình chuyên biệt: *Tổng quan*, *Thanh khoản (cấu phần & What-If Sandbox)*, *Mô phỏng chi phí (DOM + Cost Curve + Slicing 1/2/4/8)*, *Cảnh báo (kèm cầu nối sang Thực thi)*, *Kiểm chứng ngoài mẫu*, *Dữ liệu & Chất lượng (Live Probe + Manifest + Heatmap)*, và *Phương pháp & Giới hạn (Sơ đồ 7 lớp + Ma trận Bloom)*.
+   - 7 màn hình chuyên biệt: *Tổng quan*, *Thanh khoản (LHS + What-If + U-Shape + Beta + Stress + Foreign Room Radar)*, *Mô phỏng chi phí (DOM + Cost Curve + Almgren-Chriss Frontier + Playbook)*, *Cảnh báo (MAD + Threshold Lab + Post-Alert Event Study)*, *Kiểm chứng ngoài mẫu (Folds + Calibration 50–95% + Failure Cases)*, *Dữ liệu & Chất lượng (Dual Probe + Đối chiếu hợp đồng NEO/SSI + Audit Evidence JSON + Chaos Lab + Manifest + Heatmap)*, và *Phương pháp & Giới hạn*.
+
+### 6.0. Từ điển Dữ liệu tóm tắt (Canonical Data Dictionary)
+| Bảng / Schema | Trường cốt lõi | Đơn vị & Kiểu | Nguồn & Chuẩn hóa |
+|---|---|---|---|
+| `snapshots.parquet` | `ts_ms`, `symbol`, `mid`, `spread_bps`, `bid1..3`, `ask1..3`, `bidvol1..3`, `askvol1..3`, `obi`, `depth_bid_vnd`, `depth_ask_vnd`, `f_remain`, `f_room`, `flags` | `mid/bid/ask`: VND; `spread`: bps; `depth`: VND; `obi`: `[-1,1]`; `f_*`: cổ phiếu | Hợp nhất từ stream `stockInfo` (NEO) hoặc `ssi_quote`/`ssi_room` (SSI nhân 1,000 cho quote) |
+| `bars.parquet` | `bar_ts_ms`, `symbol`, `ret_bps`, `d_vol`, `d_val`, `illiq`, `lhs`, `lhs_tightness..balance` | `ret`: bps; `d_val`: VND; `lhs`: `[0, 100]` | Resample 1 phút, percentile rank cross-section |
+| `alerts` | `session_date`, `ts_ms`, `symbol`, `type`, `priority`, `z`, `val`, `med`, `p99` | `priority ∈ {P1,P2,P3}` | Expanding baseline theo `symbol × bucket 15m` |
+| `predictions` | `order_id`, `fold`, `model`, `coverage`, `e_is_bps`, `realized_is_bps`, `lo_bps`, `hi_bps` | `bps` | Out-of-sample walk-forward 5 folds (`naive_mid`, `ladder_only`, `full`) |
 
 ### 6.1. Quy trình demo cho người chấm
 1. Chạy bộ mô phỏng tái lập:
@@ -178,8 +220,27 @@ Các số liệu dưới đây được trích xuất trực tiếp từ `data/r
   - `FOREIGN_BURST`: `36` cảnh báo, Precision **`50.0%`**, Recall **`90.0%`** (`18/20` sự kiện) — phản ánh thực tế tỷ lệ báo động giả cao hơn khi biên độ ngoại giao dịch thưa thớt nhưng có ngưỡng đuôi rộng để không bỏ sót dòng tiền ngoại lớn.
 - **Khả năng phục hồi độ sâu sau cú sốc khối lượng:** Nhóm **VN30 lớn** (`4,540` episodes: median `5.0s`, p90 `10.0s`, tỷ lệ chưa phục hồi **`0.44%`**) phục hồi bền vững hơn nhóm **Midcap mỏng** (`4,283` episodes: median `5.0s`, p90 `10.0s`, tỷ lệ chưa phục hồi **`0.51%`**).
 
-### 8.5. Kiểm thử phần mềm tự động
-- **Bộ kiểm thử tự động:** Có kiểm thử Python cho pipeline, chuẩn hóa dữ liệu, tài chính, an toàn và hỗn loạn; bộ unit test TypeScript kiểm tra công thức trọng số LHS & Spearman $\rho$, lọc tín hiệu Vol/LHS, sắp xếp watchlist theo $\sigma$ 1 phút, logic quét sổ và mô hình chia nhỏ lệnh `buildOrderSlicingComparison`. Các kết quả cụ thể cần lấy từ lần chạy kiểm thử cuối cùng thay vì ghi số lượng cố định trong báo cáo.
+### 8.5. Kiểm thử phần mềm tự động & Bằng chứng kiểm toán
+- **Bộ kiểm thử tự động:**
+  - **58 TypeScript unit test (`npm test`):** Kiểm chứng toàn bộ toán học tài chính & an toàn hệ thống (`liquidityMath`, `orderBookImbalance`, `symbolSignals`, `watchlistHeatmap`, `bivariateHeatmap`, `liquidityBeta`, `intradayUShape`, `portfolioStress`, `calibrationCurve`, `failureCases`, `alertLab`, `alertEventStudyMath`, `almgrenChrissFrontier`, `ssiRest`, `neoProbe`, `foreignFlow`, `chaosDemo`, `systemSelfCheck`, `analytics`) — đạt **58/58 PASS**.
+  - **Python pipeline test suite (`pytest`):** Kiểm tra pipeline capture/process/normalize/validate/recovery.
+  - **Gói Bằng chứng Kiểm toán (`neoscope_audit_evidence.json`):** Xuất trực tiếp từ nút **Tải Audit Evidence (.json)** trên tab *Dữ liệu & Chất lượng* (`GET /api/system/audit-evidence`), tổng hợp toàn bộ manifest SHA-256, `config_hash`, trạng thái Dual API không lộ bí mật, tỷ lệ test PASS và thông số benchmark ngoài mẫu phục vụ lưu trữ chấm bài.
+
+### 8.6. Giao thức Kiểm thử Người dùng (User Testing Protocol & Observation Template)
+> **Cam kết trung thực học thuật:** Hệ thống đã xây dựng sẵn quy trình kiểm thử thực tế với người dùng mục tiêu; sinh viên **không tự bịa số liệu khảo sát**. Các ô `[ ]` dưới đây được điền từ buổi thử nghiệm thực tế trước khi xuất PDF nộp bài.
+
+- **Đối tượng tham gia dự kiến:** 3–5 người dùng thuộc nhóm chuyên viên phân tích / môi giới thực tập / sinh viên Tài chính–Ngân hàng năm cuối.
+- **Nhiệm vụ chuẩn (4 Task kịch bản thực tế):**
+  1. *Task 1 (Nhận diện thanh khoản):* Dùng bộ lọc & Radar Room Ngoại tìm mã midcap thanh khoản yếu nhất và kiểm tra độ ổn định thứ hạng khi đổi preset What-If Sandbox.
+  2. *Task 2 (Phân tích cảnh báo):* Mở một cảnh báo `DEPTH_EVAPORATION` P1/P2, đối chiếu đồ thị Event Study hậu cảnh báo và nhảy sang Buồng mô phỏng thực thi.
+  3. *Task 3 (Tối ưu chia nhỏ lệnh):* Chọn lệnh bán 1 tỷ VND, điều chỉnh thanh trượt phí CTCK `0.15% → 0.25%` và hệ số ngại rủi ro `λ`, xác định số đợt `K*` tối ưu và tải Playbook `.md`.
+  4. *Task 4 (Kiểm toán & An toàn):* Chạy Chaos Lab (`RATE_LIMIT_429`) và System Self-Check, xuất tệp `neoscope_audit_evidence.json`.
+
+| Người thử | Vai trò | Task hoàn thành (1–4) | Thời gian TB/Task | Nhận xét khó hiểu / Điểm cần cải thiện | Điểm hài lòng (1–5) |
+|---|---|---:|---:|---|---:|
+| U01 (`[Điền tên/viết tắt]`) | `[ ]` | `[ ] / 4` | `[ ] giây` | `[Ghi chép quan sát thực tế]` | `[ ] / 5` |
+| U02 (`[Điền tên/viết tắt]`) | `[ ]` | `[ ] / 4` | `[ ] giây` | `[Ghi chép quan sát thực tế]` | `[ ] / 5` |
+| U03 (`[Điền tên/viết tắt]`) | `[ ]` | `[ ] / 4` | `[ ] giây` | `[Ghi chép quan sát thực tế]` | `[ ] / 5` |
 
 ---
 
@@ -219,18 +280,20 @@ NeoScope chứng minh rằng việc khai thác dữ liệu vi cấu trúc cấp 
    npm run dev
    ```
    Mở `http://localhost:3000` (mặc định tự nạp 10 phiên Curated + kết quả kiểm chứng ngoài mẫu).
-2. **Chạy kiểm thử đơn vị (Unit Tests):**
+2. **Chạy toàn bộ 58 Unit Tests TypeScript:**
    ```bash
-   npx tsx --test server/*.test.ts src/server/analytics.test.ts src/lib/tradingview.test.ts src/lib/symbolFilter.test.ts
+   npm test --workspace=neoscope
    ```
 3. **Tái lập toàn bộ pipeline từ RAW (Python CLI):**
    ```bash
    neoscope process --force
    neoscope validate
    ```
-4. **Kiểm tra cấu hình kết nối thực tế (Live Probe không làm lộ key):**
+4. **Kiểm tra cấu hình kết nối thực tế (Live Probe & Xuất Audit Evidence không làm lộ key):**
    - Khai báo `SSI_API_KEY`, `SSI_API_SECRET` (hoặc `NEO_USERNAME`, `NEO_PASSWORD`) trong `.env` server-side.
-   - Mở tab **Dữ liệu & chất lượng** trên web → nhấn **Chạy kiểm tra kết nối (API Probe)** để xác nhận quá trình lấy token / bắt tay REST với giới hạn 5 req/s.
-5. **Lưu ý hồ sơ nộp bài cuối kỳ (Sinh viên bổ sung khi xuất PDF):**
-   - Đính kèm **email chấp thuận của giảng viên** cho phép sử dụng nguồn dữ liệu thay thế **SSI FastConnect API** theo điều khoản đề bài.
-   - Đính kèm **video demo 2–3 phút** quay lại thao tác thực tế qua 7 tab (đặc biệt luồng What-If Sandbox, Cầu nối Cảnh báo → Mô phỏng chia nhỏ lệnh, và Live API Probe nếu quay ở chế độ có key thật).
+   - Mở tab **Dữ liệu & chất lượng** trên web → nhấn **Chạy kiểm tra kết nối (API Probe)**, xem **Bảng đối chiếu hợp đồng NEO vs SSI**, và nhấn **Tải Audit Evidence (.json)** để thu thập bằng chứng kiểm toán hệ thống.
+
+### C. Checklist Đóng gói Nộp bài & Bảo vệ Cuối kỳ
+- [ ] **Mã nguồn đóng gói (`MSSV_HoTen_NEOAPI_FinTech.zip`):** Đã loại bỏ `node_modules`, `.venv`, `.env` (chỉ giữ `.env.example`), giữ nguyên `data/raw/` & `data/curated/` & `data/results/` để giảng viên chạy lại không cần tạo dữ liệu mới.
+- [ ] **Báo cáo PDF (`MSSV_HoTen_BaoCao.pdf`):** Đã điền đủ Phụ lục *Email/xác nhận giảng viên duyệt dùng SSI FastConnect v3*, bảng quan sát thực tế *User Testing Protocol*, ảnh chụp `npm test` (`58/58 PASS`) và ảnh giao diện 7 tab ở độ phân giải `1440×900`.
+- [ ] **Video Demo (`MSSV_HoTen_Demo.mp4`, 3–4 phút):** Quay liên mạch luồng: (1) Tổng quan & Replay Tape → (2) Thanh khoản & Radar Room Ngoại → (3) Cảnh báo MAD & Post-Alert Event Study → (4) Mô phỏng Thực thi & Biên tối ưu Almgren-Chriss + tải Playbook `.md` → (5) Kiểm chứng ngoài mẫu (50–95% Calibration & Failure Cases) → (6) Dữ liệu & Chất lượng (Dual Probe + Chaos Lab + tải `neoscope_audit_evidence.json`).

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Activity, AlertTriangle, CheckCircle2, Database, RefreshCw, ShieldCheck, Zap } from 'lucide-react';
+import { Activity, AlertTriangle, CheckCircle2, Database, Download, RefreshCw, ShieldCheck, Zap } from 'lucide-react';
 import { PlotlyChart } from '../components/PlotlyChart';
 
 interface DataQualityPageProps {
@@ -46,18 +46,45 @@ export const DataQualityPage: React.FC<DataQualityPageProps> = ({
   const [chaosLoading, setChaosLoading] = useState<boolean>(false);
 
   const [selfCheck, setSelfCheck] = useState<any>(null);
+  const [auditEvidence, setAuditEvidence] = useState<any>(null);
   const [selfCheckLoading, setSelfCheckLoading] = useState<boolean>(false);
+  const [auditDownloading, setAuditDownloading] = useState<boolean>(false);
 
   const fetchSelfCheck = useCallback(async () => {
     setSelfCheckLoading(true);
     try {
       const qs = dataset ? `?dataset=${encodeURIComponent(dataset)}` : '';
-      const r = await fetch(`/api/system/self-check${qs}`);
-      if (r.ok) setSelfCheck(await r.json());
+      const [rCheck, rAudit] = await Promise.all([
+        fetch(`/api/system/self-check${qs}`),
+        fetch(`/api/system/audit-evidence${qs}`),
+      ]);
+      if (rCheck.ok) setSelfCheck(await rCheck.json());
+      if (rAudit.ok) setAuditEvidence(await rAudit.json());
     } finally {
       setSelfCheckLoading(false);
     }
   }, [dataset]);
+
+  const downloadAuditEvidence = async () => {
+    setAuditDownloading(true);
+    try {
+      const qs = dataset ? `?dataset=${encodeURIComponent(dataset)}` : '';
+      const r = await fetch(`/api/system/audit-evidence${qs}`);
+      if (!r.ok) return;
+      const data = await r.json();
+      const blob = new Blob([JSON.stringify(data, null, 2)], {
+        type: 'application/json;charset=utf-8;',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `neoscope_audit_evidence_${(dataset || 'default').toLowerCase()}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } finally {
+      setAuditDownloading(false);
+    }
+  };
 
   useEffect(() => {
     fetchSelfCheck();
@@ -743,6 +770,155 @@ export const DataQualityPage: React.FC<DataQualityPageProps> = ({
         </span>
       </div>
 
+      <div className="card-panel" id="provider-reconciliation-card" style={{ marginTop: 16 }}>
+        <div className="narrative-head" style={{ marginBottom: 6 }}>
+          <span className="narrative-badge">Kiểm toán Hợp đồng API · NEO → SSI FastConnect v3</span>
+          <h4 className="narrative-title">
+            Bảng Đối chiếu Hợp đồng Dữ liệu: VPBankS NEO API vs SSI FastConnect v3
+          </h4>
+        </div>
+        <p className="small-caption" style={{ marginTop: 0 }}>
+          Theo quyết định chính thức của giảng viên hướng dẫn cho phép dùng{' '}
+          <strong>SSI FastConnect v3</strong> thay thế hoàn toàn NEO API khi cổng VPBankS gặp sự cố,
+          lớp Adapter của NeoScope chuẩn hóa cả hai nguồn về cùng lược đồ canonical không mất mát ngữ nghĩa.
+        </p>
+        <div className="table-wrap">
+          <table className="neo-table compact">
+            <thead>
+              <tr>
+                <th>Hạng mục hợp đồng</th>
+                <th>VPBankS NEO API (Thiết kế gốc)</th>
+                <th>SSI FastConnect v3 (Thay thế chính thức)</th>
+                <th>Chuẩn hóa Canonical trong NeoScope</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Xác thực &amp; Token</strong></td>
+                <td>Bearer Token + Client Key</td>
+                <td>OAuth2 AccessToken (<code>POST AccessToken</code>)</td>
+                <td>Chỉ nạp từ <code>process.env</code> backend, không lộ sang client bundle</td>
+              </tr>
+              <tr>
+                <td><strong>Streaming Real-time</strong></td>
+                <td><code>stockInfo, marketInfo, marketVolume, marketSession</code></td>
+                <td><code>ssi_quote, ssi_trade, ssi_room, ssi_market, ssi_indexsummary</code></td>
+                <td>Ghi nguyên bản RAW JSONL.gz + SHA-256 manifest cuối phiên</td>
+              </tr>
+              <tr>
+                <td><strong>Đơn vị giá chào sổ lệnh</strong></td>
+                <td>VND (hoặc chuỗi <code>ATO/ATC</code> cần cờ loại)</td>
+                <td>Nghìn VND trên stream quote (<code>scaleUnit</code>), VND trên trade</td>
+                <td>Chuẩn hóa về VND số thực; chuỗi ATO/ATC chuyển thành <code>null</code> + cờ chất lượng</td>
+              </tr>
+              <tr>
+                <td><strong>Định mức ngoại &amp; Dòng vốn</strong></td>
+                <td>Room ngoại + dòng tiền ròng khi được payload hỗ trợ</td>
+                <td><code>currentRoom / totalRoom</code> (Room-Only; counter buy/sell giữ null)</td>
+                <td><code>foreignRemainPct</code> cảnh báo &lt;20%/10%/5%; cấm suy diễn buy/sell nếu chưa xác nhận</td>
+              </tr>
+              <tr>
+                <td><strong>Giới hạn tần suất (Rate Limit)</strong></td>
+                <td>Theo hạn mức tài khoản NEO</td>
+                <td>5 requests/giây (REST Context &amp; AccessToken)</td>
+                <td><code>TokenBucketLimiter</code> + exponential backoff &amp; telemetry HTTP 429</td>
+              </tr>
+              <tr>
+                <td><strong>Phạm vi thao tác</strong></td>
+                <td>Chỉ đọc dữ liệu thị trường</td>
+                <td>Chỉ đọc (Read-only market data stream + REST context)</td>
+                <td><strong>0 endpoint đặt lệnh / sửa / hủy</strong> — bảo đảm an toàn tuyệt đối khi trình diễn</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        {auditEvidence?.foreignContractProbe && (
+          <div
+            id="foreign-contract-audit-strip"
+            style={{
+              marginTop: 12,
+              padding: '10px 12px',
+              borderRadius: 6,
+              border: '1px solid var(--border-subtle)',
+              background: 'rgba(19, 23, 34, 0.55)',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 8,
+                flexWrap: 'wrap',
+                marginBottom: 8,
+              }}
+            >
+              <strong style={{ fontSize: 13 }}>
+                Kiểm toán Thực nghiệm Hợp đồng Room &amp; Flow Ngoại ({auditEvidence.foreignContractProbe.provider})
+              </strong>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <span
+                  className={`probe-cred-pill ${
+                    auditEvidence.foreignContractProbe.roomContractStatus === 'CONFIRMED' ? 'ok' : 'miss'
+                  }`}
+                >
+                  Room: {auditEvidence.foreignContractProbe.roomContractStatus}
+                </span>
+                <span
+                  className={`probe-cred-pill ${
+                    auditEvidence.foreignContractProbe.flowContractStatus === 'CONFIRMED' ? 'ok' : 'miss'
+                  }`}
+                >
+                  Flow: {auditEvidence.foreignContractProbe.flowContractStatus}
+                </span>
+              </div>
+            </div>
+            <div className="metric-grid" style={{ marginBottom: 6 }}>
+              <div className="metric-card">
+                <div className="m-label">Độ phủ trường Room</div>
+                <div className="m-val">
+                  {Number(auditEvidence.foreignContractProbe.roomFieldCoveragePct ?? 0).toFixed(1)}%
+                </div>
+                <div className="m-delta">
+                  {Number(auditEvidence.foreignContractProbe.totalSnapshots ?? 0).toLocaleString('en-US')} snapshot ·{' '}
+                  {auditEvidence.foreignContractProbe.sessionsChecked} phiên
+                </div>
+              </div>
+              <div className="metric-card">
+                <div className="m-label">Kiểm tra biên 0 ≤ f_remain ≤ f_room</div>
+                <div
+                  className="m-val"
+                  style={{
+                    color:
+                      Number(auditEvidence.foreignContractProbe.outOfBoundsRoomCount ?? 0) === 0
+                        ? '#26a69a'
+                        : '#ef5350',
+                  }}
+                >
+                  {auditEvidence.foreignContractProbe.outOfBoundsRoomCount} lỗi cấu trúc
+                </div>
+                <div className="m-delta">
+                  {Number(auditEvidence.foreignContractProbe.softOvershootCount ?? 0) > 0
+                    ? `${auditEvidence.foreignContractProbe.softOvershootCount} tick nhiễu nhẹ ≤1%`
+                    : 'Toàn vẹn đơn vị cổ phiếu'}
+                </div>
+              </div>
+              <div className="metric-card">
+                <div className="m-label">Độ phủ trường Flow (d_f_net_val)</div>
+                <div className="m-val">
+                  {Number(auditEvidence.foreignContractProbe.flowFieldCoveragePct ?? 0).toFixed(1)}%
+                </div>
+                <div className="m-delta">Cơ sở bật/khóa Provenance Gate</div>
+              </div>
+            </div>
+            <p className="small-caption" style={{ margin: 0 }}>
+              {auditEvidence.foreignContractProbe.explanation}
+            </p>
+          </div>
+        )}
+      </div>
+
       {selfCheck && (
         <div className="card-panel" id="system-self-check-card" style={{ marginTop: 16 }}>
           <div className="h2h-header-row" style={{ marginBottom: 10 }}>
@@ -761,15 +937,27 @@ export const DataQualityPage: React.FC<DataQualityPageProps> = ({
                 <code>config_hash={selfCheck.configHash}</code>
               </div>
             </div>
-            <button
-              type="button"
-              id="refresh-self-check-btn"
-              className="btn"
-              disabled={selfCheckLoading}
-              onClick={fetchSelfCheck}
-            >
-              <RefreshCw size={13} className={selfCheckLoading ? 'spin-icon' : ''} /> Kiểm tra lại
-            </button>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                id="download-audit-evidence-btn"
+                className="btn btn-primary"
+                disabled={auditDownloading}
+                onClick={downloadAuditEvidence}
+              >
+                <Download size={13} />{' '}
+                {auditDownloading ? 'Đang đóng gói…' : 'Tải Audit Evidence (.json)'}
+              </button>
+              <button
+                type="button"
+                id="refresh-self-check-btn"
+                className="btn"
+                disabled={selfCheckLoading}
+                onClick={fetchSelfCheck}
+              >
+                <RefreshCw size={13} className={selfCheckLoading ? 'spin-icon' : ''} /> Kiểm tra lại
+              </button>
+            </div>
           </div>
           <div className="self-check-grid">
             {(selfCheck.checks || []).map((c: any) => (

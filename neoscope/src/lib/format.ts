@@ -25,6 +25,14 @@ export function fmtVnd(x: number | null | undefined): string {
   return Math.round(x).toLocaleString('en-US');
 }
 
+export function fmtShares(x: number | null | undefined): string {
+  if (x === null || x === undefined || !Number.isFinite(x)) return '—';
+  const abs = Math.abs(x);
+  if (abs >= 1e9) return `${(x / 1e9).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} tỷ cp`;
+  if (abs >= 1e6) return `${(x / 1e6).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} tr cp`;
+  return `${Math.round(x).toLocaleString('en-US')} cp`;
+}
+
 export function fmtNum(x: number | null | undefined, digits = 2): string {
   if (x === null || x === undefined || !Number.isFinite(x)) return '—';
   return x.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits });

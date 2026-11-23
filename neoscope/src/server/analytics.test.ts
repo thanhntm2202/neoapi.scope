@@ -225,6 +225,82 @@ test('buildOrderSlicingComparison evaluates 1/2/4/8 slices with higher book cove
   assert.ok(cmp.assumptionNote.includes('phục hồi sổ lệnh'));
 });
 
+test('buildOrderSlicingComparison finds intermediate U-curve K* under Almgren-Chriss risk & partial replenishment', () => {
+  const settings = makeSettings();
+  const cmp = buildOrderSlicingComparison({
+    mid: 130000,
+    side: -1,
+    qty: 14000, // exceeds visible 10,000-share depth so 1-slice sweeps heavily while K=12 stretches risk
+    prices: [129900, 129700, 129400],
+    vols: [2000, 3000, 5000],
+    hs_bps: 7.69,
+    obi_now: -0.25,
+    v_rate: 50,
+    sigma: 1.5,
+    kappa: 0.05,
+    y_risk: 1.0,
+    settings,
+    hasFoldModel: true,
+    sliceCounts: [1, 2, 4, 8, 12],
+    replenishmentRate: 0.75,
+    riskAversion: 0.75,
+    sliceIntervalS: 20,
+  });
+
+  assert.equal(cmp.rows.length, 5);
+  assert.equal(cmp.rows[0].timingRiskBps, 0);
+  assert.ok(cmp.rows[4].timingRiskBps > cmp.rows[2].timingRiskBps);
+  assert.ok(cmp.rows[4].replenishmentFactor < 1.0);
+  assert.ok(cmp.optimalSlices > 1 && cmp.optimalSlices < 12, `Expected intermediate K*, got ${cmp.optimalSlices}`);
+  const optRows = cmp.rows.filter((r) => r.isOptimal);
+  assert.equal(optRows.length, 1);
+  assert.equal(optRows[0].slices, cmp.optimalSlices);
+  assert.ok(cmp.assumptionNote.includes('Almgren-Chriss'));
+});
+
+test('buildOrderSlicingComparison reflects feeRateOverride and participationRateOverride', () => {
+  const settings = makeSettings();
+  const lowFee = buildOrderSlicingComparison({
+    mid: 130000,
+    side: 1, // buy -> no sell tax
+    qty: 20000,
+    prices: [130100, 130200, 130300],
+    vols: [2000, 3000, 5000],
+    hs_bps: 7.69,
+    obi_now: 0.2,
+    v_rate: 40,
+    sigma: 1.2,
+    kappa: 0.05,
+    y_risk: 1.0,
+    settings,
+    hasFoldModel: true,
+    feeRateOverride: 0.0010,
+    participationRateOverride: 0.25,
+  });
+  const highFee = buildOrderSlicingComparison({
+    mid: 130000,
+    side: 1,
+    qty: 20000,
+    prices: [130100, 130200, 130300],
+    vols: [2000, 3000, 5000],
+    hs_bps: 7.69,
+    obi_now: 0.2,
+    v_rate: 40,
+    sigma: 1.2,
+    kappa: 0.05,
+    y_risk: 1.0,
+    settings,
+    hasFoldModel: true,
+    feeRateOverride: 0.0030,
+    participationRateOverride: 0.10,
+  });
+
+  assert.equal(lowFee.rows[0].feeTaxBps, 10);
+  assert.equal(highFee.rows[0].feeTaxBps, 30);
+  assert.ok(highFee.rows[0].totalBps! > lowFee.rows[0].totalBps!);
+  assert.equal(highFee.frontierParams.participationRate, 0.10);
+});
+
 test('buildTopFailureCases sorts OOS errors descending, flags outside-PI tails, and attaches causes', () => {
   const preds = [
     {

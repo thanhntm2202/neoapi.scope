@@ -174,6 +174,35 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
   const labReqIdRef = useRef<number>(0);
   const labAbortRef = useRef<AbortController | null>(null);
 
+  const [eventStudyType, setEventStudyType] = useState<string>('ALL');
+  const [eventStudy, setEventStudy] = useState<any>(null);
+  const [eventStudyLoading, setEventStudyLoading] = useState<boolean>(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setEventStudyLoading(true);
+    const params = new URLSearchParams({ type: eventStudyType });
+    if (dataset) params.set('dataset', dataset);
+    if (symbols.length) params.set('symbols', symbols.join(','));
+    fetch(`/api/alerts/event-study?${params.toString()}`)
+      .then(async (r) => {
+        if (!r.ok) throw new Error('Lỗi Event Study');
+        return r.json();
+      })
+      .then((d) => {
+        if (!cancelled) setEventStudy(d);
+      })
+      .catch(() => {
+        if (!cancelled) setEventStudy(null);
+      })
+      .finally(() => {
+        if (!cancelled) setEventStudyLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [dataset, eventStudyType, symbols]);
+
   const runThresholdLab = useCallback(
     async (overrides?: { z?: number; pct?: number; persist?: number; cooldown?: number }) => {
       const zThreshold = overrides?.z ?? labZ;
@@ -1092,6 +1121,146 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
               </div>
             )}
           </div>
+        )}
+      </div>
+
+      <div className="card-panel" id="alert-event-study-card" style={{ marginTop: 20 }}>
+        <div className="h2h-header-row" style={{ marginBottom: 10 }}>
+          <div>
+            <div className="narrative-head" style={{ marginBottom: 4 }}>
+              <span className="narrative-badge">
+                <CandlestickChart size={12} style={{ marginRight: 4, verticalAlign: '-1px' }} />
+                Bloom #5 · Event Study Hậu Cảnh Báo ({mode})
+              </span>
+              <h4 className="narrative-title">
+                Nghiên cứu Tác động Vi cấu trúc Hậu Cảnh báo (Post-Alert Event Study)
+              </h4>
+            </div>
+            <p className="small-caption" style={{ margin: 0 }}>
+              Đo trực tiếp diễn biến <strong>ΔSpread (bps)</strong>, <strong>% Độ sâu sổ lệnh</strong> và{' '}
+              <strong>|Log-Return| (bps)</strong> quanh mốc phát cảnh báo <code>t0</code> từ -5 phút đến +10 phút
+              so với nền pre-event [-5m, -1m] — <strong>hoạt động trên cả SYNTHETIC lẫn LIVE mà không cần ground-truth label</strong>.
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {['ALL', 'SPREAD_WIDEN', 'DEPTH_EVAPORATION', 'OBI_EXTREME', 'TRADE_BURST', 'FOREIGN_BURST'].map((t) => (
+              <button
+                key={t}
+                type="button"
+                className={`preset-btn ${eventStudyType === t ? 'active' : ''}`}
+                onClick={() => setEventStudyType(t)}
+              >
+                {t === 'ALL' ? 'Tất cả loại' : fmtAlertType(t)}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {eventStudyLoading ? (
+          <div className="small-caption">Đang tính Event Study quanh cửa sổ t0 (-5m → +10m)…</div>
+        ) : eventStudy && Array.isArray(eventStudy.points) && eventStudy.points.length > 0 ? (
+          <>
+            <div className="metric-grid" style={{ marginBottom: 12 }}>
+              <div className="metric-card">
+                <div className="m-label">Cảnh báo đối chiếu</div>
+                <div className="m-val">
+                  {Number(eventStudy.nAlertsMatched ?? 0).toLocaleString('en-US')}/
+                  {Number(eventStudy.nAlertsTotal ?? 0).toLocaleString('en-US')}
+                </div>
+                <div className="m-delta">Quét {eventStudy.sessionsEvaluated ?? 0} phiên</div>
+              </div>
+              <div className="metric-card">
+                <div className="m-label">Đỉnh giãn Spread quanh t0</div>
+                <div className="m-val" style={{ color: '#fbbf24' }}>
+                  {eventStudy.summary?.peakSpreadDeltaBps != null
+                    ? `${eventStudy.summary.peakSpreadDeltaBps >= 0 ? '+' : ''}${Number(eventStudy.summary.peakSpreadDeltaBps).toFixed(2)} bps`
+                    : '—'}
+                </div>
+                <div className="m-delta">Trung bình so với nền [-5m..-1m]</div>
+              </div>
+              <div className="metric-card">
+                <div className="m-label">Đáy độ sâu sổ quanh t0</div>
+                <div className="m-val" style={{ color: '#ff8a80' }}>
+                  {eventStudy.summary?.troughDepthPct != null
+                    ? `${Number(eventStudy.summary.troughDepthPct).toFixed(1)}%`
+                    : '—'}
+                </div>
+                <div className="m-delta">Mức giữ lại so với nền 100%</div>
+              </div>
+              <div className="metric-card">
+                <div className="m-label">Phục hồi sau +5 phút</div>
+                <div className="m-val" style={{ color: '#4dd0c1' }}>
+                  {eventStudy.summary?.post5mDepthPct != null
+                    ? `${Number(eventStudy.summary.post5mDepthPct).toFixed(1)}%`
+                    : '—'}
+                </div>
+                <div className="m-delta">
+                  |Ret| +5m:{' '}
+                  {eventStudy.summary?.post5mAbsMoveBps != null
+                    ? `${Number(eventStudy.summary.post5mAbsMoveBps).toFixed(1)} bps`
+                    : '—'}
+                </div>
+              </div>
+            </div>
+
+            <PlotlyChart
+              data={[
+                {
+                  type: 'scatter',
+                  mode: 'lines+markers',
+                  x: eventStudy.points.map((p: any) => p.label),
+                  y: eventStudy.points.map((p: any) => p.meanSpreadDeltaBps),
+                  name: 'ΔSpread trung bình (bps)',
+                  line: { color: '#f59e0b', width: 2.6 },
+                  marker: { size: 7 },
+                },
+                {
+                  type: 'scatter',
+                  mode: 'lines+markers',
+                  x: eventStudy.points.map((p: any) => p.label),
+                  y: eventStudy.points.map((p: any) => p.meanDepthPct),
+                  name: '% Độ sâu sổ (nền [-5m,-1m] = 100%)',
+                  yaxis: 'y2',
+                  line: { color: C_ACCENT, width: 2.6 },
+                  marker: { size: 7 },
+                },
+              ]}
+              height={290}
+              title={`Động học Spread & Độ sâu Sổ lệnh quanh t0 (${eventStudyType === 'ALL' ? 'Tất cả cảnh báo' : fmtAlertType(eventStudyType)})`}
+              layout={{
+                yaxis: { title: 'ΔSpread (bps)', zeroline: true },
+                yaxis2: {
+                  title: 'Độ sâu (% nền)',
+                  overlaying: 'y',
+                  side: 'right',
+                  rangemode: 'tozero',
+                  gridcolor: 'rgba(0,0,0,0)',
+                },
+                shapes: [
+                  {
+                    type: 'line',
+                    xref: 'x',
+                    yref: 'paper',
+                    x0: 't0',
+                    x1: 't0',
+                    y0: 0,
+                    y1: 1,
+                    line: { color: C_BAD, width: 1.5, dash: 'dash' },
+                  },
+                ],
+                margin: { l: 56, r: 58, t: 54, b: 44 },
+              }}
+              alt="Đồ thị Event Study so sánh biến thiên spread và độ sâu sổ lệnh từ -5 phút trước đến +10 phút sau thời điểm phát cảnh báo t0."
+            />
+
+            {eventStudy.summary?.verdict && (
+              <div className="callout info" style={{ marginTop: 10, marginBottom: 0 }}>
+                <span>{eventStudy.summary.verdict}</span>
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="small-caption">Chưa có đủ cặp snapshot trước/sau cảnh báo để dựng Event Study cho bộ lọc này.</div>
         )}
       </div>
     </div>

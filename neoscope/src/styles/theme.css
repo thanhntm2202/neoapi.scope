@@ -3902,5 +3902,168 @@ table.neo-table tr.active-tape-row td:first-child {
   }
 }
 
+.frontier-controls-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
 
+@media (max-width: 1024px) {
+  .frontier-controls-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 
+@media (max-width: 600px) {
+  .frontier-controls-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.slicing-bar-seg.risk {
+  background: linear-gradient(90deg, #f59e0b, #fbbf24);
+}
+
+.slicing-swatch.risk {
+  background: #fbbf24;
+}
+
+.slicing-bar-row.is-optimal-row {
+  background: rgba(38, 166, 154, 0.08);
+  border-radius: 6px;
+  padding: 4px 6px;
+}
+
+.slice-optimal-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: rgba(251, 191, 36, 0.16);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: #fbbf24;
+}
+
+.neo-table tbody tr.slice-opt-tr {
+  background: rgba(38, 166, 154, 0.09);
+}
+
+.room-risk-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.room-risk-pill.critical {
+  background: rgba(239, 83, 80, 0.18);
+  border: 1px solid rgba(239, 83, 80, 0.45);
+  color: #ff8a80;
+}
+
+.room-risk-pill.low {
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #fbbf24;
+}
+
+.room-risk-pill.watch {
+  background: rgba(56, 189, 248, 0.15);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  color: #7dd3fc;
+}
+
+.room-risk-pill.sufficient {
+  background: rgba(38, 166, 154, 0.16);
+  border: 1px solid rgba(38, 166, 154, 0.4);
+  color: #4dd0c1;
+}
+
+.room-risk-pill.nodata {
+  background: rgba(120, 123, 134, 0.14);
+  border: 1px solid rgba(120, 123, 134, 0.35);
+  color: #9ca3af;
+}
+
+.lhs-trend-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 5px;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.lhs-trend-pill.improving {
+  background: rgba(38, 166, 154, 0.16);
+  border: 1px solid rgba(38, 166, 154, 0.42);
+  color: #4dd0c1;
+}
+
+.lhs-trend-pill.weakening {
+  background: rgba(239, 83, 80, 0.16);
+  border: 1px solid rgba(239, 83, 80, 0.42);
+  color: #ff8a80;
+}
+
+.lhs-trend-pill.neutral {
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.36);
+  color: #7dd3fc;
+}
+
+.zone-pills-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 12px;
+  margin-bottom: 12px;
+  border-radius: 6px;
+  background: rgba(17, 22, 34, 0.65);
+  border: 1px solid var(--border);
+}
+
+.zone-pills-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.zone-pills-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--muted);
+  margin-right: 2px;
+}
+
+.zone-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.zone-chip.support {
+  background: rgba(38, 166, 154, 0.13);
+  border: 1px solid rgba(38, 166, 154, 0.38);
+  color: #4dd0c1;
+}
+
+.zone-chip.resistance {
+  background: rgba(239, 83, 80, 0.13);
+  border: 1px solid rgba(239, 83, 80, 0.38);
+  color: #ff8a80;
+}

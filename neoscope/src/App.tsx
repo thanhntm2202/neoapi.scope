@@ -1049,6 +1049,7 @@ export function App() {
             <LiquidityPage
               dataset={datasetMode}
               session={session}
+              provider={provider}
               settings={settings}
               sessionData={sessionData}
               symbols={symbols}

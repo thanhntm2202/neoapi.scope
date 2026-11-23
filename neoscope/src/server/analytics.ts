@@ -381,9 +381,11 @@ export function predictAllModels(params: {
   kappa: number;
   y_risk: number;
   settings: NeoScopeSettings;
+  rhoOverride?: number;
 }) {
-  const { feat, side, qty, v_rate, sigma, kappa, y_risk, settings } = params;
+  const { feat, side, qty, v_rate, sigma, kappa, y_risk, settings, rhoOverride } = params;
   const ex = settings.execution;
+  const rho = rhoOverride !== undefined && Number.isFinite(rhoOverride) ? rhoOverride : ex.participation_rate;
   const full = expectedIsBps({
     side,
     qty,
@@ -393,7 +395,7 @@ export function predictAllModels(params: {
     kappa_bps_per_s: kappa,
     v_rate_shares_per_s: v_rate,
     sigma_bps_per_s: sigma,
-    rho: ex.participation_rate,
+    rho,
     horizon_s: ex.horizon_s,
     y_risk,
     pi_z: ex.pi_z,
@@ -439,6 +441,7 @@ export function buildCostCurve(params: {
   settings: NeoScopeSettings;
   hasFoldModel: boolean;
   notionals?: readonly number[];
+  rhoOverride?: number;
 }): CostCurvePoint[] {
   const {
     mid,
@@ -454,8 +457,10 @@ export function buildCostCurve(params: {
     settings,
     hasFoldModel,
     notionals = COST_CURVE_NOTIONALS,
+    rhoOverride,
   } = params;
   const ex = settings.execution;
+  const rho = rhoOverride !== undefined && Number.isFinite(rhoOverride) ? rhoOverride : ex.participation_rate;
   const hs = Number.isFinite(hs_bps) ? hs_bps : 0;
 
   return notionals.map((notional) => {
@@ -488,7 +493,7 @@ export function buildCostCurve(params: {
       kappa_bps_per_s: kappa,
       v_rate_shares_per_s: v_rate,
       sigma_bps_per_s: sigma,
-      rho: ex.participation_rate,
+      rho,
       horizon_s: ex.horizon_s,
       y_risk,
       pi_z: ex.pi_z,
@@ -514,13 +519,27 @@ export interface OrderSliceStrategyRow {
   visCostBps: number | null;
   estIsBps: number | null;
   feeTaxBps: number;
+  timingRiskBps: number;
+  replenishmentFactor: number;
+  horizonTotalS: number;
   totalBps: number | null;
+  objectiveBps: number | null;
   totalVnd: number | null;
   savingVsSingleBps: number | null;
+  isOptimal: boolean;
 }
 
 export interface OrderSlicingComparison {
   rows: OrderSliceStrategyRow[];
+  optimalSlices: number;
+  frontierParams: {
+    feeRate: number;
+    sellTaxRate: number;
+    participationRate: number;
+    replenishmentRate: number;
+    riskAversion: number;
+    sliceIntervalS: number;
+  };
   assumptionNote: string;
 }
 
@@ -539,6 +558,12 @@ export function buildOrderSlicingComparison(params: {
   settings: NeoScopeSettings;
   hasFoldModel: boolean;
   sliceCounts?: readonly number[];
+  feeRateOverride?: number;
+  sellTaxRateOverride?: number;
+  participationRateOverride?: number;
+  replenishmentRate?: number;
+  riskAversion?: number;
+  sliceIntervalS?: number;
 }): OrderSlicingComparison {
   const {
     mid,
@@ -555,21 +580,57 @@ export function buildOrderSlicingComparison(params: {
     settings,
     hasFoldModel,
     sliceCounts = [1, 2, 4, 8],
+    feeRateOverride,
+    sellTaxRateOverride,
+    participationRateOverride,
+    replenishmentRate = 1.0,
+    riskAversion = 0.0,
+    sliceIntervalS = 15,
   } = params;
 
   const ex = settings.execution;
+  const effectiveFeeRate =
+    feeRateOverride !== undefined && Number.isFinite(feeRateOverride) ? Math.max(0, feeRateOverride) : ex.fee_rate;
+  const effectiveSellTaxRate =
+    sellTaxRateOverride !== undefined && Number.isFinite(sellTaxRateOverride)
+      ? Math.max(0, sellTaxRateOverride)
+      : ex.sell_tax_rate;
+  const effectiveRho =
+    participationRateOverride !== undefined && Number.isFinite(participationRateOverride)
+      ? Math.max(0.01, Math.min(0.95, participationRateOverride))
+      : ex.participation_rate;
+  const effectiveRep = Number.isFinite(replenishmentRate)
+    ? Math.max(0.1, Math.min(1.0, replenishmentRate))
+    : 1.0;
+  const effectiveLambda = Number.isFinite(riskAversion) ? Math.max(0, riskAversion) : 0.0;
+  const intervalS = Number.isFinite(sliceIntervalS) ? Math.max(5, sliceIntervalS) : 30;
+
   const hs = Number.isFinite(hs_bps) ? hs_bps : 0;
   const totalNotional = qty * mid;
-  const tc = tradingCostsBps(totalNotional, side, ex.fee_rate, ex.sell_tax_rate);
+  const tc = tradingCostsBps(totalNotional, side, effectiveFeeRate, effectiveSellTaxRate);
   const feeTaxBps = tc.fee_bps + tc.tax_bps;
+  const sigmaPerSqrtS =
+    sigma !== null && Number.isFinite(sigma) && sigma > 0
+      ? sigma
+      : Math.max(0.4, hs * 0.15);
 
   const rawRows = sliceCounts.map((slices) => {
     const k = Math.max(1, Math.round(slices));
     const qtyPerSlice = Math.max(Math.round(qty / k), 1);
-    const lad = ladderWalk(side, qtyPerSlice, prices, vols, mid);
+    const repFactor = k === 1 ? 1.0 : Math.max(0.25, 1.0 - (1.0 - effectiveRep) * ((k - 1) / k));
+    const effectiveVols =
+      repFactor >= 0.9999
+        ? vols
+        : vols.map((v) => (v !== null && Number.isFinite(v) ? Math.max(100, v * repFactor) : v));
+
+    const lad = ladderWalk(side, qtyPerSlice, prices, effectiveVols, mid);
     const w_vis = lad.filled_vis / qtyPerSlice;
     const w_res = lad.qty_res / qtyPerSlice;
-    const detCostBps = lad.ok ? w_vis * (lad.cost_vis_bps ?? 0) + w_res * hs : null;
+    const lastFill = lad.fills.length > 0 ? lad.fills[lad.fills.length - 1] : null;
+    const deepestCostBps =
+      lastFill && mid > 0 ? Math.max(hs, (side * (lastFill.price - mid) / mid) * BPS) : hs;
+    const unseenFloorBps = lad.qty_res > 0 ? Math.max(hs, deepestCostBps * 1.15) : hs;
+    const detCostBps = lad.ok ? w_vis * (lad.cost_vis_bps ?? 0) + w_res * unseenFloorBps : null;
 
     let estIsBps: number | null = detCostBps;
     if (hasFoldModel && lad.ok) {
@@ -582,15 +643,29 @@ export function buildOrderSlicingComparison(params: {
         kappa_bps_per_s: kappa,
         v_rate_shares_per_s: v_rate,
         sigma_bps_per_s: sigma,
-        rho: ex.participation_rate,
+        rho: effectiveRho,
         horizon_s: ex.horizon_s,
         y_risk,
         pi_z: ex.pi_z,
       });
-      estIsBps = Number.isFinite(est.e_is_bps) ? est.e_is_bps : detCostBps;
+      if (Number.isFinite(est.e_is_bps)) {
+        estIsBps =
+          lad.qty_res > 0 && detCostBps !== null
+            ? Math.max(est.e_is_bps, detCostBps)
+            : est.e_is_bps;
+      } else {
+        estIsBps = detCostBps;
+      }
     }
 
+    const horizonTotalS = k === 1 ? 0 : (k - 1) * intervalS;
+    const timingRiskBps =
+      k === 1 || effectiveLambda <= 0
+        ? 0
+        : effectiveLambda * sigmaPerSqrtS * Math.sqrt(horizonTotalS / 3.0);
+
     const totalBps = estIsBps !== null ? estIsBps + feeTaxBps : null;
+    const objectiveBps = totalBps !== null ? totalBps + timingRiskBps : null;
     const totalVnd = totalBps !== null ? (totalBps / BPS) * totalNotional : null;
 
     return {
@@ -601,10 +676,23 @@ export function buildOrderSlicingComparison(params: {
       visCostBps: detCostBps,
       estIsBps,
       feeTaxBps,
+      timingRiskBps,
+      replenishmentFactor: repFactor,
+      horizonTotalS,
       totalBps,
+      objectiveBps,
       totalVnd,
     };
   });
+
+  let optimalSlices = rawRows[0]?.slices ?? 1;
+  let bestObj = Infinity;
+  for (const r of rawRows) {
+    if (r.objectiveBps !== null && Number.isFinite(r.objectiveBps) && r.objectiveBps < bestObj) {
+      bestObj = r.objectiveBps;
+      optimalSlices = r.slices;
+    }
+  }
 
   const baselineTotalBps = rawRows[0]?.totalBps ?? null;
   const rows: OrderSliceStrategyRow[] = rawRows.map((row) => ({
@@ -613,12 +701,26 @@ export function buildOrderSlicingComparison(params: {
       baselineTotalBps !== null && row.totalBps !== null
         ? baselineTotalBps - row.totalBps
         : null,
+    isOptimal: row.slices === optimalSlices,
   }));
+
+  const isFrontierMode = effectiveLambda > 0 || effectiveRep < 0.9999;
+  const assumptionNote = isFrontierMode
+    ? `Mô phỏng Biên tối ưu Almgren-Chriss (λ=${effectiveLambda.toFixed(2)}, ρ=${(effectiveRho * 100).toFixed(0)}%): kết hợp hệ số phục hồi sổ lệnh ${(effectiveRep * 100).toFixed(0)}% giữa các đợt và phạt rủi ro biến động thời gian √(T/3) (giãn cách ${intervalS}s/đợt).`
+    : 'Giả định phục hồi sổ lệnh chuẩn tắc giữa các đợt chia nhỏ (full book replenishment, không own-impact chéo đợt) để minh họa đánh đổi trượt giá tức thời vs tổng phí/thuế cố định.';
 
   return {
     rows,
-    assumptionNote:
-      'Giả định phục hồi sổ lệnh chuẩn tắc giữa các đợt chia nhỏ (full book replenishment, không own-impact chéo đợt) để minh họa đánh đổi trượt giá tức thời vs tổng phí/thuế cố định.',
+    optimalSlices,
+    frontierParams: {
+      feeRate: effectiveFeeRate,
+      sellTaxRate: effectiveSellTaxRate,
+      participationRate: effectiveRho,
+      replenishmentRate: effectiveRep,
+      riskAversion: effectiveLambda,
+      sliceIntervalS: intervalS,
+    },
+    assumptionNote,
   };
 }
 

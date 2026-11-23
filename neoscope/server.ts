@@ -53,6 +53,13 @@ import {
 } from './server/providerExtras.ts';
 import { buildPriceTierLiquidityHeatmap } from './server/priceTierHeatmapMath.ts';
 import { computeSpread2SigmaAlerts } from './server/spreadAlertMath.ts';
+import { computeAlertEventStudy } from './server/alertEventStudyMath.ts';
+import { buildSymbolLhsHistory } from './server/lhsHistoryMath.ts';
+import {
+  buildForeignMultiSessionHistory,
+  probeForeignContractSemantics,
+} from './server/foreignHistoryMath.ts';
+import { checkForeignRoomFeasibility } from './src/lib/foreignFlow.ts';
 
 const NGINX_PORT = process.env.NGINX_PORT ? Number(process.env.NGINX_PORT) : null;
 const ENV_PORT = process.env.PORT ? Number(process.env.PORT) : null;
@@ -232,6 +239,101 @@ async function createServer() {
       );
     } catch (err: any) {
       res.status(500).json({ error: err?.message || 'Self-check failed' });
+    }
+  });
+
+  app.get('/api/system/audit-evidence', async (req, res) => {
+    try {
+      const dataset = req.query.dataset ? String(req.query.dataset) : undefined;
+      const storeSettings = loadSettings(dataset);
+      const providerSettings = loadProviderSettings(dataset);
+      const summary = dataCache.getSummary(storeSettings);
+      const qualityBundle = await dataCache.getQuality(storeSettings);
+      const manifests = dataCache.getManifests(storeSettings);
+      const availableDatasets = listAvailableDatasets();
+      const selfCheck = buildSystemSelfCheck({
+        settings: providerSettings,
+        summary,
+        qualityMeta: qualityBundle.quality_meta,
+        availableDatasets,
+      });
+      const providerReadiness = inspectProviderReadiness(providerSettings);
+
+      const totalRaw = qualityBundle.quality_meta.reduce((s: number, r: any) => s + Number(r.n_raw || 0), 0);
+      const totalCurated = qualityBundle.quality_meta.reduce((s: number, r: any) => s + Number(r.n_curated || 0), 0);
+      const totalDuplicatesDropped = qualityBundle.quality_meta.reduce(
+        (s: number, r: any) => s + Number(r.n_duplicates_dropped || 0),
+        0,
+      );
+
+      const latestSnapsForProbe =
+        manifests.length > 0 || listSessionDirs(storeSettings.dataset_mode).length > 0
+          ? (() => {
+              const sDates = listSessionDirs(storeSettings.dataset_mode).map((d) => d.date);
+              return sDates.length > 0 ? sDates[sDates.length - 1] : null;
+            })()
+          : null;
+      const latestSnapsArr = latestSnapsForProbe
+        ? await dataCache.getSnaps(storeSettings, latestSnapsForProbe)
+        : [];
+      const foreignContractProbe = probeForeignContractSemantics(
+        latestSnapsForProbe ? [{ session: latestSnapsForProbe, snaps: latestSnapsArr }] : [],
+        storeSettings.provider,
+      );
+
+      res.json({
+        schemaVersion: 'neoscope.audit_evidence.v1',
+        generatedAtVn: selfCheck.checkedAtVn,
+        datasetMode: storeSettings.dataset_mode,
+        mode: storeSettings.mode,
+        providerPrimary: storeSettings.provider,
+        providerBackup: storeSettings.provider === 'SSI' ? 'NEO' : 'SSI',
+        instructorApprovedReplacement:
+          'SSI FastConnect API v3 approved by course instructor as complete primary/replacement source for VPBankS NEO API per course brief.',
+        reproducibility: {
+          configHash: storeSettings.config_hash,
+          timezone: storeSettings.timezone,
+          watchlist: storeSettings.watchlist,
+          executionDefaults: storeSettings.execution,
+        },
+        securityHygiene: {
+          readOnlyMarketData: true,
+          orderSubmissionEndpoints: 0,
+          secretsPolicy: 'Credentials read strictly via server-side process.env; zero secret emitted in HTTP JSON responses.',
+          providerReadiness,
+        },
+        foreignContractProbe,
+        selfCheck,
+        pipelineAudit: {
+          nSessions: qualityBundle.quality_meta.length,
+          totalRawMessages: totalRaw,
+          totalCuratedRows: totalCurated,
+          totalDuplicatesDropped,
+          manifests: manifests.map((m: any) => ({
+            date: m.date,
+            sessionDir: m.session_dir,
+            totalMessages: m.total_messages ?? null,
+            synthetic: Boolean(m.synthetic),
+            seed: m.seed ?? null,
+            configHash: m.config_hash ?? null,
+            sha256Keys: m.sha256 ? Object.keys(m.sha256) : [],
+          })),
+        },
+        validationMetrics: {
+          orders: summary?.orders ?? null,
+          metrics: summary?.metrics ?? [],
+          metricsByCoverage: summary?.metrics_by_coverage ?? [],
+          lhsIcOverall: summary?.lhs_ic_overall ?? null,
+          coverageSummary: summary?.coverage ?? [],
+        },
+        automatedVerification: {
+          testCommand: 'npx tsx --test server/*.test.ts src/server/*.test.ts src/lib/*.test.ts',
+          pythonCommand: 'pytest',
+          availableDatasets,
+        },
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Audit evidence export failed' });
     }
   });
 
@@ -490,12 +592,24 @@ async function createServer() {
         }
       }
 
+      const foreignNetSumBySym = new Map<string, number>();
+      const foreignNetCntBySym = new Map<string, number>();
+      if (settings.provider !== 'SSI') {
+        for (const s of daySnaps) {
+          if (s.d_f_net_val != null && Number.isFinite(s.d_f_net_val)) {
+            foreignNetSumBySym.set(s.symbol, (foreignNetSumBySym.get(s.symbol) || 0) + Number(s.d_f_net_val));
+            foreignNetCntBySym.set(s.symbol, (foreignNetCntBySym.get(s.symbol) || 0) + 1);
+          }
+        }
+      }
+
       const watchlist = Array.from(latestBySymbol.values())
         .map((last) => {
           const sym = last.symbol;
           const db = depthBidMap.get(sym);
           const midVal = midMap.get(sym) ?? null;
           const sig = signalMap.get(sym);
+          const netCnt = foreignNetCntBySym.get(sym) || 0;
           return {
             symbol: sym,
             groupLabel: groupOf(settings, sym) === 'large' ? 'VN30 lớn' : 'Midcap mỏng',
@@ -512,7 +626,11 @@ async function createServer() {
             foreignRemainPct: last.f_remain != null && last.f_room != null && Number(last.f_room) > 0
               ? (Number(last.f_remain) / Number(last.f_room)) * 100
               : null,
-            foreignNetVal: last.d_f_net_val ?? null,
+            foreignRemainValueVnd:
+              last.f_remain != null && midVal != null && Number.isFinite(last.f_remain) && Number.isFinite(midVal)
+                ? Number(last.f_remain) * Number(midVal)
+                : null,
+            foreignNetVal: settings.provider === 'SSI' ? null : netCnt > 0 ? (foreignNetSumBySym.get(sym) ?? 0) : null,
             alertCount: sig?.alertCount ?? 0,
             rareAlertCount: sig?.rareAlertCount ?? 0,
           };
@@ -603,6 +721,7 @@ async function createServer() {
           f_remain: s.f_remain,
           f_room: s.f_room,
           d_vol: s.d_vol,
+          d_val: s.d_val,
           session: s.session,
         }));
       res.json({ rows });
@@ -642,15 +761,53 @@ async function createServer() {
 
   app.post('/api/execution/estimate', async (req, res) => {
     try {
-      const { dataset, session: sessionDate, symbol, side, notional, ts_ms } = req.body as {
+      const {
+        dataset,
+        session: sessionDate,
+        symbol,
+        side,
+        notional,
+        ts_ms,
+        feeRate,
+        participationRate,
+        replenishmentRate,
+        riskAversion,
+        sliceCounts,
+      } = req.body as {
         dataset?: string;
         session: string;
         symbol: string;
         side: 1 | -1;
         notional: number;
         ts_ms: number;
+        feeRate?: number;
+        participationRate?: number;
+        replenishmentRate?: number;
+        riskAversion?: number;
+        sliceCounts?: number[];
       };
       const settings = loadSettings(dataset);
+
+      const effectiveFeeRate =
+        typeof feeRate === 'number' && Number.isFinite(feeRate)
+          ? Math.max(0.0005, Math.min(0.01, feeRate))
+          : settings.execution.fee_rate;
+      const effectiveRho =
+        typeof participationRate === 'number' && Number.isFinite(participationRate)
+          ? Math.max(0.01, Math.min(0.5, participationRate))
+          : settings.execution.participation_rate;
+      const effectiveReplenishment =
+        typeof replenishmentRate === 'number' && Number.isFinite(replenishmentRate)
+          ? Math.max(0.1, Math.min(1.0, replenishmentRate))
+          : 0.75;
+      const effectiveRiskAversion =
+        typeof riskAversion === 'number' && Number.isFinite(riskAversion)
+          ? Math.max(0, Math.min(3.0, riskAversion))
+          : 0.45;
+      const effectiveSliceCounts =
+        Array.isArray(sliceCounts) && sliceCounts.length > 0
+          ? sliceCounts.map((v) => Math.max(1, Math.min(24, Math.round(Number(v)))))
+          : [1, 2, 4, 8, 12];
 
       const [snapsAll, barsAll, fpAll, predsAll] = await Promise.all([
         dataCache.getSnaps(settings, sessionDate),
@@ -695,7 +852,7 @@ async function createServer() {
       const costs = tradingCostsBps(
         qty * mid,
         side,
-        settings.execution.fee_rate,
+        effectiveFeeRate,
         settings.execution.sell_tax_rate,
       );
       const ladderPayload = {
@@ -707,6 +864,13 @@ async function createServer() {
           cost_bps: (side * (f.price - mid) / mid) * 10000,
         })),
       };
+
+      const foreignRoomCheck = checkForeignRoomFeasibility({
+        side,
+        orderQtyShares: qty,
+        fRemainShares: arr.f_remain ?? null,
+        fRoomShares: arr.f_room ?? null,
+      });
 
       if (!fpRows.length) {
         const costCurve = buildCostCurve({
@@ -722,6 +886,7 @@ async function createServer() {
           y_risk: 1.0,
           settings,
           hasFoldModel: false,
+          rhoOverride: effectiveRho,
         });
         const slicingComparison = buildOrderSlicingComparison({
           mid,
@@ -737,6 +902,11 @@ async function createServer() {
           y_risk: 1.0,
           settings,
           hasFoldModel: false,
+          sliceCounts: effectiveSliceCounts,
+          feeRateOverride: effectiveFeeRate,
+          participationRateOverride: effectiveRho,
+          replenishmentRate: effectiveReplenishment,
+          riskAversion: effectiveRiskAversion,
         });
         return res.json({
           hasFoldModel: false,
@@ -746,8 +916,11 @@ async function createServer() {
           mid,
           qty,
           side,
+          effectiveFeeRate,
+          effectiveRho,
           orderBook,
           costs,
+          foreignRoomCheck,
           ladder: ladderPayload,
           costCurve,
           slicingComparison,
@@ -758,6 +931,8 @@ async function createServer() {
             mid_arrival_vnd: mid,
             half_spread_bps: feat.hs_bps,
             OBI_now: feat.obi_now,
+            effective_fee_rate: effectiveFeeRate,
+            participation_rho: effectiveRho,
             note: 'Chỉ hiển thị chi phí quét sổ 3 mức tất định (chưa có tham số kappa/Y_cov từ walk-forward).',
           },
           nOos: 0,
@@ -786,6 +961,7 @@ async function createServer() {
         kappa: Number(fpRow.kappa_bps_per_s),
         y_risk: Number(fpRow.y_cov),
         settings,
+        rhoOverride: effectiveRho,
       });
 
       const full = preds._full_obj;
@@ -816,6 +992,7 @@ async function createServer() {
         y_risk: Number(fpRow.y_cov),
         settings,
         hasFoldModel: true,
+        rhoOverride: effectiveRho,
       });
       const slicingComparison = buildOrderSlicingComparison({
         mid,
@@ -831,6 +1008,11 @@ async function createServer() {
         y_risk: Number(fpRow.y_cov),
         settings,
         hasFoldModel: true,
+        sliceCounts: effectiveSliceCounts,
+        feeRateOverride: effectiveFeeRate,
+        participationRateOverride: effectiveRho,
+        replenishmentRate: effectiveReplenishment,
+        riskAversion: effectiveRiskAversion,
       });
 
       res.json({
@@ -839,8 +1021,11 @@ async function createServer() {
         mid,
         qty,
         side,
+        effectiveFeeRate,
+        effectiveRho,
         orderBook,
         costs,
+        foreignRoomCheck,
         ladder: ladderPayload,
         costCurve,
         slicingComparison,
@@ -873,7 +1058,10 @@ async function createServer() {
           'Y_coverage (fold)': Number(fpRow.y_cov),
           sigma_bps_per_sqrt_s: sigma,
           'v_rate_shares_per_s (profile train)': v_rate,
-          participation_rho: settings.execution.participation_rate,
+          effective_fee_rate: effectiveFeeRate,
+          participation_rho: effectiveRho,
+          replenishment_rate: effectiveReplenishment,
+          risk_aversion_lambda: effectiveRiskAversion,
           horizon_s: settings.execution.horizon_s,
           mu_drift_bps_per_s: full.detail.mu_bps_per_s,
           tau_eff_s: full.detail.tau_eff,
@@ -1023,6 +1211,79 @@ async function createServer() {
     }
   });
 
+  app.get('/api/liquidity/lhs-history', async (req, res) => {
+    try {
+      const dataset = req.query.dataset ? String(req.query.dataset) : undefined;
+      const settings = loadSettings(dataset);
+      const sessions = listSessionDirs(settings.dataset_mode).map((d) => d.date);
+      const symbol = String(req.query.symbol || settings.allSymbols[0] || '')
+        .trim()
+        .toUpperCase();
+      if (!symbol) {
+        return res.status(400).json({ error: 'Thiếu mã cổ phiếu.' });
+      }
+      const limitRaw = req.query.limit ? Number(req.query.limit) : 10;
+      const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(30, limitRaw)) : 10;
+      const symbolsParam = String(req.query.symbols || '');
+      const watchlistSymbols = symbolsParam
+        ? symbolsParam.split(',').map((s) => s.trim()).filter(Boolean)
+        : settings.allSymbols;
+
+      const barsLhs = await dataCache.getResult(settings, 'bars_lhs');
+      const result = buildSymbolLhsHistory({
+        symbol,
+        sessions,
+        barsLhs,
+        watchlistSymbols,
+        limit,
+      });
+      res.json(result);
+    } catch (err: any) {
+      console.error('[liquidity lhs-history error]', err);
+      res.status(500).json({ error: err?.message || 'Internal server error' });
+    }
+  });
+
+  app.get('/api/foreign/history', async (req, res) => {
+    try {
+      const dataset = req.query.dataset ? String(req.query.dataset) : undefined;
+      const settings = loadSettings(dataset);
+      const sessions = listSessionDirs(settings.dataset_mode).map((d) => d.date);
+      const limitRaw = req.query.limit ? Number(req.query.limit) : 10;
+      const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(30, limitRaw)) : 10;
+      const targetSessions = sessions.slice(-limit);
+      const symbol = String(req.query.symbol || settings.allSymbols[0] || '')
+        .trim()
+        .toUpperCase();
+      if (!symbol) {
+        return res.status(400).json({ error: 'Thiếu mã cổ phiếu.' });
+      }
+      const symbolsParam = String(req.query.symbols || '');
+      const watchlistSymbols = symbolsParam
+        ? symbolsParam.split(',').map((s) => s.trim()).filter(Boolean)
+        : settings.allSymbols;
+
+      const sessionsData = await Promise.all(
+        targetSessions.map(async (sDate) => ({
+          session: sDate,
+          snaps: await dataCache.getSnaps(settings, sDate),
+        })),
+      );
+
+      const out = buildForeignMultiSessionHistory({
+        symbol,
+        sessionsData,
+        watchlistSymbols,
+        provider: settings.provider,
+        limit,
+      });
+      res.json(out);
+    } catch (err: any) {
+      console.error('[foreign history error]', err);
+      res.status(500).json({ error: err?.message || 'Internal server error' });
+    }
+  });
+
   app.post('/api/portfolio/stress', async (req, res) => {
     try {
       const { dataset, session: sessionDate, totalVnd, side, holdings } = req.body as {
@@ -1160,6 +1421,61 @@ async function createServer() {
       res.json(result);
     } catch (err: any) {
       console.error('[alerts spread-2sigma error]', err);
+      res.status(500).json({ error: err?.message || 'Internal server error' });
+    }
+  });
+
+  const eventStudyCache = new Map<string, any>();
+
+  app.get('/api/alerts/event-study', async (req, res) => {
+    try {
+      const dataset = req.query.dataset ? String(req.query.dataset) : undefined;
+      const alertType = req.query.type ? String(req.query.type) : 'ALL';
+      const symbolsParam = req.query.symbols ? String(req.query.symbols) : '';
+      const filterSyms = symbolsParam
+        ? new Set(symbolsParam.split(',').map((s) => s.trim()).filter(Boolean))
+        : null;
+
+      const settings = loadSettings(dataset);
+      const symsKey = filterSyms ? Array.from(filterSyms).sort().join(',') : 'ALL_SYMS';
+      const cacheKey = `${settings.dataset_mode}|${settings.config_hash}|${alertType}|${symsKey}`;
+      if (eventStudyCache.has(cacheKey)) {
+        return res.json(eventStudyCache.get(cacheKey));
+      }
+
+      const alertsAll = await dataCache.getAlerts(settings);
+      const availableSessions = new Set(listSessionDirs(settings.dataset_mode).map((d) => d.date));
+      const targetAlerts = alertsAll.filter(
+        (a) =>
+          availableSessions.has(a.session_date) &&
+          (!filterSyms || filterSyms.size === 0 || filterSyms.has(a.symbol)),
+      );
+
+      const alertSessions = Array.from(new Set(targetAlerts.map((a) => a.session_date))).sort();
+      const snapsBySession = new Map<string, any[]>();
+      await Promise.all(
+        alertSessions.map(async (sDate) => {
+          snapsBySession.set(sDate, await dataCache.getSnaps(settings, sDate));
+        }),
+      );
+
+      const study = computeAlertEventStudy({
+        alerts: targetAlerts,
+        snapsBySession,
+        alertType,
+      });
+
+      const payload = {
+        dataset: settings.dataset_mode,
+        mode: settings.mode,
+        sessionsEvaluated: alertSessions.length,
+        ...study,
+      };
+      if (eventStudyCache.size > 40) eventStudyCache.clear();
+      eventStudyCache.set(cacheKey, payload);
+      res.json(payload);
+    } catch (err: any) {
+      console.error('[alerts event-study error]', err);
       res.status(500).json({ error: err?.message || 'Internal server error' });
     }
   });

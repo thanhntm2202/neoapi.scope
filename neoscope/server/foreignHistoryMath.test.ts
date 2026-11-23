@@ -1,0 +1,73 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildForeignMultiSessionHistory,
+  probeForeignContractSemantics,
+} from './foreignHistoryMath.ts';
+
+test('buildForeignMultiSessionHistory computes 10-session room delta, streaks, and remain VND value', () => {
+  const sessionsData = [
+    {
+      session: '2026-11-12',
+      snaps: [
+        { symbol: 'HPG', ts_ms: 1000, mid: 30_000, f_remain: 30_000_000, f_room: 100_000_000, d_val: 5e9, d_f_net_val: 500_000_000 },
+        { symbol: 'DIG', ts_ms: 1000, mid: 20_000, f_remain: 8_000_000, f_room: 100_000_000, d_val: 2e9, d_f_net_val: -100_000_000 },
+      ],
+    },
+    {
+      session: '2026-11-13',
+      snaps: [
+        { symbol: 'HPG', ts_ms: 2000, mid: 30_500, f_remain: 25_000_000, f_room: 100_000_000, d_val: 6e9, d_f_net_val: 600_000_000 },
+        { symbol: 'DIG', ts_ms: 2000, mid: 19_500, f_remain: 6_000_000, f_room: 100_000_000, d_val: 2e9, d_f_net_val: -200_000_000 },
+      ],
+    },
+    {
+      session: '2026-11-16',
+      snaps: [
+        { symbol: 'HPG', ts_ms: 3000, mid: 31_000, f_remain: 20_000_000, f_room: 100_000_000, d_val: 10e9, d_f_net_val: 900_000_000 },
+        { symbol: 'DIG', ts_ms: 3000, mid: 19_000, f_remain: 4_000_000, f_room: 100_000_000, d_val: 2e9, d_f_net_val: -50_000_000 },
+      ],
+    },
+  ];
+
+  const out = buildForeignMultiSessionHistory({
+    symbol: 'HPG',
+    sessionsData,
+    watchlistSymbols: ['HPG', 'DIG'],
+    provider: 'NEO',
+    limit: 10,
+  });
+
+  assert.equal(out.sessionsEvaluated, 3);
+  assert.equal(out.series[2].remainPct, 20);
+  assert.equal(out.series[2].dailyRoomDeltaPctPts, -5);
+  assert.equal(out.series[2].remainValueVnd, 20_000_000 * 31_000);
+  assert.equal(out.summary.roomDelta10sPctPts, -10); // 20% - 30%
+  assert.equal(out.summary.cumNetVnd10s, 2_000_000_000);
+  assert.equal(out.summary.consecutiveBuyStreak, 3);
+  assert.equal(out.summary.consecutiveSellStreak, 0);
+
+  // Sorted tightest room first: DIG (4% CRITICAL) before HPG (20% SUFFICIENT)
+  assert.equal(out.leaderboard[0].symbol, 'DIG');
+  assert.equal(out.leaderboard[0].riskBand, 'CRITICAL');
+  assert.equal(out.leaderboard[0].consecutiveSellStreak, 3);
+});
+
+test('probeForeignContractSemantics confirms valid room and locks SSI flow safely', () => {
+  const ssiProbe = probeForeignContractSemantics(
+    [
+      {
+        session: '2026-11-16',
+        snaps: [
+          { f_remain: 100_000, f_room: 1_000_000, d_f_net_val: 50_000_000 },
+          { f_remain: 95_000, f_room: 1_000_000, d_f_net_val: 10_000_000 },
+        ],
+      },
+    ],
+    'SSI',
+  );
+  assert.equal(ssiProbe.roomContractStatus, 'CONFIRMED');
+  assert.equal(ssiProbe.roomFieldCoveragePct, 100);
+  assert.equal(ssiProbe.outOfBoundsRoomCount, 0);
+  assert.equal(ssiProbe.flowContractStatus, 'LOCKED_SSI');
+});

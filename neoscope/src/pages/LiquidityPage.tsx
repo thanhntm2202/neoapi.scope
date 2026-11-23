@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity, ChevronLeft, ChevronRight, Download, Pause, Play, ShieldAlert, SlidersHorizontal } from 'lucide-react';
 import { computeWeightedLhs, LhsWeights } from '../../server/liquidityMath';
 import { PlotlyChart } from '../components/PlotlyChart';
+import { LhsHistoryAreaPanel } from '../components/LhsHistoryAreaPanel';
 import { PriceTierHeatmapPanel } from '../components/PriceTierHeatmapPanel';
 import { SectionHeading } from '../components/ThemeParts';
 import {
@@ -15,15 +16,18 @@ import {
   C_THIN,
   downloadCsv,
   fmtNum,
+  fmtShares,
   fmtVnd,
   fmtVnHm,
   toVnIsoLocal,
 } from '../lib/format';
 import { buildIntradayHeatmapMatrix, HeatmapMetric } from '../lib/tradingview';
+import { roomRiskBand, RoomRiskBand } from '../lib/foreignFlow';
 
 interface LiquidityPageProps {
   dataset?: string;
   session?: string;
+  provider?: string;
   settings?: any;
   sessionData: any;
   symbols: string[];
@@ -70,6 +74,7 @@ const WEIGHT_PRESETS: { id: string; label: string; weights: LhsWeights }[] = [
 export const LiquidityPage: React.FC<LiquidityPageProps> = ({
   dataset = '',
   session = '',
+  provider = 'SYNTHETIC',
   settings,
   sessionData,
   symbols,
@@ -133,12 +138,17 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
 
   const symOptions: string[] = useMemo(() => atT.map((r: any) => String(r.symbol)), [atT]);
   const [selectedSym, setSelectedSym] = useState<string>('');
+  const [radarSym, setRadarSym] = useState<string>('');
   const [symA, setSymA] = useState<string>('');
   const [symB, setSymB] = useState<string>('');
+  const [foreignHistory, setForeignHistory] = useState<any>(null);
+  const [foreignHistoryLoading, setForeignHistoryLoading] = useState<boolean>(false);
+  const [foreignHistoryErr, setForeignHistoryErr] = useState<string>('');
 
   useEffect(() => {
     if (preferredSym && symOptions.includes(preferredSym)) {
       setSelectedSym(preferredSym);
+      setRadarSym(preferredSym);
       setSymA(preferredSym);
       onConsumePreferredSym?.();
     }
@@ -147,12 +157,40 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
   useEffect(() => {
     if (symOptions.length) {
       if (!selectedSym || !symOptions.includes(selectedSym)) setSelectedSym(symOptions[0]);
+      if (!radarSym || !symOptions.includes(radarSym)) setRadarSym(symOptions[0]);
       if (!symA || !symOptions.includes(symA)) setSymA(symOptions[0]);
       if (!symB || !symOptions.includes(symB) || symB === symA) {
         setSymB(symOptions.find((x: string) => x !== (symA || symOptions[0])) || symOptions[0]);
       }
     }
-  }, [symOptions, selectedSym, symA, symB]);
+  }, [symOptions, selectedSym, radarSym, symA, symB]);
+
+  useEffect(() => {
+    const activeSym = radarSym || selectedSym || symbols[0] || '';
+    if (!activeSym) return;
+    const ctrl = new AbortController();
+    setForeignHistoryLoading(true);
+    setForeignHistoryErr('');
+    const p = new URLSearchParams({ symbol: activeSym, limit: '10' });
+    if (dataset) p.set('dataset', dataset);
+    if (symbols.length) p.set('symbols', symbols.join(','));
+    fetch(`/api/foreign/history?${p.toString()}`, { signal: ctrl.signal })
+      .then(async (r) => {
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || 'Không tải được lịch sử room ngoại 10 phiên.');
+        return d;
+      })
+      .then((d) => setForeignHistory(d))
+      .catch((err) => {
+        if (err?.name !== 'AbortError') {
+          setForeignHistoryErr(err?.message || 'Lỗi tải chuỗi 10 phiên room ngoại.');
+        }
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setForeignHistoryLoading(false);
+      });
+    return () => ctrl.abort();
+  }, [dataset, radarSym, selectedSym, symbols]);
 
   const pickedRow = useMemo(() => {
     return atT.find((r: any) => r.symbol === selectedSym) || atT[0];
@@ -759,6 +797,13 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
         alt="Diễn biến điểm LHS trong ngày của các mã được chọn."
       />
 
+      <LhsHistoryAreaPanel
+        dataset={dataset}
+        session={session}
+        symbols={symbols}
+        preferredSymbol={selectedSym}
+      />
+
       {heatmapData.length > 0 && (
         <div className="card-panel" style={{ marginTop: 16 }}>
           <div
@@ -1330,6 +1375,422 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
           </div>
         )}
       </div>
+
+      {(() => {
+        const wl: any[] = sessionData?.watchlist || [];
+        if (!wl.length) return null;
+        const bandLabels: Record<RoomRiskBand, { label: string; cls: string }> = {
+          CRITICAL: { label: 'Kịch trần (<5%)', cls: 'critical' },
+          LOW: { label: 'Sắp đầy (<10%)', cls: 'low' },
+          WATCH: { label: 'Theo dõi (<20%)', cls: 'watch' },
+          SUFFICIENT: { label: 'Thông thoáng', cls: 'sufficient' },
+          NO_DATA: { label: 'Chưa có room', cls: 'nodata' },
+        };
+        const leaderboardMap = new Map<string, any>(
+          ((foreignHistory?.leaderboard || []) as any[]).map((row) => [String(row.symbol), row]),
+        );
+
+        const enriched = [...wl]
+          .map((w) => {
+            const pct =
+              w.foreignRemainPct !== null && w.foreignRemainPct !== undefined && Number.isFinite(w.foreignRemainPct)
+                ? Number(w.foreignRemainPct)
+                : null;
+            const lb = leaderboardMap.get(String(w.symbol));
+            const remainVal =
+              lb?.remainValueVnd ??
+              (w.foreignRemainValueVnd != null && Number.isFinite(w.foreignRemainValueVnd)
+                ? Number(w.foreignRemainValueVnd)
+                : null);
+            return {
+              ...w,
+              remainPctNum: pct,
+              remainValueVnd: remainVal,
+              band: roomRiskBand(pct),
+              roomDelta10sPctPts: lb?.roomDelta10sPctPts ?? null,
+              cumNetVnd10s: lb?.cumNetVnd10s ?? null,
+              consecutiveBuyStreak: lb?.consecutiveBuyStreak ?? 0,
+              consecutiveSellStreak: lb?.consecutiveSellStreak ?? 0,
+            };
+          })
+          .sort((a, b) => (a.remainPctNum ?? 999) - (b.remainPctNum ?? 999));
+
+        const withRoom = enriched.filter((w) => w.remainPctNum !== null);
+        const criticalOrLow = enriched.filter((w) => w.band === 'CRITICAL' || w.band === 'LOW');
+        const medRemainPct =
+          withRoom.length > 0
+            ? [...withRoom].sort((a, b) => a.remainPctNum! - b.remainPctNum!)[Math.floor(withRoom.length / 2)].remainPctNum!
+            : null;
+        const isSsiLive = provider === 'SSI';
+        const activeRadarSym = radarSym || selectedSym || enriched[0]?.symbol || '';
+        const histSeries: any[] = foreignHistory?.series || [];
+        const histSummary = foreignHistory?.summary || null;
+        const activeWatch = enriched.find((w) => w.symbol === activeRadarSym) || enriched[0];
+
+        const trajDates = histSeries.map((pt) => String(pt.session).slice(5));
+        const trajPcts = histSeries.map((pt) => pt.remainPct);
+        const trajNets = histSeries.map((pt) =>
+          pt.foreignNetVnd !== null && Number.isFinite(pt.foreignNetVnd) ? pt.foreignNetVnd / 1e9 : null,
+        );
+        const hasTrajFlow = !isSsiLive && trajNets.some((v) => v !== null);
+        const rightPad = Math.max(trajDates.length - 0.65, 0.5);
+
+        const streakLabel = isSsiLive
+          ? 'Khóa SSI'
+          : (histSummary?.consecutiveBuyStreak ?? 0) > 0
+            ? `+${histSummary.consecutiveBuyStreak}p mua ròng`
+            : (histSummary?.consecutiveSellStreak ?? 0) > 0
+              ? `-${histSummary.consecutiveSellStreak}p bán ròng`
+              : 'Trung tính';
+
+        const streakColor = isSsiLive
+          ? C_MUTED
+          : (histSummary?.consecutiveBuyStreak ?? 0) > 0
+            ? C_GOOD
+            : (histSummary?.consecutiveSellStreak ?? 0) > 0
+              ? C_BAD
+              : C_TEXT;
+
+        return (
+          <div className="card-panel" id="foreign-room-radar-card" style={{ marginTop: 18 }}>
+            <div className="h2h-header-row" style={{ marginBottom: 8 }}>
+              <div>
+                <div className="narrative-head" style={{ marginBottom: 4 }}>
+                  <span className="narrative-badge">Bloom #4 · Giám sát Dư địa Ngoại 10 Phiên</span>
+                  <h4 className="narrative-title">
+                    Radar Room Ngoại, Chuỗi Mua/Bán &amp; Kỷ luật Provenance ({provider})
+                  </h4>
+                </div>
+                <p className="small-caption" style={{ margin: 0 }}>
+                  Theo dõi <code>f_remain / f_room</code> kèm sức chứa VND, biến động room 10 phiên gần nhất và phân tầng cảnh báo{' '}
+                  <strong>&lt;5% (Critical)</strong> · <strong>&lt;10% (Low)</strong> · <strong>&lt;20% (Watch)</strong>.
+                </p>
+              </div>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <span className={`probe-cred-pill ${withRoom.length > 0 ? 'ok' : 'miss'}`}>
+                  Room: {withRoom.length > 0 ? 'Xác nhận' : 'Thiếu'}
+                </span>
+                <span className={`probe-cred-pill ${isSsiLive ? 'miss' : 'ok'}`}>
+                  Flow: {isSsiLive ? 'Khóa SSI' : 'Xác nhận'}
+                </span>
+                <label className="small-caption" htmlFor="foreign-radar-sym-select" style={{ margin: 0 }}>
+                  Quỹ đạo 10p:
+                </label>
+                <select
+                  id="foreign-radar-sym-select"
+                  className="neo-select"
+                  value={activeRadarSym}
+                  onChange={(e) => setRadarSym(e.target.value)}
+                  style={{ width: 110 }}
+                >
+                  {enriched.map((w) => (
+                    <option key={w.symbol} value={w.symbol}>
+                      {w.symbol}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {isSsiLive ? (
+              <div className="callout warning" style={{ marginBottom: 12 }}>
+                <ShieldAlert size={16} style={{ flexShrink: 0 }} />
+                <span>
+                  <strong>Provenance Gate (SSI FastConnect v3):</strong> Tách bạch trạng thái trường —{' '}
+                  <strong>Room (<code>currentRoom / totalRoom</code>): ĐÃ XÁC NHẬN</strong> để tính sức chứa VND &amp; cảnh báo cạn room;{' '}
+                  <strong>Flow (<code>foreignBuyVol / foreignSellVol</code>): KHÓA</strong> do chưa có xác nhận hợp đồng cumulative vs per-event trên SSI streaming.
+                </span>
+              </div>
+            ) : (
+              <div className="callout info" style={{ marginBottom: 12 }}>
+                <Activity size={16} style={{ flexShrink: 0 }} />
+                <span>
+                  Đang ở chế độ <strong>{provider}</strong>: đồng thời xác thực cả quỹ đạo <code>% room còn lại</code> và{' '}
+                  <code>d_f_net_val</code> (kèm chuỗi phiên mua/bán ròng liên tiếp) trên tối đa 10 phiên.
+                </span>
+              </div>
+            )}
+
+            <div className="metric-grid" style={{ marginBottom: 12 }}>
+              <div className="metric-card">
+                <div className="m-label">Room còn lại ({activeRadarSym})</div>
+                <div className="m-val">
+                  {fmtShares(activeWatch?.foreignRemain ?? histSummary?.latestRemainShares)}
+                </div>
+                <div className="m-delta">
+                  Sức chứa:{' '}
+                  {activeWatch?.remainValueVnd != null
+                    ? `${fmtVnd(activeWatch.remainValueVnd)} đ`
+                    : histSummary?.latestRemainValueVnd != null
+                      ? `${fmtVnd(histSummary.latestRemainValueVnd)} đ`
+                      : '—'}
+                </div>
+              </div>
+              <div className="metric-card">
+                <div className="m-label">Biến động Room {foreignHistory?.sessionsEvaluated || 10}p ({activeRadarSym})</div>
+                <div
+                  className="m-val"
+                  style={{
+                    color:
+                      histSummary?.roomDelta10sPctPts == null
+                        ? C_TEXT
+                        : histSummary.roomDelta10sPctPts >= 0
+                          ? C_GOOD
+                          : C_BAD,
+                  }}
+                >
+                  {histSummary?.roomDelta10sPctPts != null
+                    ? `${histSummary.roomDelta10sPctPts >= 0 ? '+' : ''}${histSummary.roomDelta10sPctPts.toFixed(2)} đpt`
+                    : '—'}
+                </div>
+                <div className="m-delta">
+                  Trung vị rổ: {medRemainPct !== null ? `${medRemainPct.toFixed(1)}%` : '—'} ({withRoom.length}/{enriched.length} mã)
+                </div>
+              </div>
+              <div className="metric-card">
+                <div className="m-label">Chuỗi &amp; Dòng ròng 10p ({activeRadarSym})</div>
+                <div className="m-val" style={{ fontSize: 16, color: streakColor }}>
+                  {streakLabel}
+                </div>
+                <div className="m-delta">
+                  {isSsiLive
+                    ? 'Giữ nguyên nguyên tắc Room-Only'
+                    : histSummary?.cumNetVnd10s != null
+                      ? `Tổng ròng: ${histSummary.cumNetVnd10s >= 0 ? '+' : ''}${fmtVnd(histSummary.cumNetVnd10s)} đ`
+                      : 'Chưa có flow'}
+                </div>
+              </div>
+              <div className="metric-card">
+                <div className="m-label">Mã cảnh báo cạn room (&lt;10%)</div>
+                <div className="m-val" style={{ color: criticalOrLow.length > 0 ? '#fbbf24' : '#4dd0c1' }}>
+                  {criticalOrLow.length}
+                </div>
+                <div className="m-delta">
+                  {criticalOrLow.length > 0
+                    ? criticalOrLow.map((x) => x.symbol).join(', ')
+                    : 'Không có mã căng room'}
+                </div>
+              </div>
+            </div>
+
+            {foreignHistoryErr && (
+              <div className="callout error" style={{ marginBottom: 10 }}>
+                {foreignHistoryErr}
+              </div>
+            )}
+
+            <div className="split-2" style={{ marginBottom: 12 }}>
+              <div>
+                {withRoom.length > 0 && (
+                  <PlotlyChart
+                    data={[
+                      {
+                        type: 'bar',
+                        x: withRoom.map((w) => w.symbol),
+                        y: withRoom.map((w) => w.remainPctNum),
+                        name: '% Room ngoại còn lại',
+                        marker: {
+                          color: withRoom.map((w) =>
+                            w.band === 'CRITICAL'
+                              ? C_BAD
+                              : w.band === 'LOW'
+                                ? '#f59e0b'
+                                : w.band === 'WATCH'
+                                  ? '#38bdf8'
+                                  : C_GOOD,
+                          ),
+                        },
+                        hovertemplate: '%{x}: %{y:.2f}% room còn lại<extra></extra>',
+                      },
+                    ]}
+                    height={250}
+                    title="Cross-section % Room ngoại còn lại (Ngưỡng 5% / 10% / 20%)"
+                    layout={{
+                      yaxis: { title: '% Room còn lại', rangemode: 'tozero' },
+                      shapes: [
+                        { type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 5, y1: 5, line: { color: C_BAD, width: 1.2, dash: 'dash' } },
+                        { type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 10, y1: 10, line: { color: '#f59e0b', width: 1.2, dash: 'dot' } },
+                        { type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 20, y1: 20, line: { color: '#38bdf8', width: 1.1, dash: 'dot' } },
+                      ],
+                      margin: { l: 48, r: 22, t: 48, b: 38 },
+                    }}
+                    alt="Biểu đồ cột phần trăm room ngoại còn lại của từng cổ phiếu kèm ngưỡng cảnh báo 5%, 10% và 20%."
+                  />
+                )}
+              </div>
+              <div style={{ position: 'relative' }}>
+                {foreignHistoryLoading && !histSeries.length ? (
+                  <div className="skeleton-bar" aria-label="Đang tải quỹ đạo room ngoại 10 phiên" style={{ height: 250 }} />
+                ) : histSeries.length > 0 && trajPcts.some((v) => v !== null) ? (
+                  <PlotlyChart
+                    data={[
+                      ...(hasTrajFlow
+                        ? [
+                            {
+                              type: 'bar',
+                              x: trajDates,
+                              y: trajNets,
+                              name: 'Mua/bán ròng (tỷ đ)',
+                              marker: {
+                                color: trajNets.map((v) =>
+                                  (v ?? 0) >= 0 ? 'rgba(38, 166, 154, 0.32)' : 'rgba(239, 83, 80, 0.32)',
+                                ),
+                              },
+                              yaxis: 'y2',
+                              hovertemplate: '%{x}: %{y:+.2f} tỷ đ<extra></extra>',
+                            },
+                          ]
+                        : []),
+                      {
+                        type: 'scatter',
+                        mode: 'lines+markers',
+                        x: trajDates,
+                        y: trajPcts,
+                        name: '% Room còn lại',
+                        fill: 'tozeroy',
+                        fillcolor: 'rgba(56, 189, 248, 0.14)',
+                        line: { color: '#38bdf8', width: 2.3 },
+                        marker: { size: 6, color: '#38bdf8' },
+                        hovertemplate: '%{x}: %{y:.2f}% room còn lại<extra></extra>',
+                      },
+                    ]}
+                    height={250}
+                    title={`Quỹ đạo % Room ngoại ${histSeries.length} phiên · ${activeRadarSym}`}
+                    layout={{
+                      xaxis: { type: 'category', range: [-0.35, rightPad] },
+                      yaxis: { title: '% Room còn lại', range: [0, 108] },
+                      ...(hasTrajFlow
+                        ? {
+                            yaxis2: {
+                              title: 'Ròng (tỷ đ)',
+                              overlaying: 'y',
+                              side: 'right',
+                              showgrid: false,
+                              zeroline: true,
+                              zerolinecolor: C_GRID,
+                            },
+                          }
+                        : {}),
+                      legend: { orientation: 'h', y: 1.18, x: 0 },
+                      shapes: [
+                        { type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 5, y1: 5, line: { color: C_BAD, width: 1.1, dash: 'dash' } },
+                        { type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 10, y1: 10, line: { color: '#f59e0b', width: 1.1, dash: 'dot' } },
+                      ],
+                      margin: { l: 48, r: 58, t: 66, b: 38 },
+                    }}
+                    alt={`Biểu đồ quỹ đạo phần trăm room ngoại của ${activeRadarSym} qua ${histSeries.length} phiên gần nhất.`}
+                  />
+                ) : (
+                  <div className="callout info" style={{ height: 250, alignItems: 'center' }}>
+                    <span>Chưa có chuỗi dữ liệu room ngoại nhiều phiên cho mã {activeRadarSym}.</span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="table-wrap" style={{ marginTop: 12 }}>
+              <table className="neo-table compact">
+                <thead>
+                  <tr>
+                    <th>Mã</th>
+                    <th>Nhóm</th>
+                    <th className="num">Room còn / Tổng</th>
+                    <th className="num">Sức chứa (VND)</th>
+                    <th className="num">% Còn lại</th>
+                    <th className="num">Δ 10p</th>
+                    <th>Cảnh báo</th>
+                    <th className="num">Chuỗi NN</th>
+                    <th className="num">Ròng phiên</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {enriched.map((w) => {
+                    const b = bandLabels[w.band as RoomRiskBand];
+                    const isFocused = w.symbol === activeRadarSym;
+                    const rowStreak = isSsiLive
+                      ? 'Khóa SSI'
+                      : w.consecutiveBuyStreak > 0
+                        ? `+${w.consecutiveBuyStreak}p mua`
+                        : w.consecutiveSellStreak > 0
+                          ? `-${w.consecutiveSellStreak}p bán`
+                          : '—';
+                    return (
+                      <tr key={w.symbol} style={isFocused ? { background: 'rgba(56, 189, 248, 0.08)' } : undefined}>
+                        <td>
+                          <button
+                            type="button"
+                            className="btn"
+                            style={{ padding: '2px 8px', fontSize: 12, fontWeight: 700 }}
+                            onClick={() => setRadarSym(w.symbol)}
+                            aria-label={`Xem quỹ đạo room ngoại 10 phiên của ${w.symbol}`}
+                          >
+                            {w.symbol}
+                          </button>
+                        </td>
+                        <td style={{ whiteSpace: 'nowrap' }}>{w.group === 'thin' ? 'Midcap' : 'VN30'}</td>
+                        <td className="num" style={{ whiteSpace: 'nowrap' }}>
+                          {fmtShares(w.foreignRemain)}{' '}
+                          <span style={{ color: C_MUTED, fontSize: 11 }}>/ {fmtShares(w.foreignRoom)}</span>
+                        </td>
+                        <td className="num" style={{ whiteSpace: 'nowrap' }}>
+                          {w.remainValueVnd != null && Number.isFinite(w.remainValueVnd)
+                            ? `${fmtVnd(w.remainValueVnd)} đ`
+                            : '—'}
+                        </td>
+                        <td className="num">
+                          {w.remainPctNum !== null ? `${w.remainPctNum.toFixed(2)}%` : '—'}
+                        </td>
+                        <td
+                          className="num"
+                          style={{
+                            whiteSpace: 'nowrap',
+                            color:
+                              w.roomDelta10sPctPts == null
+                                ? C_MUTED
+                                : w.roomDelta10sPctPts >= 0
+                                  ? C_GOOD
+                                  : C_BAD,
+                          }}
+                        >
+                          {w.roomDelta10sPctPts != null
+                            ? `${w.roomDelta10sPctPts >= 0 ? '+' : ''}${w.roomDelta10sPctPts.toFixed(2)} đpt`
+                            : '—'}
+                        </td>
+                        <td>
+                          <span className={`room-risk-pill ${b.cls}`}>{b.label}</span>
+                        </td>
+                        <td
+                          className="num"
+                          style={{
+                            whiteSpace: 'nowrap',
+                            color: isSsiLive
+                              ? C_MUTED
+                              : w.consecutiveBuyStreak > 0
+                                ? C_GOOD
+                                : w.consecutiveSellStreak > 0
+                                  ? C_BAD
+                                  : C_MUTED,
+                            fontWeight: w.consecutiveBuyStreak > 0 || w.consecutiveSellStreak > 0 ? 700 : 400,
+                          }}
+                        >
+                          {rowStreak}
+                        </td>
+                        <td className="num" style={{ whiteSpace: 'nowrap', color: isSsiLive ? '#787b86' : undefined }}>
+                          {isSsiLive
+                            ? '— (SSI)'
+                            : w.foreignNetVal != null && Number.isFinite(w.foreignNetVal)
+                              ? `${w.foreignNetVal >= 0 ? '+' : ''}${fmtVnd(w.foreignNetVal)} đ`
+                              : '—'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

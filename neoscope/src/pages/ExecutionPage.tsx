@@ -61,6 +61,26 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
   const [simResult, setSimResult] = useState<any>(null);
   const [simLoading, setSimLoading] = useState<boolean>(false);
 
+  const [execFeeRate, setExecFeeRate] = useState<number>(
+    Number(settings?.execution?.fee_rate ?? 0.0015),
+  );
+  const [execRho, setExecRho] = useState<number>(
+    Number(settings?.execution?.participation_rate ?? 0.15),
+  );
+  const [execRepRate, setExecRepRate] = useState<number>(0.75);
+  const [execRiskLambda, setExecRiskLambda] = useState<number>(0.45);
+  const userTouchedFrontierRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (userTouchedFrontierRef.current) return;
+    if (typeof settings?.execution?.fee_rate === 'number') {
+      setExecFeeRate(settings.execution.fee_rate);
+    }
+    if (typeof settings?.execution?.participation_rate === 'number') {
+      setExecRho(settings.execution.participation_rate);
+    }
+  }, [settings?.execution?.fee_rate, settings?.execution?.participation_rate]);
+
   useEffect(() => {
     if (preferredTsMs !== null && preferredTsMs !== undefined && Number.isFinite(preferredTsMs)) {
       pendingTsMsRef.current = preferredTsMs;
@@ -183,6 +203,11 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
         side,
         notional,
         ts_ms: selectedTs.ts_ms,
+        feeRate: execFeeRate,
+        participationRate: execRho,
+        replenishmentRate: execRepRate,
+        riskAversion: execRiskLambda,
+        sliceCounts: [1, 2, 4, 8, 12],
       }),
     })
       .then(async (r) => {
@@ -208,7 +233,18 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [dataset, session, sym, side, notional, selectedTs?.ts_ms]);
+  }, [
+    dataset,
+    session,
+    sym,
+    side,
+    notional,
+    selectedTs?.ts_ms,
+    execFeeRate,
+    execRho,
+    execRepRate,
+    execRiskLambda,
+  ]);
 
   // Smart default contrast symbol for Head-to-Head comparator (VN30 vs Midcap mỏng)
   useEffect(() => {
@@ -248,6 +284,11 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
         side,
         notional,
         ts_ms: selectedTs.ts_ms,
+        feeRate: execFeeRate,
+        participationRate: execRho,
+        replenishmentRate: execRepRate,
+        riskAversion: execRiskLambda,
+        sliceCounts: [1, 2, 4, 8, 12],
       }),
     })
       .then(async (r) => {
@@ -273,7 +314,19 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [dataset, session, sym, compareSym, side, notional, selectedTs?.ts_ms]);
+  }, [
+    dataset,
+    session,
+    sym,
+    compareSym,
+    side,
+    notional,
+    selectedTs?.ts_ms,
+    execFeeRate,
+    execRho,
+    execRepRate,
+    execRiskLambda,
+  ]);
 
   const runSimulator = async () => {
     if (!estimate || !selectedTs) return;
@@ -742,7 +795,7 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                 {((estimate.costs.fee_vnd + estimate.costs.tax_vnd) / 1e6).toFixed(2)} triệu đ
               </div>
               <div className="m-delta">
-                phí {(settings.execution.fee_rate * 100).toFixed(2)}%, thuế bán{' '}
+                phí {((estimate.effectiveFeeRate ?? settings.execution.fee_rate) * 100).toFixed(2)}%, thuế bán{' '}
                 {(settings.execution.sell_tax_rate * 100).toFixed(1)}%
               </div>
             </div>
@@ -762,6 +815,27 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
               </>
             )}
           </div>
+
+          {estimate.foreignRoomCheck &&
+            estimate.side === 1 &&
+            estimate.foreignRoomCheck.status !== 'NOT_APPLICABLE' && (
+              <div
+                id="execution-foreign-room-check"
+                className={`callout ${
+                  estimate.foreignRoomCheck.status === 'EXCEEDS_ROOM'
+                    ? 'error'
+                    : estimate.foreignRoomCheck.status === 'TIGHT'
+                      ? 'warning'
+                      : 'info'
+                }`}
+                style={{ marginTop: 8 }}
+              >
+                <span>
+                  <strong>Ràng buộc Room Ngoại (Lệnh Mua NĐT Nước Ngoài):</strong>{' '}
+                  {estimate.foreignRoomCheck.message}
+                </span>
+              </div>
+            )}
 
           <div className="grid-2" style={{ marginTop: 12, alignItems: 'start' }}>
             {ob && (
@@ -960,40 +1034,210 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
           {estimate?.slicingComparison?.rows?.length > 0 && (() => {
             const cmp = estimate.slicingComparison;
             const rows: any[] = cmp.rows;
+            const optRow = rows.find((r) => r.isOptimal || r.slices === cmp.optimalSlices) || rows[0];
             const totalOrderVnd = Number(estimate.qty || 0) * Number(estimate.mid || 0);
             const maxAbsTotal = Math.max(
-              ...rows.map((r) => Math.max(0, Number(r.estIsBps ?? 0)) + Math.max(0, Number(r.feeTaxBps ?? 0))),
+              ...rows.map(
+                (r) =>
+                  Math.max(0, Number(r.estIsBps ?? 0)) +
+                  Math.max(0, Number(r.feeTaxBps ?? 0)) +
+                  Math.max(0, Number(r.timingRiskBps ?? 0)),
+              ),
               1,
             );
+            const activeFeeRate = estimate.effectiveFeeRate ?? execFeeRate;
+            const activeRho = estimate.effectiveRho ?? execRho;
+            const frontierTraces: any[] = [
+              {
+                type: 'bar',
+                x: rows.map((r) => (r.slices === 1 ? '1 lệnh' : `${r.slices} đợt`)),
+                y: rows.map((r) => Number(r.estIsBps ?? 0) + Number(r.feeTaxBps ?? 0)),
+                name: 'All-in kỳ vọng (IS + Phí/Thuế)',
+                marker: {
+                  color: 'rgba(41, 182, 246, 0.28)',
+                  line: { color: '#29b6f6', width: 1 },
+                },
+              },
+              {
+                type: 'scatter',
+                mode: 'lines+markers',
+                x: rows.map((r) => (r.slices === 1 ? '1 lệnh' : `${r.slices} đợt`)),
+                y: rows.map((r) => Number(r.timingRiskBps ?? 0)),
+                name: `Phạt rủi ro thời gian (λ=${execRiskLambda.toFixed(2)})`,
+                line: { color: '#f59e0b', width: 2, dash: 'dot' },
+                marker: { size: 7, color: '#f59e0b' },
+              },
+              {
+                type: 'scatter',
+                mode: 'lines+markers',
+                x: rows.map((r) => (r.slices === 1 ? '1 lệnh' : `${r.slices} đợt`)),
+                y: rows.map((r) => Number(r.objectiveBps ?? r.totalBps ?? 0)),
+                name: 'Hàm mục tiêu U-Curve (IS + Phí + Rủi ro)',
+                line: { color: '#4dd0c1', width: 2.8 },
+                marker: {
+                  size: rows.map((r) => (r.slices === cmp.optimalSlices ? 13 : 8)),
+                  symbol: rows.map((r) => (r.slices === cmp.optimalSlices ? 'diamond' : 'circle')),
+                  color: rows.map((r) => (r.slices === cmp.optimalSlices ? '#fbbf24' : '#4dd0c1')),
+                  line: { color: '#0b0f17', width: 1.5 },
+                },
+              },
+            ];
             return (
               <div className="card-panel" id="slicing-comparison-card" style={{ marginTop: 14 }}>
-                <div className="narrative-head" style={{ marginBottom: 8 }}>
-                  <span className="narrative-badge">Tối ưu chia nhỏ lệnh</span>
-                  <h4 className="narrative-title">
-                    So sánh chiến lược chia nhỏ lệnh (1 / 2 / 4 / 8 đợt) · Phí &amp; Thuế giao dịch VN
-                  </h4>
+                <div className="h2h-header-row" style={{ marginBottom: 8 }}>
+                  <div>
+                    <div className="narrative-head" style={{ marginBottom: 4 }}>
+                      <span className="narrative-badge">Bloom #6 · Almgren-Chriss Frontier</span>
+                      <h4 className="narrative-title">
+                        Biên Tối Ưu Chia Nhỏ Lệnh (1 / 2 / 4 / 8 / 12 đợt) · Độ nhạy Phí &amp; Rủi ro
+                      </h4>
+                    </div>
+                    <p className="small-caption" style={{ margin: 0 }}>
+                      Tối ưu đánh đổi giữa trượt giá tức thời (tác động sổ + IS) và rủi ro biến động
+                      theo thời gian <code>λ·σ·√(T/3)</code>. Điểm tối ưu hiện tại:{' '}
+                      <strong className="mono" style={{ color: '#fbbf24' }}>
+                        K* = {cmp.optimalSlices === 1 ? '1 lệnh gộp' : `${cmp.optimalSlices} đợt`}
+                      </strong>{' '}
+                      (hàm mục tiêu <strong className="mono">{fmtNum(optRow?.objectiveBps, 2)} bps</strong>) · Giá trị lệnh:{' '}
+                      <strong className="mono">{fmtVnd(totalOrderVnd)} đ</strong>.
+                    </p>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {[
+                      { label: 'λ=0.00 (Tất định)', val: 0 },
+                      { label: 'λ=0.45 (Cân bằng)', val: 0.45 },
+                      { label: 'λ=0.85 (Chuẩn AC)', val: 0.85 },
+                      { label: 'λ=1.50 (Ngại rủi ro)', val: 1.5 },
+                    ].map((p) => (
+                      <button
+                        key={p.val}
+                        type="button"
+                        className={`preset-btn ${Math.abs(execRiskLambda - p.val) < 0.03 ? 'active' : ''}`}
+                        onClick={() => {
+                          userTouchedFrontierRef.current = true;
+                          setExecRiskLambda(p.val);
+                        }}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <p className="small-caption" style={{ marginTop: 0 }}>
-                  Phân tách rõ chi phí tác động thị trường (IS) và chi phí giao dịch cố định (phí
-                  môi giới {(settings.execution.fee_rate * 100).toFixed(2)}% + thuế bán{' '}
-                  {(settings.execution.sell_tax_rate * 100).toFixed(1)}%). Tổng giá trị lệnh:{' '}
-                  <strong className="mono">{fmtVnd(totalOrderVnd)} đ</strong>.
-                </p>
 
-                <div className="slicing-bars" aria-label="Biểu đồ thanh so sánh cấu phần chi phí theo số đợt chia lệnh">
+                <div className="frontier-controls-grid" aria-label="Tham số ma sát giao dịch và biên tối ưu">
+                  <div className="lab-control-item">
+                    <div className="lab-control-head">
+                      <label htmlFor="frontier-fee-slider">Phí môi giới (CTCK)</label>
+                      <span className="mono">{(execFeeRate * 100).toFixed(2)}%</span>
+                    </div>
+                    <input
+                      id="frontier-fee-slider"
+                      type="range"
+                      className="range-slider"
+                      min={0.001}
+                      max={0.0035}
+                      step={0.0005}
+                      value={execFeeRate}
+                      onChange={(e) => {
+                        userTouchedFrontierRef.current = true;
+                        setExecFeeRate(Number(e.target.value));
+                      }}
+                    />
+                  </div>
+                  <div className="lab-control-item">
+                    <div className="lab-control-head">
+                      <label htmlFor="frontier-rho-slider">Tỷ lệ tham gia ρ</label>
+                      <span className="mono">{(execRho * 100).toFixed(0)}%</span>
+                    </div>
+                    <input
+                      id="frontier-rho-slider"
+                      type="range"
+                      className="range-slider"
+                      min={0.05}
+                      max={0.3}
+                      step={0.05}
+                      value={execRho}
+                      onChange={(e) => {
+                        userTouchedFrontierRef.current = true;
+                        setExecRho(Number(e.target.value));
+                      }}
+                    />
+                  </div>
+                  <div className="lab-control-item">
+                    <div className="lab-control-head">
+                      <label htmlFor="frontier-rep-slider">Hồi sổ giữa các đợt</label>
+                      <span className="mono">{(execRepRate * 100).toFixed(0)}%</span>
+                    </div>
+                    <input
+                      id="frontier-rep-slider"
+                      type="range"
+                      className="range-slider"
+                      min={0.4}
+                      max={1.0}
+                      step={0.05}
+                      value={execRepRate}
+                      onChange={(e) => {
+                        userTouchedFrontierRef.current = true;
+                        setExecRepRate(Number(e.target.value));
+                      }}
+                    />
+                  </div>
+                  <div className="lab-control-item">
+                    <div className="lab-control-head">
+                      <label htmlFor="frontier-lambda-slider">Hệ số ngại rủi ro λ</label>
+                      <span className="mono">{execRiskLambda.toFixed(2)}</span>
+                    </div>
+                    <input
+                      id="frontier-lambda-slider"
+                      type="range"
+                      className="range-slider"
+                      min={0}
+                      max={2.0}
+                      step={0.05}
+                      value={execRiskLambda}
+                      onChange={(e) => {
+                        userTouchedFrontierRef.current = true;
+                        setExecRiskLambda(Number(e.target.value));
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ marginTop: 12 }}>
+                  <PlotlyChart
+                    data={frontierTraces}
+                    height={275}
+                    title={`Biên Tối Ưu Almgren-Chriss (U-Curve) · Phí ${(activeFeeRate * 100).toFixed(2)}% · ρ=${(activeRho * 100).toFixed(0)}%`}
+                    layout={{
+                      yaxis: { title: 'Chi phí & Rủi ro (bps)', rangemode: 'tozero' },
+                      margin: { l: 54, r: 24, t: 54, b: 40 },
+                    }}
+                    alt="Đồ thị U-Curve so sánh chi phí kỳ vọng all-in và phạt rủi ro thời gian theo số đợt chia lệnh."
+                  />
+                </div>
+
+                <div className="slicing-bars" style={{ marginTop: 12 }} aria-label="Biểu đồ thanh so sánh cấu phần chi phí theo số đợt chia lệnh">
                   {rows.map((r) => {
                     const estIsVal = Number(r.estIsBps ?? 0);
                     const feeVal = Number(r.feeTaxBps ?? 0);
+                    const riskVal = Number(r.timingRiskBps ?? 0);
                     const isPositive = Math.max(0, estIsVal);
                     const isWidthPct = (isPositive / maxAbsTotal) * 100;
                     const feeWidthPct = (Math.max(0, feeVal) / maxAbsTotal) * 100;
+                    const riskWidthPct = (Math.max(0, riskVal) / maxAbsTotal) * 100;
                     return (
-                      <div key={r.slices} className="slicing-bar-row">
+                      <div key={r.slices} className={`slicing-bar-row ${r.isOptimal ? 'is-optimal-row' : ''}`}>
                         <div className="slicing-bar-label">
-                          <strong>{r.label}</strong>
+                          <strong>
+                            {r.label}{' '}
+                            {r.isOptimal && <span className="slice-optimal-badge">K* Tối ưu</span>}
+                          </strong>
                           <span className="mono">{Math.round(Number(r.qtyPerSlice ?? 0)).toLocaleString('en-US')} cp/đợt</span>
                         </div>
-                        <div className="slicing-bar-track" title={`IS: ${fmtNum(r.estIsBps, 2)} bps · Phí+thuế: ${fmtNum(r.feeTaxBps, 2)} bps`}>
+                        <div
+                          className="slicing-bar-track"
+                          title={`IS: ${fmtNum(r.estIsBps, 2)} · Phí+thuế: ${fmtNum(r.feeTaxBps, 2)} · Rủi ro TG: ${fmtNum(r.timingRiskBps, 2)} bps`}
+                        >
                           <div
                             className="slicing-bar-seg is"
                             style={{ width: `${Math.min(100, isWidthPct)}%` }}
@@ -1002,9 +1246,18 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                             className="slicing-bar-seg fee"
                             style={{ width: `${Math.min(100 - Math.min(100, isWidthPct), feeWidthPct)}%` }}
                           />
+                          <div
+                            className="slicing-bar-seg risk"
+                            style={{
+                              width: `${Math.min(
+                                100 - Math.min(100, isWidthPct + feeWidthPct),
+                                riskWidthPct,
+                              )}%`,
+                            }}
+                          />
                         </div>
                         <div className="slicing-bar-val mono">
-                          {fmtNum(r.totalBps, 2)} bps
+                          {fmtNum(r.objectiveBps ?? r.totalBps, 2)} bps
                         </div>
                       </div>
                     );
@@ -1014,7 +1267,10 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                       <i className="slicing-swatch is" /> Tác động sổ &amp; IS kỳ vọng (bps)
                     </span>
                     <span>
-                      <i className="slicing-swatch fee" /> Phí môi giới + thuế bán cố định (bps)
+                      <i className="slicing-swatch fee" /> Phí + thuế bán ({(activeFeeRate * 100).toFixed(2)}% + {(settings.execution.sell_tax_rate * 100).toFixed(1)}%)
+                    </span>
+                    <span>
+                      <i className="slicing-swatch risk" /> Phạt rủi ro thời gian λ·σ·√(T/3)
                     </span>
                   </div>
                 </div>
@@ -1026,11 +1282,12 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                         <th>Chiến lược</th>
                         <th className="num">KL/đợt</th>
                         <th className="num">Phủ sổ</th>
-                        <th className="num">Quét sổ</th>
+                        <th className="num">Hồi sổ</th>
                         <th className="num">IS (bps)</th>
                         <th className="num">Phí+Thuế</th>
-                        <th className="num">Tổng (bps)</th>
-                        <th className="num">Tổng (VND)</th>
+                        <th className="num">Rủi ro TG</th>
+                        <th className="num">Mục tiêu AC</th>
+                        <th className="num">Tổng tiền (VND)</th>
                         <th className="num">So với 1 lệnh</th>
                       </tr>
                     </thead>
@@ -1038,17 +1295,23 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                       {rows.map((r) => {
                         const sav = r.savingVsSingleBps;
                         return (
-                          <tr key={r.slices}>
+                          <tr key={r.slices} className={r.isOptimal ? 'slice-opt-tr' : ''}>
                             <td style={{ whiteSpace: 'nowrap' }}>
                               <strong>{r.slices === 1 ? '1 lệnh gộp' : `Chia ${r.slices} đợt`}</strong>
+                              {r.isOptimal && (
+                                <span className="slice-optimal-badge" style={{ marginLeft: 6 }}>
+                                  K* Tối ưu
+                                </span>
+                              )}
                             </td>
                             <td className="num">{Math.round(Number(r.qtyPerSlice ?? 0)).toLocaleString('en-US')} cp</td>
                             <td className="num">{fmtNum(r.coveragePct, 0)}%</td>
-                            <td className="num">{fmtNum(r.visCostBps, 2)}</td>
+                            <td className="num">{((r.replenishmentFactor ?? 1) * 100).toFixed(0)}%</td>
                             <td className="num">{fmtNum(r.estIsBps, 2)}</td>
                             <td className="num">{fmtNum(r.feeTaxBps, 2)}</td>
+                            <td className="num" style={{ color: '#fbbf24' }}>{fmtNum(r.timingRiskBps, 2)}</td>
                             <td className="num">
-                              <strong>{fmtNum(r.totalBps, 2)}</strong>
+                              <strong>{fmtNum(r.objectiveBps ?? r.totalBps, 2)}</strong>
                             </td>
                             <td className="num" style={{ whiteSpace: 'nowrap' }}>
                               {r.totalVnd != null ? `${fmtVnd(r.totalVnd)} đ` : '—'}
@@ -1079,11 +1342,19 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
           })()}
 
           {estimate?.slicingComparison?.rows?.length > 0 && (() => {
-            const rows: any[] = estimate.slicingComparison.rows;
+            const cmp = estimate.slicingComparison;
+            const rows: any[] = cmp.rows;
             const singleRow = rows.find((r) => r.slices === 1) || rows[0];
-            const bestRow = rows.reduce((best, cur) =>
-              Number(cur.totalBps ?? Infinity) < Number(best.totalBps ?? Infinity) ? cur : best,
-            rows[0]);
+            const bestRow =
+              rows.find((r) => r.isOptimal || r.slices === cmp.optimalSlices) ||
+              rows.reduce(
+                (best, cur) =>
+                  Number(cur.objectiveBps ?? cur.totalBps ?? Infinity) <
+                  Number(best.objectiveBps ?? best.totalBps ?? Infinity)
+                    ? cur
+                    : best,
+                rows[0],
+              );
             const totalOrderVnd = Number(estimate.qty || 0) * Number(estimate.mid || 0);
             const savBps = Number(singleRow.totalBps ?? 0) - Number(bestRow.totalBps ?? 0);
             const savVnd = (savBps / 1e4) * totalOrderVnd;
@@ -1104,21 +1375,22 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                 `- **Thời điểm tham chiếu**: ${timeStr} UTC+7`,
                 `- **Hướng & Quy mô**: ${side === -1 ? 'BÁN (quét bid)' : 'MUA (quét ask)'} · ${estimate.qty.toLocaleString('en-US')} cp (~${fmtVnd(totalOrderVnd)} đ)`,
                 `- **Giá mid lúc đến**: ${Math.round(estimate.mid).toLocaleString('en-US')} đ · Đáp ứng sổ 3 mức: ${covPct.toFixed(0)}% (${inBook ? 'Trong sổ (tất định)' : 'Vượt sổ (có phần dư rủi ro)'})`,
+                `- **Tham số Almgren-Chriss & Ma sát**: phí CTCK=${(execFeeRate * 100).toFixed(2)}%, ρ=${(execRho * 100).toFixed(0)}%, hồi sổ=${(execRepRate * 100).toFixed(0)}%, ngại rủi ro λ=${execRiskLambda.toFixed(2)}`,
                 '',
-                '## 1. Chiến lược chia đợt tối ưu',
-                `- **Khuyến nghị mô phỏng**: ${bestRow.slices === 1 ? '1 lệnh gộp' : `Chia ${bestRow.slices} đợt`} (${Math.round(Number(bestRow.qtyPerSlice ?? 0)).toLocaleString('en-US')} cp/đợt)`,
-                `- **Tổng chi phí all-in (IS + phí + thuế)**: ${fmtNum(bestRow.totalBps, 2)} bps (~${fmtVnd(bestRow.totalVnd)} đ)`,
-                `- **Tiết kiệm so với đi 1 lệnh gộp**: ${savBps >= 0 ? `${savBps.toFixed(2)} bps (~${fmtVnd(savVnd)} đ)` : '0.00 bps'}`,
+                '## 1. Chiến lược chia đợt tối ưu (K*)',
+                `- **Khuyến nghị Frontier K***: ${bestRow.slices === 1 ? '1 lệnh gộp' : `Chia ${bestRow.slices} đợt`} (${Math.round(Number(bestRow.qtyPerSlice ?? 0)).toLocaleString('en-US')} cp/đợt)`,
+                `- **Tổng chi phí all-in (IS + phí + thuế)**: ${fmtNum(bestRow.totalBps, 2)} bps (~${fmtVnd(bestRow.totalVnd)} đ) · **Hàm mục tiêu (gồm rủi ro TG)**: ${fmtNum(bestRow.objectiveBps ?? bestRow.totalBps, 2)} bps`,
+                `- **Tiết kiệm all-in so với đi 1 lệnh gộp**: ${savBps >= 0 ? `${savBps.toFixed(2)} bps (~${fmtVnd(savVnd)} đ)` : `${savBps.toFixed(2)} bps`}`,
                 hasFold && estimate.full
                   ? `- **IS kỳ vọng (full) & Khoảng dự báo 90%**: ${estimate.full.e_is_bps.toFixed(2)} bps · [${estimate.full.lo_bps.toFixed(1)}, ${estimate.full.hi_bps.toFixed(1)}] bps`
                   : '- **Chế độ dự phòng**: Chưa có tham số walk-forward — dùng chi phí quét sổ 3 mức tất định.',
                 '',
-                '## 2. Bảng so sánh chia đợt',
-                '| Chiến lược | KL/đợt | Phủ sổ (%) | IS (bps) | Phí+Thuế (bps) | Tổng (bps) | Tổng (VND) |',
-                '|---|---:|---:|---:|---:|---:|---:|',
+                '## 2. Bảng so sánh Biên tối ưu (1 / 2 / 4 / 8 / 12 đợt)',
+                '| Chiến lược | KL/đợt | Phủ sổ (%) | Hồi sổ (%) | IS (bps) | Phí+Thuế (bps) | Rủi ro TG (bps) | Mục tiêu AC (bps) | Tổng (VND) | Tối ưu |',
+                '|---|---:|---:|---:|---:|---:|---:|---:|---:|---|',
                 ...rows.map(
                   (r) =>
-                    `| ${r.slices === 1 ? '1 lệnh gộp' : `Chia ${r.slices} đợt`} | ${Math.round(Number(r.qtyPerSlice ?? 0)).toLocaleString('en-US')} | ${fmtNum(r.coveragePct, 0)}% | ${fmtNum(r.estIsBps, 2)} | ${fmtNum(r.feeTaxBps, 2)} | ${fmtNum(r.totalBps, 2)} | ${r.totalVnd != null ? fmtVnd(r.totalVnd) : '—'} |`,
+                    `| ${r.slices === 1 ? '1 lệnh gộp' : `Chia ${r.slices} đợt`} | ${Math.round(Number(r.qtyPerSlice ?? 0)).toLocaleString('en-US')} | ${fmtNum(r.coveragePct, 0)}% | ${((r.replenishmentFactor ?? 1) * 100).toFixed(0)}% | ${fmtNum(r.estIsBps, 2)} | ${fmtNum(r.feeTaxBps, 2)} | ${fmtNum(r.timingRiskBps, 2)} | ${fmtNum(r.objectiveBps ?? r.totalBps, 2)} | ${r.totalVnd != null ? fmtVnd(r.totalVnd) : '—'} | ${r.isOptimal ? 'K*' : ''} |`,
                 ),
                 '',
                 '## 3. Tín hiệu cảnh báo vi cấu trúc trong phiên',
@@ -1142,7 +1414,7 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
             const downloadSlicingCsv = () => {
               downloadCsv(
                 `neoscope_slicing_${sym}_${session}.csv`,
-                ['symbol', 'session', 'side', 'slices', 'qty_per_slice', 'coverage_pct', 'est_is_bps', 'fee_tax_bps', 'total_bps', 'total_vnd', 'saving_vs_single_bps'],
+                ['symbol', 'session', 'side', 'slices', 'qty_per_slice', 'coverage_pct', 'replenishment_factor', 'est_is_bps', 'fee_tax_bps', 'timing_risk_bps', 'total_bps', 'objective_bps', 'total_vnd', 'saving_vs_single_bps', 'is_optimal'],
                 rows.map((r) => [
                   sym,
                   session,
@@ -1150,11 +1422,15 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                   r.slices,
                   Math.round(Number(r.qtyPerSlice ?? 0)),
                   r.coveragePct,
+                  r.replenishmentFactor ?? 1,
                   r.estIsBps,
                   r.feeTaxBps,
+                  r.timingRiskBps ?? 0,
                   r.totalBps,
+                  r.objectiveBps ?? r.totalBps,
                   r.totalVnd,
                   r.savingVsSingleBps,
+                  Boolean(r.isOptimal),
                 ]),
               );
             };

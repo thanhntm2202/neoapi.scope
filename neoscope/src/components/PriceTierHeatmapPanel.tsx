@@ -208,12 +208,15 @@ export const PriceTierHeatmapPanel: React.FC<PriceTierHeatmapPanelProps> = ({
     <div className="card-panel" id="price-tier-heatmap-card" style={{ marginTop: 18 }}>
       <div className="probe-header-row" style={{ marginBottom: 10 }}>
         <div>
-          <h3 className="sec-title" style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-            <Layers size={15} color="#29b6f6" />
-            Bản đồ nhiệt mật độ thanh khoản theo Khoảng giá (Price Tiers) &amp; Khối lượng
-          </h3>
+          <div className="narrative-head" style={{ marginBottom: 4 }}>
+            <span className="narrative-badge">Vi cấu trúc 3 mức Bid/Ask</span>
+            <h3 className="sec-title" style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+              <Layers size={15} color="#29b6f6" />
+              Heatmap thanh khoản · Mật độ khối lượng theo khoảng giá (Price Tiers)
+            </h3>
+          </div>
           <div className="sec-note" style={{ margin: '2px 0 0 0' }}>
-            Phân bố độ sâu sổ lệnh 3 mức và khối lượng khớp theo từng vùng giá trong phiên — nhận diện nhanh vùng Hỗ trợ (tường Bid) và Kháng cự (tường Ask) vi cấu trúc.
+            Sử dụng dữ liệu sổ lệnh 3 mức mua/bán (Bid1–3 / Ask1–3) để trực quan hóa vùng Hỗ trợ, Kháng cự vi cấu trúc và nhận diện nhanh vùng giá tiềm năng.
           </div>
         </div>
 
@@ -330,6 +333,31 @@ export const PriceTierHeatmapPanel: React.FC<PriceTierHeatmapPanelProps> = ({
               </div>
             </div>
           </div>
+
+          {((data.topSupportTiers?.length ?? 0) > 0 || (data.topResistanceTiers?.length ?? 0) > 0) && (
+            <div className="zone-pills-strip" aria-label="Vùng giá tiềm năng từ sổ lệnh 3 mức">
+              {Array.isArray(data.topSupportTiers) && data.topSupportTiers.length > 0 && (
+                <div className="zone-pills-group">
+                  <span className="zone-pills-label">Vùng hỗ trợ tiềm năng (Bid):</span>
+                  {data.topSupportTiers.slice(0, 3).map((t: any, idx: number) => (
+                    <span key={`sup-${t.index}`} className="zone-chip support">
+                      #{idx + 1} {t.label} đ · {Math.round(t.avgBidQty).toLocaleString('en-US')} CP
+                    </span>
+                  ))}
+                </div>
+              )}
+              {Array.isArray(data.topResistanceTiers) && data.topResistanceTiers.length > 0 && (
+                <div className="zone-pills-group">
+                  <span className="zone-pills-label">Vùng kháng cự tiềm năng (Ask):</span>
+                  {data.topResistanceTiers.slice(0, 3).map((t: any, idx: number) => (
+                    <span key={`res-${t.index}`} className="zone-chip resistance">
+                      #{idx + 1} {t.label} đ · {Math.round(t.avgAskQty).toLocaleString('en-US')} CP
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="grid-2-weighted" style={{ alignItems: 'start' }}>
             <PlotlyChart
