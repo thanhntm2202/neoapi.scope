@@ -9,8 +9,9 @@ export interface NeoConnectionTestResult {
   checkedAtVn: string;
   statusCode: number | null;
   latencyMs: number;
-  stage: 'CREDENTIALS' | 'AUTH_TOKEN';
+  stage: 'CREDENTIALS' | 'AUTH_TOKEN' | 'STOCK_DETAIL';
   expiresInS?: number | null;
+  detailSampleOk?: boolean | null;
   message: string;
 }
 
@@ -112,6 +113,8 @@ export async function testNeoApiConnection(
 
   const neoCfg = (settings.data.neo_api || {}) as Record<string, unknown>;
   const authUrl = String(neoCfg.auth_url || 'https://external.vpbanks.com.vn/auth/token');
+  const restBase = String(neoCfg.rest_url || 'https://neoapi.vpbanks.com.vn/neo-api').replace(/\/+$/, '');
+  const probeSym = String(settings.watchlist[0] || 'HPG').toUpperCase();
   const timeoutMs = Number(neoCfg.rest_timeout_s || 15) * 1000;
 
   const controller = new AbortController();
@@ -124,34 +127,63 @@ export async function testNeoApiConnection(
       body: JSON.stringify({ username, password }),
       signal: controller.signal,
     });
-    const latencyMs = Date.now() - t0;
     if (!res.ok) {
       return {
         ok: false,
         provider: 'NEO',
         checkedAtVn,
         statusCode: res.status,
-        latencyMs,
+        latencyMs: Date.now() - t0,
         stage: 'AUTH_TOKEN',
         message: `VPBankS NEO API trả HTTP ${res.status}. Không lưu hoặc hiển thị mật khẩu trên client.`,
       };
     }
 
     const body = (await res.json()) as Record<string, any>;
-    const statusOk = body?.status === 1 && Boolean(body?.data?.access_token);
+    const token = body?.data?.access_token ? String(body.data.access_token) : '';
+    const statusOk = body?.status === 1 && Boolean(token);
     const expiresInS = body?.data?.expires_in ? Number(body.data.expires_in) : null;
 
+    if (!statusOk) {
+      return {
+        ok: false,
+        provider: 'NEO',
+        checkedAtVn,
+        statusCode: res.status,
+        latencyMs: Date.now() - t0,
+        stage: 'AUTH_TOKEN',
+        expiresInS,
+        message: `NEO API từ chối xác thực (status=${String(body?.status)}, code=${String(body?.code ?? '—')}).`,
+      };
+    }
+
+    let detailSampleOk: boolean | null = null;
+    try {
+      const detailRes = await fetchImpl(
+        `${restBase}/stock/stockDetail?symbol=${encodeURIComponent(probeSym)}`,
+        {
+          headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+          signal: controller.signal,
+        },
+      );
+      detailSampleOk = detailRes.ok;
+    } catch {
+      detailSampleOk = false;
+    }
+
+    const latencyMs = Date.now() - t0;
     return {
-      ok: statusOk,
+      ok: true,
       provider: 'NEO',
       checkedAtVn,
       statusCode: res.status,
       latencyMs,
-      stage: 'AUTH_TOKEN',
+      stage: detailSampleOk ? 'STOCK_DETAIL' : 'AUTH_TOKEN',
       expiresInS,
-      message: statusOk
-        ? `Đăng nhập JWT VPBankS NEO API dự phòng thành công (${latencyMs} ms, TTL ~${expiresInS ?? 10800}s). Token chỉ giữ trên bộ nhớ server.`
-        : `NEO API từ chối xác thực (status=${String(body?.status)}, code=${String(body?.code ?? '—')}).`,
+      detailSampleOk,
+      message: detailSampleOk
+        ? `Đăng nhập JWT & kiểm tra snapshot stockDetail(${probeSym}) VPBankS NEO thành công (${latencyMs} ms, TTL ~${expiresInS ?? 10800}s). Token chỉ giữ trên bộ nhớ server.`
+        : `Đăng nhập JWT VPBankS NEO API thành công (${latencyMs} ms, TTL ~${expiresInS ?? 10800}s; snapshot ${probeSym} ngoài giờ hoặc không phản hồi). Token chỉ giữ trên bộ nhớ server.`,
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

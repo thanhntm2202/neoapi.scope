@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { BellRing, ChevronLeft, ChevronRight, Download, FileText, Pause, Play, X } from 'lucide-react';
+import { BellRing, ChevronLeft, ChevronRight, Clock, Download, FileText, Pause, Play, X } from 'lucide-react';
 import { PlotlyChart } from '../components/PlotlyChart';
 import { C_ACCENT, C_BAD, C_GOOD, downloadCsv, fmtNum, fmtVnd, fmtVnHms } from '../lib/format';
+import type { ClientRealtimeState } from '../hooks/useRealtimeStream';
 
 interface ExecutionPageProps {
   dataset: string;
@@ -9,6 +10,8 @@ interface ExecutionPageProps {
   symbols: string[];
   settings: any;
   sessionAlerts?: any[];
+  realtimeSnapshot?: ClientRealtimeState | null;
+  liveOverlayEnabled?: boolean;
   preferredSym?: string | null;
   onConsumePreferredSym?: () => void;
   preferredTsMs?: number | null;
@@ -23,12 +26,15 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
   symbols,
   settings,
   sessionAlerts = [],
+  realtimeSnapshot,
+  liveOverlayEnabled = true,
   preferredSym,
   onConsumePreferredSym,
   preferredTsMs,
   onConsumePreferredTsMs,
 }) => {
   const [sym, setSym] = useState<string>(symbols[0] || '');
+  const [bookSource, setBookSource] = useState<'historical' | 'live'>('historical');
   const [side, setSide] = useState<1 | -1>(-1);
   const [notionalIdx, setNotionalIdx] = useState<number>(3); // 500M
   const [timestamps, setTimestamps] = useState<{ ts: string; ts_ms: number }[]>([]);
@@ -70,6 +76,13 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
   const [execRepRate, setExecRepRate] = useState<number>(0.75);
   const [execRiskLambda, setExecRiskLambda] = useState<number>(0.45);
   const userTouchedFrontierRef = useRef<boolean>(false);
+
+  // TWAP Replay Simulator state
+  const [twapIntervalS, setTwapIntervalS] = useState<15 | 30 | 60>(30);
+  const [twapOverride, setTwapOverride] = useState<any>(null);
+  const [twapLoading, setTwapLoading] = useState<boolean>(false);
+  const [twapErr, setTwapErr] = useState<string>('');
+  const [selectedTwapTraceSlices, setSelectedTwapTraceSlices] = useState<2 | 4 | 8 | 12>(4);
 
   useEffect(() => {
     if (userTouchedFrontierRef.current) return;
@@ -186,14 +199,18 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
 
   const selectedTs = timestamps[Math.min(tsIdx, Math.max(timestamps.length - 1, 0))];
   const notional = NOTIONAL_OPTIONS[notionalIdx];
+  const liveTick = sym && realtimeSnapshot?.latestTickBySymbol?.[sym] ? realtimeSnapshot.latestTickBySymbol[sym] : null;
+  const liveSeqKey = bookSource === 'live' ? Math.floor((realtimeSnapshot?.seq ?? 0) / 2) : 0;
 
   useEffect(() => {
-    if (!session || !sym || !selectedTs) return;
+    if (!sym) return;
+    if (bookSource === 'historical' && (!session || !selectedTs)) return;
     let cancelled = false;
     setSimResult(null);
     setEstimateErr('');
     setEstimateLoading(true);
-    fetch('/api/execution/estimate', {
+    const endpoint = bookSource === 'live' ? '/api/execution/estimate-live' : '/api/execution/estimate';
+    fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -202,11 +219,12 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
         symbol: sym,
         side,
         notional,
-        ts_ms: selectedTs.ts_ms,
+        ts_ms: selectedTs?.ts_ms,
         feeRate: execFeeRate,
         participationRate: execRho,
         replenishmentRate: execRepRate,
         riskAversion: execRiskLambda,
+        twapIntervalS,
         sliceCounts: [1, 2, 4, 8, 12],
       }),
     })
@@ -218,6 +236,8 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
       .then((d) => {
         if (!cancelled) {
           setEstimate(d);
+          setTwapOverride(null);
+          setTwapErr('');
           setEstimateErr('');
         }
       })
@@ -234,6 +254,8 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
       cancelled = true;
     };
   }, [
+    bookSource,
+    liveSeqKey,
     dataset,
     session,
     sym,
@@ -348,6 +370,39 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
       setSimResult(d);
     } finally {
       setSimLoading(false);
+    }
+  };
+
+  const handleTwapIntervalChange = async (nextInterval: 15 | 30 | 60) => {
+    setTwapIntervalS(nextInterval);
+    if (!estimate || !selectedTs) return;
+    setTwapLoading(true);
+    setTwapErr('');
+    try {
+      const r = await fetch('/api/execution/twap-replay', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          dataset,
+          session,
+          symbol: sym,
+          side,
+          qty: estimate.qty,
+          ts_ms: selectedTs.ts_ms,
+          intervalS: nextInterval,
+          feeRate: execFeeRate,
+          participationRate: execRho,
+          idealizedRows: estimate.slicingComparison?.rows || [],
+          sliceCounts: [1, 2, 4, 8, 12],
+        }),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error || 'Không chạy được TWAP Replay');
+      setTwapOverride(d);
+    } catch (err: any) {
+      setTwapErr(err?.message || 'Lỗi chạy TWAP Replay');
+    } finally {
+      setTwapLoading(false);
     }
   };
 
@@ -672,7 +727,41 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
           </div>
         </div>
 
-        {timestamps.length > 0 && (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginTop: 12, paddingTop: 10, borderTop: '1px solid #262b38' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span className="field-label" style={{ margin: 0 }}>Nguồn sổ lệnh:</span>
+            <div className="tv-seg-group" role="group" aria-label="Nguồn sổ lệnh thực thi">
+              <button
+                type="button"
+                id="exec-book-hist-btn"
+                className={`tv-seg-btn ${bookSource === 'historical' ? 'active' : ''}`}
+                onClick={() => setBookSource('historical')}
+              >
+                Lịch sử curated (Walk-Forward + TWAP)
+              </button>
+              <button
+                type="button"
+                id="exec-book-live-btn"
+                className={`tv-seg-btn ${bookSource === 'live' ? 'active' : ''}`}
+                disabled={!liveTick}
+                onClick={() => setBookSource('live')}
+              >
+                Sổ lệnh Live SSE ({liveTick ? fmtVnHms(liveTick.ts) : '—'})
+              </button>
+            </div>
+          </div>
+          {liveOverlayEnabled && liveTick && (
+            <div className="rt-metrics-strip" id="exec-live-dom-strip" style={{ fontSize: 11.5 }}>
+              <span>Live <strong>{sym}</strong>:</span>
+              <span>Mid <strong>{liveTick.mid != null ? `${Math.round(liveTick.mid).toLocaleString('en-US')} đ` : '—'}</strong></span>
+              <span>Spread <strong style={{ color: '#fbbf24' }}>{fmtNum(liveTick.spread_bps, 1)} bps</strong></span>
+              <span>Bid 3L <strong style={{ color: '#4dd0c1' }}>{liveTick.depth_bid_vnd != null ? fmtVnd(liveTick.depth_bid_vnd) : '—'}</strong></span>
+              <span>Ask 3L <strong style={{ color: '#ff7b78' }}>{liveTick.depth_ask_vnd != null ? fmtVnd(liveTick.depth_ask_vnd) : '—'}</strong></span>
+            </div>
+          )}
+        </div>
+
+        {bookSource === 'historical' && timestamps.length > 0 && (
           <div style={{ marginTop: 14 }}>
             <div
               style={{
@@ -1341,6 +1430,229 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
             );
           })()}
 
+          {(() => {
+            const activeTwap = twapOverride || estimate?.twapReplay;
+            const twapRows: any[] = activeTwap?.rows || [];
+            if (!twapRows.length) return null;
+            const traceRow =
+              twapRows.find((r) => r.slices === selectedTwapTraceSlices) ||
+              twapRows.find((r) => r.slices === 4) ||
+              twapRows[0];
+            const traceList: any[] = traceRow?.sliceTrace || [];
+            const xCats = twapRows.map((r) => (r.slices === 1 ? '1 lệnh' : `${r.slices} đợt`));
+
+            return (
+              <div className="card-panel" id="twap-replay-simulator-card" style={{ marginTop: 14 }}>
+                <div className="h2h-header-row" style={{ marginBottom: 8 }}>
+                  <div>
+                    <div className="narrative-head" style={{ marginBottom: 4 }}>
+                      <span className="narrative-badge">
+                        <Clock size={12} style={{ marginRight: 4, verticalAlign: '-1px' }} />
+                        Bloom #5–6 · Sequential Historical TWAP Replay
+                      </span>
+                      <h4 className="narrative-title">
+                        Replay Chia Đợt Tuần Tự Trên Sổ Lệnh Lịch Sử (t₀, t₀+Δt, t₀+2Δt…)
+                      </h4>
+                    </div>
+                    <p className="small-caption" style={{ margin: 0 }}>
+                      Khác với bảng lý tưởng phía trên (giả định hồi sổ 100%), mô phỏng TWAP thực tế bước
+                      tuần tự qua từng snapshot thật trong phiên {session}, mang theo số dư chưa khớp giữa các
+                      đợt và khấu trừ sổ khi hai đợt trùng cùng timestamp.
+                    </p>
+                  </div>
+                  <div className="tv-seg-group" role="group" aria-label="Khoảng cách bước thời gian TWAP Δt">
+                    {([15, 30, 60] as const).map((sec) => (
+                      <button
+                        key={sec}
+                        type="button"
+                        disabled={twapLoading}
+                        className={`tv-seg-btn ${twapIntervalS === sec ? 'active' : ''}`}
+                        onClick={() => handleTwapIntervalChange(sec)}
+                      >
+                        Δt = {sec}s
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="callout info" style={{ marginTop: 6, marginBottom: 10 }}>
+                  <span>
+                    <strong>Kết luận Replay ({twapIntervalS}s/đợt · ρ={(execRho * 100).toFixed(0)}%):</strong>{' '}
+                    {activeTwap.summaryVerdict}
+                  </span>
+                </div>
+
+                {twapErr && <div className="callout error">{twapErr}</div>}
+
+                <div className={twapLoading ? 'is-loading-panel' : undefined}>
+                  <PlotlyChart
+                    data={[
+                      {
+                        type: 'bar',
+                        x: xCats,
+                        y: twapRows.map((r) => r.idealizedIsBps ?? 0),
+                        name: 'IS Lý tưởng (Cận dưới hồi 100%)',
+                        marker: { color: 'rgba(41, 182, 246, 0.35)', line: { color: '#29b6f6', width: 1 } },
+                      },
+                      {
+                        type: 'bar',
+                        x: xCats,
+                        y: twapRows.map((r) => r.sequentialIsBps ?? 0),
+                        name: `IS Thực tế TWAP (Sổ thật Δt=${twapIntervalS}s)`,
+                        marker: { color: '#f59e0b' },
+                      },
+                      {
+                        type: 'scatter',
+                        mode: 'lines+markers',
+                        x: xCats,
+                        y: twapRows.map((r) => r.replenishmentGapBps ?? 0),
+                        name: 'Chênh lệch hồi sổ (Δ bps)',
+                        yaxis: 'y2',
+                        line: { color: '#ff8a80', width: 2.2 },
+                        marker: { size: 7, color: '#ff8a80' },
+                      },
+                    ]}
+                    height={275}
+                    title={`So sánh Cận dưới Lý tưởng vs Khớp tuần tự Sổ lịch sử · ${sym} (${fmtVnd(notional)} đ)`}
+                    layout={{
+                      barmode: 'group',
+                      yaxis: { title: 'Implementation Shortfall (bps)' },
+                      yaxis2: {
+                        title: 'Chênh lệch Δ bps',
+                        overlaying: 'y',
+                        side: 'right',
+                        gridcolor: 'rgba(0,0,0,0)',
+                      },
+                      margin: { l: 54, r: 54, t: 74, b: 42 },
+                    }}
+                    alt="So sánh IS lý tưởng giả định hồi sổ 100% và IS khớp tuần tự qua sổ lệnh lịch sử thực tế."
+                  />
+
+                  <div className="table-wrap" style={{ marginTop: 10 }}>
+                    <table className="neo-table compact">
+                      <thead>
+                        <tr>
+                          <th>Chiến lược TWAP</th>
+                          <th className="num">KL/đợt</th>
+                          <th className="num">IS Lý tưởng</th>
+                          <th className="num">IS Tuần tự thật</th>
+                          <th className="num">Chênh lệch hồi sổ Δ</th>
+                          <th className="num">Khớp thực tế</th>
+                          <th className="num">Chưa khớp</th>
+                          <th className="num">Thời gian</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {twapRows.map((r) => {
+                          const isBestSeq = r.slices === activeTwap.bestSequentialSlices;
+                          const gap = r.replenishmentGapBps;
+                          return (
+                            <tr key={r.slices} className={isBestSeq ? 'slice-opt-tr' : ''}>
+                              <td style={{ whiteSpace: 'nowrap' }}>
+                                <strong>{r.slices === 1 ? '1 lệnh gộp' : `TWAP ${r.slices} đợt`}</strong>
+                                {isBestSeq && (
+                                  <span className="slice-optimal-badge" style={{ marginLeft: 6 }}>
+                                    Tối ưu thực tế
+                                  </span>
+                                )}
+                              </td>
+                              <td className="num">{Math.round(Number(r.qtyPerSlice ?? 0)).toLocaleString('en-US')} cp</td>
+                              <td className="num">{fmtNum(r.idealizedIsBps, 2)} bps</td>
+                              <td className="num">
+                                <strong>{fmtNum(r.sequentialIsBps, 2)} bps</strong>
+                              </td>
+                              <td
+                                className="num"
+                                style={{
+                                  color: gap == null ? '#787b86' : gap > 0 ? '#ff8a80' : '#4dd0c1',
+                                  fontWeight: 700,
+                                }}
+                              >
+                                {gap != null ? `${gap >= 0 ? '+' : ''}${gap.toFixed(2)} bps` : '—'}
+                              </td>
+                              <td className="num">{(Number(r.filledFrac ?? 0) * 100).toFixed(1)}%</td>
+                              <td className="num">{Math.round(Number(r.unfilledShares ?? 0)).toLocaleString('en-US')} cp</td>
+                              <td className="num">{Math.round(Number(r.execTimeS ?? 0))}s</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div style={{ marginTop: 12 }}>
+                    <div className="h2h-header-row" style={{ marginBottom: 6 }}>
+                      <span className="field-label" style={{ margin: 0 }}>
+                        Vết khớp chi tiết từng đợt trên snapshot lịch sử (Slice Trace)
+                      </span>
+                      <div className="tv-seg-group" role="group" aria-label="Chọn số đợt xem vết khớp">
+                        {([2, 4, 8, 12] as const).map((k) => (
+                          <button
+                            key={k}
+                            type="button"
+                            className={`tv-seg-btn ${selectedTwapTraceSlices === k ? 'active' : ''}`}
+                            onClick={() => setSelectedTwapTraceSlices(k)}
+                          >
+                            {k} đợt
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {traceList.length > 0 && (
+                      <div className="table-wrap table-scroll" style={{ maxHeight: 230 }}>
+                        <table className="neo-table compact">
+                          <thead>
+                            <tr>
+                              <th>Đợt</th>
+                              <th>Target tᵢ</th>
+                              <th>Snapshot khớp</th>
+                              <th className="num">Mid(tᵢ)</th>
+                              <th className="num">Mục tiêu + Dồn</th>
+                              <th className="num">Khớp sổ 3M</th>
+                              <th className="num">Khớp dòng KL</th>
+                              <th className="num">Dồn dư</th>
+                              <th className="num">IS vs Arrival</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {traceList.map((t: any) => (
+                              <tr key={t.sliceIndex}>
+                                <td className="mono">#{t.sliceIndex}</td>
+                                <td className="mono">{fmtVnHms(new Date(t.targetTsMs).toISOString())}</td>
+                                <td className="mono">{fmtVnHms(t.matchedTs)}</td>
+                                <td className="num">{Math.round(Number(t.midAtSlice)).toLocaleString('en-US')} đ</td>
+                                <td className="num">{Math.round(Number(t.effectiveQty)).toLocaleString('en-US')} cp</td>
+                                <td className="num">{Math.round(Number(t.filledVisible)).toLocaleString('en-US')} cp</td>
+                                <td className="num">{Math.round(Number(t.filledFlow)).toLocaleString('en-US')} cp</td>
+                                <td className="num" style={{ color: t.carryOutQty > 0 ? '#fbbf24' : '#787b86' }}>
+                                  {Math.round(Number(t.carryOutQty)).toLocaleString('en-US')} cp
+                                </td>
+                                <td
+                                  className="num"
+                                  style={{
+                                    color:
+                                      t.sliceIsVsArrBps == null
+                                        ? '#787b86'
+                                        : t.sliceIsVsArrBps > 0
+                                          ? '#ff8a80'
+                                          : '#4dd0c1',
+                                  }}
+                                >
+                                  {t.sliceIsVsArrBps != null ? `${t.sliceIsVsArrBps.toFixed(2)} bps` : '—'}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
           {estimate?.slicingComparison?.rows?.length > 0 && (() => {
             const cmp = estimate.slicingComparison;
             const rows: any[] = cmp.rows;
@@ -1392,6 +1704,20 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                   (r) =>
                     `| ${r.slices === 1 ? '1 lệnh gộp' : `Chia ${r.slices} đợt`} | ${Math.round(Number(r.qtyPerSlice ?? 0)).toLocaleString('en-US')} | ${fmtNum(r.coveragePct, 0)}% | ${((r.replenishmentFactor ?? 1) * 100).toFixed(0)}% | ${fmtNum(r.estIsBps, 2)} | ${fmtNum(r.feeTaxBps, 2)} | ${fmtNum(r.timingRiskBps, 2)} | ${fmtNum(r.objectiveBps ?? r.totalBps, 2)} | ${r.totalVnd != null ? fmtVnd(r.totalVnd) : '—'} | ${r.isOptimal ? 'K*' : ''} |`,
                 ),
+                '',
+                '## 2b. Kiểm chứng Replay Tuần tự trên Sổ Lệnh Lịch Sử (TWAP Replay)',
+                ...(twapOverride || estimate?.twapReplay
+                  ? [
+                      `- **Chế độ**: bước Δt=${twapIntervalS}s qua snapshot thật · Tối ưu thực tế: **${(twapOverride || estimate.twapReplay).bestSequentialSlices} đợt**`,
+                      `- **Kết luận**: ${(twapOverride || estimate.twapReplay).summaryVerdict}`,
+                      '| Chiến lược | IS Lý tưởng (bps) | IS Tuần tự thật (bps) | Chênh lệch hồi sổ (bps) | Tỷ lệ khớp (%) |',
+                      '|---|---:|---:|---:|---:|',
+                      ...(twapOverride || estimate.twapReplay).rows.map(
+                        (r: any) =>
+                          `| ${r.slices === 1 ? '1 lệnh gộp' : `TWAP ${r.slices} đợt`} | ${fmtNum(r.idealizedIsBps, 2)} | ${fmtNum(r.sequentialIsBps, 2)} | ${fmtNum(r.replenishmentGapBps, 2)} | ${(Number(r.filledFrac ?? 0) * 100).toFixed(1)}% |`,
+                      ),
+                    ]
+                  : ['- Chưa có dữ liệu TWAP Replay.']),
                 '',
                 '## 3. Tín hiệu cảnh báo vi cấu trúc trong phiên',
                 symAlerts.length > 0

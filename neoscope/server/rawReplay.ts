@@ -1,0 +1,649 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import readline from 'node:readline';
+import zlib from 'node:zlib';
+
+const PRICE_SENTINELS = new Set(['ATO', 'ATC', 'MP', 'MTL', 'MOK', 'MAK', 'PLO']);
+
+export type RawTrapFlag =
+  | 'ATO_ATC'
+  | 'NULL_FIELD'
+  | 'PARSE_FAIL'
+  | 'DUPLICATE'
+  | 'OUT_OF_ORDER'
+  | 'LATE_ARRIVAL'
+  | 'COUNTER_RESET'
+  | 'STALE_GAP'
+  | 'CROSSED_BOOK'
+  | 'BEYOND_BAND'
+  | 'MISSING_LEVEL'
+  | 'NO_BOOK';
+
+export interface RawStreamRecord {
+  seq: number;
+  arrival_ts: string;
+  channel?: string;
+  _out_of_order?: boolean;
+  data: Record<string, any>;
+}
+
+export interface StreamDomLevel {
+  level: 1 | 2 | 3;
+  price: number | null;
+  vol: number | null;
+}
+
+export interface StreamingMadAlert {
+  id: string;
+  symbol: string;
+  ts: string;
+  ts_ms: number;
+  type: 'SPREAD_WIDEN' | 'DEPTH_EVAPORATION' | 'OBI_EXTREME' | 'TRADE_BURST';
+  priority: 'P1' | 'P2';
+  z: number;
+  observed: number;
+  median: number;
+  persistence: number;
+  message: string;
+}
+
+export interface RawReplayFrame {
+  frameIndex: number;
+  seq: number;
+  symbol: string;
+  sessionPhase: string;
+  arrivalTs: string;
+  arrivalTsVn: string;
+  droppedDuplicate: boolean;
+  traps: RawTrapFlag[];
+  rawSnippet: Record<string, any>;
+  normalized: {
+    mid: number | null;
+    refPrice: number | null;
+    spreadBps: number | null;
+    depthBidVnd: number | null;
+    depthAskVnd: number | null;
+    obi: number | null;
+    lastPrice: number | null;
+    dVol: number | null;
+    cumVol: number | null;
+    totalTradingValue: number | null;
+    foreignRemain: number | null;
+    foreignRoom: number | null;
+    foreignRemainPct: number | null;
+    dForeignNetVal: number | null;
+  };
+  dom: {
+    asks: StreamDomLevel[];
+    bids: StreamDomLevel[];
+    maxVol: number;
+  };
+  madAlert: StreamingMadAlert | null;
+  stats: {
+    rawCount: number;
+    curatedCount: number;
+    duplicateCount: number;
+    trapCount: number;
+    alertCount: number;
+  };
+}
+
+function toVnHms(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  }).format(d);
+}
+
+function sessionPhaseOf(iso: string): string {
+  const hms = toVnHms(iso);
+  if (hms < '09:15:00') return 'ATO';
+  if (hms <= '11:30:00') return 'LO_AM';
+  if (hms < '13:00:00') return 'BREAK';
+  if (hms <= '14:30:00') return 'LO_PM';
+  if (hms <= '14:45:00') return 'ATC';
+  return 'POST';
+}
+
+function parsePrice(v: unknown): { value: number | null; flag: RawTrapFlag | null } {
+  if (v === null || v === undefined || v === '') return { value: null, flag: 'NULL_FIELD' };
+  if (typeof v === 'number') return Number.isFinite(v) ? { value: v, flag: null } : { value: null, flag: 'PARSE_FAIL' };
+  const s = String(v).trim().toUpperCase();
+  if (PRICE_SENTINELS.has(s)) return { value: null, flag: 'ATO_ATC' };
+  const n = Number(s);
+  return Number.isFinite(n) ? { value: n, flag: null } : { value: null, flag: 'PARSE_FAIL' };
+}
+
+function parseNum(v: unknown): { value: number | null; flag: RawTrapFlag | null } {
+  if (v === null || v === undefined || v === '') return { value: null, flag: 'NULL_FIELD' };
+  const n = Number(v);
+  return Number.isFinite(n) ? { value: n, flag: null } : { value: null, flag: 'PARSE_FAIL' };
+}
+
+function payloadHash(payload: Record<string, any>): string {
+  const sortedKeys = Object.keys(payload).sort();
+  const canonical: Record<string, any> = {};
+  for (const k of sortedKeys) canonical[k] = payload[k];
+  return crypto.createHash('sha256').update(JSON.stringify(canonical)).digest('hex').slice(0, 24);
+}
+
+function computeMedian(xs: number[]): number {
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 === 0 ? (s[m - 1] + s[m]) / 2 : s[m];
+}
+
+function computeMadZ(series: number[], current: number): { z: number; med: number } | null {
+  if (series.length < 10) return null;
+  const med = computeMedian(series);
+  const absDevs = series.map((v) => Math.abs(v - med));
+  const mad = 1.4826 * computeMedian(absDevs);
+  if (mad <= 1e-9) {
+    // Fallback std when MAD is tight on flat tick segments
+    const mean = series.reduce((a, b) => a + b, 0) / series.length;
+    const sd = Math.sqrt(series.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, series.length - 1));
+    if (sd <= 1e-9) return null;
+    return { z: (current - med) / sd, med };
+  }
+  return { z: (current - med) / mad, med };
+}
+
+interface SymState {
+  hashes: string[];
+  cumVol: number | null;
+  cumForeignNetVal: number | null;
+  lastTsMs: number | null;
+  spreadHist: number[];
+  depthHist: number[];
+  obiHist: number[];
+  dvolHist: number[];
+  persistSpread: number;
+  persistDepth: number;
+  persistObi: number;
+  persistDvol: number;
+  lastAlertTsByType: Record<string, number>;
+}
+
+/**
+ * Stateful streaming normalizer + trap detector + MAD persistence-3 alerter
+ * matching src/neoscope/data/normalize.py semantics.
+ */
+export class StreamingRawNormalizer {
+  private readonly staleGapS: number;
+  private readonly dedupWindow: number;
+  private readonly persistenceN: number;
+  private readonly cooldownMs: number;
+  private readonly states = new Map<string, SymState>();
+  private frameIndex = 0;
+  private rawCount = 0;
+  private curatedCount = 0;
+  private duplicateCount = 0;
+  private trapCount = 0;
+  private alertCount = 0;
+
+  constructor(opts?: {
+    staleGapS?: number;
+    dedupWindow?: number;
+    persistenceN?: number;
+    cooldownMs?: number;
+  }) {
+    this.staleGapS = opts?.staleGapS ?? 30;
+    this.dedupWindow = opts?.dedupWindow ?? 5;
+    this.persistenceN = opts?.persistenceN ?? 3;
+    this.cooldownMs = opts?.cooldownMs ?? 45_000;
+  }
+
+  private getState(symbol: string): SymState {
+    let st = this.states.get(symbol);
+    if (!st) {
+      st = {
+        hashes: [],
+        cumVol: null,
+        cumForeignNetVal: null,
+        lastTsMs: null,
+        spreadHist: [],
+        depthHist: [],
+        obiHist: [],
+        dvolHist: [],
+        persistSpread: 0,
+        persistDepth: 0,
+        persistObi: 0,
+        persistDvol: 0,
+        lastAlertTsByType: {},
+      };
+      this.states.set(symbol, st);
+    }
+    return st;
+  }
+
+  /** Reset monotonic cycle cursors when looping a session stream cleanly. */
+  resetCycleState(): void {
+    for (const st of this.states.values()) {
+      st.cumVol = null;
+      st.cumForeignNetVal = null;
+      st.lastTsMs = null;
+      st.hashes = [];
+      st.persistSpread = 0;
+      st.persistDepth = 0;
+      st.persistObi = 0;
+      st.persistDvol = 0;
+      st.lastAlertTsByType = {};
+    }
+  }
+
+  processRecord(rec: RawStreamRecord): RawReplayFrame | null {
+    const payload = rec?.data;
+    const symbol = payload?.symbol ? String(payload.symbol).trim().toUpperCase() : '';
+    if (!symbol) return null;
+
+    this.rawCount += 1;
+    this.frameIndex += 1;
+    const st = this.getState(symbol);
+    const flags = new Set<RawTrapFlag>();
+
+    const tsIso = String(payload.event_ts || rec.arrival_ts || '');
+    const tsMs = Date.parse(tsIso);
+    const sessionPhase = sessionPhaseOf(tsIso);
+
+    // 1. Duplicate hash detection
+    const h = payloadHash(payload);
+    if (st.hashes.includes(h)) {
+      flags.add('DUPLICATE');
+      this.duplicateCount += 1;
+      this.trapCount += 1;
+      return {
+        frameIndex: this.frameIndex,
+        seq: Number(rec.seq ?? 0),
+        symbol,
+        sessionPhase,
+        arrivalTs: tsIso,
+        arrivalTsVn: toVnHms(tsIso),
+        droppedDuplicate: true,
+        traps: ['DUPLICATE'],
+        rawSnippet: {
+          seq: rec.seq,
+          arrival_ts: rec.arrival_ts,
+          symbol,
+          bidPrice1: payload.bidPrice1,
+          askPrice1: payload.askPrice1,
+          totalTradingVolume: payload.totalTradingVolume,
+        },
+        normalized: {
+          mid: null,
+          refPrice: null,
+          spreadBps: null,
+          depthBidVnd: null,
+          depthAskVnd: null,
+          obi: null,
+          lastPrice: null,
+          dVol: null,
+          cumVol: st.cumVol,
+          totalTradingValue: null,
+          foreignRemain: null,
+          foreignRoom: null,
+          foreignRemainPct: null,
+          dForeignNetVal: null,
+        },
+        dom: {
+          asks: [
+            { level: 3, price: null, vol: null },
+            { level: 2, price: null, vol: null },
+            { level: 1, price: null, vol: null },
+          ],
+          bids: [
+            { level: 1, price: null, vol: null },
+            { level: 2, price: null, vol: null },
+            { level: 3, price: null, vol: null },
+          ],
+          maxVol: 1,
+        },
+        madAlert: null,
+        stats: {
+          rawCount: this.rawCount,
+          curatedCount: this.curatedCount,
+          duplicateCount: this.duplicateCount,
+          trapCount: this.trapCount,
+          alertCount: this.alertCount,
+        },
+      };
+    }
+    st.hashes.push(h);
+    if (st.hashes.length > this.dedupWindow) st.hashes.shift();
+
+    // 2. Out-of-order & stale gap
+    if (rec._out_of_order) flags.add('OUT_OF_ORDER');
+    if (Number.isFinite(tsMs)) {
+      if (st.lastTsMs !== null) {
+        if (tsMs < st.lastTsMs) {
+          flags.add('OUT_OF_ORDER');
+        } else {
+          const prevPhase = sessionPhaseOf(new Date(st.lastTsMs).toISOString());
+          if (
+            (sessionPhase === 'LO_AM' || sessionPhase === 'LO_PM') &&
+            prevPhase === sessionPhase &&
+            (tsMs - st.lastTsMs) / 1000 > this.staleGapS
+          ) {
+            flags.add('STALE_GAP');
+          }
+        }
+      }
+      st.lastTsMs = st.lastTsMs !== null ? Math.max(st.lastTsMs, tsMs) : tsMs;
+    }
+
+    // 3. Parse ref / floor / ceiling + 3-level order book
+    const refParsed = parseNum(payload.refPrice);
+    const ceilParsed = parseNum(payload.ceilingPrice);
+    const floorParsed = parseNum(payload.floorPrice);
+    if (ceilParsed.flag) flags.add(ceilParsed.flag);
+    if (floorParsed.flag) flags.add(floorParsed.flag);
+
+    const bids: StreamDomLevel[] = [];
+    const asks: StreamDomLevel[] = [];
+    for (const i of [1, 2, 3] as const) {
+      const bp = parsePrice(payload[`bidPrice${i}`]);
+      const bv = parseNum(payload[`bidVol${i}`]);
+      const ap = parsePrice(payload[`askPrice${i}`]);
+      const av = parseNum(payload[`askVol${i}`]);
+      if (bp.flag) flags.add(bp.flag);
+      if (ap.flag) flags.add(ap.flag);
+      if (i > 1 && (bp.value === null || bv.value === null) && bp.flag !== 'ATO_ATC') flags.add('MISSING_LEVEL');
+      if (i > 1 && (ap.value === null || av.value === null) && ap.flag !== 'ATO_ATC') flags.add('MISSING_LEVEL');
+      bids.push({ level: i, price: bp.value, vol: bv.value });
+      asks.push({ level: i, price: ap.value, vol: av.value });
+    }
+
+    const tbq = parseNum(payload.totalBidQTTY);
+    const taq = parseNum(payload.totalAskQTTY);
+    if (tbq.flag) flags.add(tbq.flag);
+    if (taq.flag) flags.add(taq.flag);
+
+    // 4. Monotonic cumulative volume delta -> LATE_ARRIVAL / COUNTER_RESET
+    const cumVolParsed = parseNum(payload.totalTradingVolume);
+    let dVol: number | null = null;
+    if (cumVolParsed.value !== null && st.cumVol !== null) {
+      if (cumVolParsed.value < st.cumVol) {
+        if (cumVolParsed.value === 0) {
+          flags.add('COUNTER_RESET');
+          st.cumVol = 0;
+        } else {
+          flags.add('LATE_ARRIVAL');
+        }
+      } else {
+        dVol = cumVolParsed.value - st.cumVol;
+        st.cumVol = cumVolParsed.value;
+      }
+    } else if (cumVolParsed.value !== null) {
+      st.cumVol = cumVolParsed.value;
+    }
+
+    // 5. Crossed book / beyond band / no book
+    const b1 = bids[0].price;
+    const a1 = asks[0].price;
+    if (b1 === null && a1 === null) flags.add('NO_BOOK');
+    if (b1 !== null && a1 !== null) {
+      if (b1 >= a1 && (sessionPhase === 'LO_AM' || sessionPhase === 'LO_PM')) {
+        flags.add('CROSSED_BOOK');
+      }
+      if (
+        floorParsed.value !== null &&
+        ceilParsed.value !== null &&
+        (b1 < floorParsed.value || b1 > ceilParsed.value || a1 < floorParsed.value || a1 > ceilParsed.value)
+      ) {
+        flags.add('BEYOND_BAND');
+      }
+    }
+
+    // 6. Microstructure indicators
+    const validBook =
+      b1 !== null &&
+      a1 !== null &&
+      !flags.has('CROSSED_BOOK') &&
+      !flags.has('ATO_ATC') &&
+      b1 < a1;
+    const mid = validBook ? (b1 + a1) / 2 : null;
+    const spreadBps = validBook && mid && mid > 0 ? ((a1 - b1) / mid) * 10_000 : null;
+    const depthBidVnd = bids.reduce(
+      (sum, l) => (l.price !== null && l.vol !== null ? sum + l.price * l.vol : sum),
+      0,
+    );
+    const depthAskVnd = asks.reduce(
+      (sum, l) => (l.price !== null && l.vol !== null ? sum + l.price * l.vol : sum),
+      0,
+    );
+    const sumBidVol = bids.reduce((sum, l) => sum + (l.vol ?? 0), 0);
+    const sumAskVol = asks.reduce((sum, l) => sum + (l.vol ?? 0), 0);
+    const obi = sumBidVol + sumAskVol > 0 ? (sumBidVol - sumAskVol) / (sumBidVol + sumAskVol) : null;
+    const lastPrice = parseNum(payload.closePrice).value;
+    const totalTradingValue = parseNum(payload.totalTradingValue).value;
+    const foreignRemain = parseNum(payload.foreignRemain ?? payload.currentRoom).value;
+    const foreignRoom = parseNum(payload.foreignRoom ?? payload.totalRoom).value;
+    const foreignRemainPct =
+      foreignRemain !== null && foreignRoom !== null && foreignRoom > 0
+        ? (foreignRemain / foreignRoom) * 100
+        : null;
+
+    let dForeignNetVal: number | null = null;
+    const rawCumFNet = parseNum(payload.foreignNetValue).value;
+    if (rawCumFNet !== null) {
+      if (st.cumForeignNetVal !== null) {
+        dForeignNetVal = rawCumFNet - st.cumForeignNetVal;
+      } else {
+        dForeignNetVal = rawCumFNet;
+      }
+      st.cumForeignNetVal = rawCumFNet;
+    }
+
+    const allVols = [...bids, ...asks]
+      .map((l) => l.vol)
+      .filter((v): v is number => v !== null && v > 0);
+    const maxVol = allVols.length ? Math.max(...allVols) : 1;
+
+    // 7. Rolling MAD detector (persistence_n = 3)
+    let madAlert: StreamingMadAlert | null = null;
+    const canFire = (type: string) => {
+      const prev = st.lastAlertTsByType[type];
+      return prev === undefined || (Number.isFinite(tsMs) && tsMs - prev >= this.cooldownMs);
+    };
+
+    if (validBook && spreadBps !== null) {
+      const spRes = computeMadZ(st.spreadHist, spreadBps);
+      if (spRes && spRes.z >= 3.0) st.persistSpread += 1;
+      else st.persistSpread = 0;
+
+      const totalDepth = depthBidVnd + depthAskVnd;
+      const dpRes = computeMadZ(st.depthHist, totalDepth);
+      if (dpRes && dpRes.z <= -3.0) st.persistDepth += 1;
+      else st.persistDepth = 0;
+
+      const obiRes = obi !== null ? computeMadZ(st.obiHist, obi) : null;
+      if (obiRes && Math.abs(obiRes.z) >= 3.0) st.persistObi += 1;
+      else st.persistObi = 0;
+
+      const dvolRes = dVol !== null && dVol > 0 ? computeMadZ(st.dvolHist, dVol) : null;
+      if (dvolRes && dvolRes.z >= 3.0) st.persistDvol += 1;
+      else st.persistDvol = 0;
+
+      if (st.persistSpread >= this.persistenceN && spRes && canFire('SPREAD_WIDEN')) {
+        st.lastAlertTsByType['SPREAD_WIDEN'] = tsMs;
+        madAlert = {
+          id: `mad_${symbol}_SPREAD_${tsMs}`,
+          symbol,
+          ts: tsIso,
+          ts_ms: tsMs,
+          type: 'SPREAD_WIDEN',
+          priority: spRes.z >= 4.5 ? 'P1' : 'P2',
+          z: spRes.z,
+          observed: spreadBps,
+          median: spRes.med,
+          persistence: st.persistSpread,
+          message: `${symbol} giãn spread ${spreadBps.toFixed(1)} bps (z=${spRes.z.toFixed(1)} · bền vững ${st.persistSpread} tick)`,
+        };
+      } else if (st.persistDepth >= this.persistenceN && dpRes && canFire('DEPTH_EVAPORATION')) {
+        st.lastAlertTsByType['DEPTH_EVAPORATION'] = tsMs;
+        madAlert = {
+          id: `mad_${symbol}_DEPTH_${tsMs}`,
+          symbol,
+          ts: tsIso,
+          ts_ms: tsMs,
+          type: 'DEPTH_EVAPORATION',
+          priority: dpRes.z <= -4.5 ? 'P1' : 'P2',
+          z: dpRes.z,
+          observed: totalDepth,
+          median: dpRes.med,
+          persistence: st.persistDepth,
+          message: `${symbol} bốc hơi độ sâu còn ${(totalDepth / 1e9).toFixed(2)} tỷ đ (z=${dpRes.z.toFixed(1)} · ${st.persistDepth} tick)`,
+        };
+      } else if (st.persistDvol >= this.persistenceN && dvolRes && dVol !== null && canFire('TRADE_BURST')) {
+        st.lastAlertTsByType['TRADE_BURST'] = tsMs;
+        madAlert = {
+          id: `mad_${symbol}_TRADE_${tsMs}`,
+          symbol,
+          ts: tsIso,
+          ts_ms: tsMs,
+          type: 'TRADE_BURST',
+          priority: dvolRes.z >= 5.0 ? 'P1' : 'P2',
+          z: dvolRes.z,
+          observed: dVol,
+          median: dvolRes.med,
+          persistence: st.persistDvol,
+          message: `${symbol} đột biến khớp +${Math.round(dVol).toLocaleString('en-US')} cp (z=${dvolRes.z.toFixed(1)} · ${st.persistDvol} tick)`,
+        };
+      } else if (st.persistObi >= this.persistenceN && obiRes && obi !== null && canFire('OBI_EXTREME')) {
+        st.lastAlertTsByType['OBI_EXTREME'] = tsMs;
+        madAlert = {
+          id: `mad_${symbol}_OBI_${tsMs}`,
+          symbol,
+          ts: tsIso,
+          ts_ms: tsMs,
+          type: 'OBI_EXTREME',
+          priority: Math.abs(obiRes.z) >= 4.5 ? 'P1' : 'P2',
+          z: obiRes.z,
+          observed: obi,
+          median: obiRes.med,
+          persistence: st.persistObi,
+          message: `${symbol} lệch sổ OBI = ${obi.toFixed(2)} (z=${obiRes.z.toFixed(1)} · ${st.persistObi} tick)`,
+        };
+      }
+
+      st.spreadHist.push(spreadBps);
+      if (st.spreadHist.length > 60) st.spreadHist.shift();
+      st.depthHist.push(totalDepth);
+      if (st.depthHist.length > 60) st.depthHist.shift();
+      if (obi !== null) {
+        st.obiHist.push(obi);
+        if (st.obiHist.length > 60) st.obiHist.shift();
+      }
+      if (dVol !== null && dVol > 0) {
+        st.dvolHist.push(dVol);
+        if (st.dvolHist.length > 60) st.dvolHist.shift();
+      }
+    }
+
+    this.curatedCount += 1;
+    const trapList = Array.from(flags).sort();
+    if (trapList.length > 0) this.trapCount += 1;
+    if (madAlert) this.alertCount += 1;
+
+    return {
+      frameIndex: this.frameIndex,
+      seq: Number(rec.seq ?? 0),
+      symbol,
+      sessionPhase,
+      arrivalTs: tsIso,
+      arrivalTsVn: toVnHms(tsIso),
+      droppedDuplicate: false,
+      traps: trapList,
+      rawSnippet: {
+        seq: rec.seq,
+        arrival_ts: rec.arrival_ts,
+        symbol,
+        refPrice: refParsed.value,
+        bidPrice1: payload.bidPrice1,
+        bidVol1: payload.bidVol1,
+        askPrice1: payload.askPrice1,
+        askVol1: payload.askVol1,
+        closePrice: payload.closePrice,
+        totalTradingVolume: payload.totalTradingVolume,
+        totalBidQTTY: payload.totalBidQTTY,
+      },
+      normalized: {
+        mid,
+        refPrice: refParsed.value,
+        spreadBps,
+        depthBidVnd: bids[0].price !== null ? depthBidVnd : null,
+        depthAskVnd: asks[0].price !== null ? depthAskVnd : null,
+        obi,
+        lastPrice,
+        dVol,
+        cumVol: st.cumVol,
+        totalTradingValue,
+        foreignRemain,
+        foreignRoom,
+        foreignRemainPct,
+        dForeignNetVal,
+      },
+      dom: {
+        asks: [...asks].reverse(),
+        bids,
+        maxVol,
+      },
+      madAlert,
+      stats: {
+        rawCount: this.rawCount,
+        curatedCount: this.curatedCount,
+        duplicateCount: this.duplicateCount,
+        trapCount: this.trapCount,
+        alertCount: this.alertCount,
+      },
+    };
+  }
+}
+
+export async function readRawStockRecords(params: {
+  rawSessionDir: string;
+  symbol?: string;
+  startPhase?: 'ALL' | 'LO_AM' | 'LO_PM';
+  maxRecords?: number;
+}): Promise<RawStreamRecord[]> {
+  const { rawSessionDir, symbol, startPhase = 'ALL', maxRecords = 600 } = params;
+  const gzPath = path.join(rawSessionDir, 'stockInfo.jsonl.gz');
+  if (!fs.existsSync(gzPath)) return [];
+
+  const targetSym = symbol && symbol !== 'ALL' ? symbol.trim().toUpperCase() : null;
+  const records: RawStreamRecord[] = [];
+  const gunzip = zlib.createGunzip();
+  const stream = fs.createReadStream(gzPath).pipe(gunzip);
+  const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
+
+  for await (const line of rl) {
+    if (!line.trim()) continue;
+    let parsed: any;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (parsed._meta || !parsed.data) continue;
+    const sym = String(parsed.data.symbol || '').trim().toUpperCase();
+    if (targetSym && sym !== targetSym) continue;
+    if (startPhase !== 'ALL') {
+      const tsIso = String(parsed.data.event_ts || parsed.arrival_ts || '');
+      const phase = sessionPhaseOf(tsIso);
+      if (startPhase === 'LO_AM' && phase !== 'LO_AM' && phase !== 'LO_PM') continue;
+      if (startPhase === 'LO_PM' && phase !== 'LO_PM') continue;
+    }
+    records.push(parsed as RawStreamRecord);
+    if (records.length >= maxRecords) {
+      rl.close();
+      stream.destroy();
+      break;
+    }
+  }
+  return records;
+}

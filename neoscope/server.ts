@@ -12,12 +12,17 @@ import {
   buildVolumeProfile,
   computeStaticFeatures,
   foldParamsFor,
+  ladderWalk,
   lastValidBySymbol,
   median,
   predictAllModels,
   simulateOrder,
   tradingCostsBps,
 } from './src/server/analytics.js';
+import {
+  RealtimeSurveillanceEngine,
+  type RealtimeSpeed,
+} from './server/realtimeEngine.ts';
 import {
   dataCache,
   FLAG_DESCRIPTIONS,
@@ -60,6 +65,9 @@ import {
   probeForeignContractSemantics,
 } from './server/foreignHistoryMath.ts';
 import { checkForeignRoomFeasibility } from './src/lib/foreignFlow.ts';
+import { runTwapSequentialReplay } from './server/twapReplayMath.ts';
+import { evaluateCustomAlertRules, type CustomAlertRule } from './src/lib/customAlerts.ts';
+import { readRawStockRecords, StreamingRawNormalizer } from './server/rawReplay.ts';
 
 const NGINX_PORT = process.env.NGINX_PORT ? Number(process.env.NGINX_PORT) : null;
 const ENV_PORT = process.env.PORT ? Number(process.env.PORT) : null;
@@ -110,13 +118,20 @@ async function runLiveSync(provider: 'SSI' | 'NEO'): Promise<{ ok: boolean; outp
     child.on('close', (code) => {
       clearTimeout(timer);
       liveSyncRunning = false;
-      if (code === 0) resolve({ ok: true, output: stdout });
-      else resolve({ ok: false, output: stdout, error: stderr.trim() || `LIVE-SYNC thoát mã ${code}.` });
+      if (code === 0) {
+        resolve({ ok: true, output: stdout });
+      } else {
+        const rawErr = stderr.trim();
+        const friendlyErr = rawErr.includes('No module named')
+          ? `Môi trường container hiện chỉ chạy Node.js (thiếu Python package neoscope/pandas: ${rawErr}). Để chạy LIVE-SYNC Python, hãy cài đặt neoscope/.venv hoặc kích hoạt Python CLI cục bộ.`
+          : rawErr || `LIVE-SYNC thoát mã ${code}.`;
+        resolve({ ok: false, output: stdout, error: friendlyErr });
+      }
     });
     child.on('error', (error) => {
       clearTimeout(timer);
       liveSyncRunning = false;
-      resolve({ ok: false, output: stdout, error: error.message });
+      resolve({ ok: false, output: stdout, error: `Không khởi chạy được Python (${error.message}).` });
     });
   });
 }
@@ -125,8 +140,11 @@ async function createServer() {
   const app = express();
   app.use(express.json({ limit: '2mb' }));
 
+  const realtimeEngine = new RealtimeSurveillanceEngine();
+  await realtimeEngine.start();
+
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, service: 'neoscope' });
+    res.json({ ok: true, service: 'neoscope', realtimeRunning: realtimeEngine.getSnapshot().running });
   });
 
   app.post('/api/refresh', (_req, res) => {
@@ -773,6 +791,7 @@ async function createServer() {
         replenishmentRate,
         riskAversion,
         sliceCounts,
+        twapIntervalS,
       } = req.body as {
         dataset?: string;
         session: string;
@@ -785,6 +804,7 @@ async function createServer() {
         replenishmentRate?: number;
         riskAversion?: number;
         sliceCounts?: number[];
+        twapIntervalS?: number;
       };
       const settings = loadSettings(dataset);
 
@@ -808,6 +828,10 @@ async function createServer() {
         Array.isArray(sliceCounts) && sliceCounts.length > 0
           ? sliceCounts.map((v) => Math.max(1, Math.min(24, Math.round(Number(v)))))
           : [1, 2, 4, 8, 12];
+      const effectiveTwapInterval =
+        typeof twapIntervalS === 'number' && Number.isFinite(twapIntervalS)
+          ? Math.max(5, Math.min(180, Math.round(twapIntervalS)))
+          : 30;
 
       const [snapsAll, barsAll, fpAll, predsAll] = await Promise.all([
         dataCache.getSnaps(settings, sessionDate),
@@ -908,6 +932,20 @@ async function createServer() {
           replenishmentRate: effectiveReplenishment,
           riskAversion: effectiveRiskAversion,
         });
+        const twapReplayNoFold = runTwapSequentialReplay({
+          symbol,
+          snapsSym,
+          ts0Ms: ts_ms,
+          side,
+          qty,
+          rho: effectiveRho,
+          horizonS: settings.execution.horizon_s,
+          feeRate: effectiveFeeRate,
+          sellTaxRate: settings.execution.sell_tax_rate,
+          intervalS: effectiveTwapInterval,
+          idealizedRows: slicingComparison.rows,
+          sliceCounts: effectiveSliceCounts,
+        });
         return res.json({
           hasFoldModel: false,
           foldNote:
@@ -924,6 +962,7 @@ async function createServer() {
           ladder: ladderPayload,
           costCurve,
           slicingComparison,
+          twapReplay: twapReplayNoFold,
           full: null,
           waterfallParts: null,
           benchmarks: [],
@@ -1015,6 +1054,21 @@ async function createServer() {
         riskAversion: effectiveRiskAversion,
       });
 
+      const twapReplay = runTwapSequentialReplay({
+        symbol,
+        snapsSym,
+        ts0Ms: ts_ms,
+        side,
+        qty,
+        rho: effectiveRho,
+        horizonS: settings.execution.horizon_s,
+        feeRate: effectiveFeeRate,
+        sellTaxRate: settings.execution.sell_tax_rate,
+        intervalS: effectiveTwapInterval,
+        idealizedRows: slicingComparison.rows,
+        sliceCounts: effectiveSliceCounts,
+      });
+
       res.json({
         hasFoldModel: true,
         foldNote,
@@ -1029,6 +1083,7 @@ async function createServer() {
         ladder: ladderPayload,
         costCurve,
         slicingComparison,
+        twapReplay,
         full: {
           e_is_bps: full.e_is_bps,
           sigma_is_bps: full.sigma_is_bps,
@@ -1101,6 +1156,209 @@ async function createServer() {
       res.json(sim);
     } catch (err: any) {
       res.status(500).json({ error: err?.message || 'Internal server error' });
+    }
+  });
+
+  app.post('/api/execution/twap-replay', async (req, res) => {
+    try {
+      const {
+        dataset,
+        session: sessionDate,
+        symbol,
+        side,
+        qty,
+        ts_ms,
+        intervalS,
+        feeRate,
+        participationRate,
+        idealizedRows,
+        sliceCounts,
+      } = req.body as {
+        dataset?: string;
+        session: string;
+        symbol: string;
+        side: 1 | -1;
+        qty: number;
+        ts_ms: number;
+        intervalS?: number;
+        feeRate?: number;
+        participationRate?: number;
+        idealizedRows?: { slices: number; estIsBps: number | null; totalBps: number | null }[];
+        sliceCounts?: number[];
+      };
+      const settings = loadSettings(dataset);
+      const snapsAll = await dataCache.getSnaps(settings, sessionDate);
+      const snapsSym = snapsAll.filter((s) => s.symbol === symbol);
+      const effectiveFeeRate =
+        typeof feeRate === 'number' && Number.isFinite(feeRate)
+          ? Math.max(0.0005, Math.min(0.01, feeRate))
+          : settings.execution.fee_rate;
+      const effectiveRho =
+        typeof participationRate === 'number' && Number.isFinite(participationRate)
+          ? Math.max(0.01, Math.min(0.5, participationRate))
+          : settings.execution.participation_rate;
+      const twapReplay = runTwapSequentialReplay({
+        symbol,
+        snapsSym,
+        ts0Ms: ts_ms,
+        side,
+        qty,
+        rho: effectiveRho,
+        horizonS: settings.execution.horizon_s,
+        feeRate: effectiveFeeRate,
+        sellTaxRate: settings.execution.sell_tax_rate,
+        intervalS: typeof intervalS === 'number' && Number.isFinite(intervalS) ? intervalS : 30,
+        idealizedRows: Array.isArray(idealizedRows) ? idealizedRows : [],
+        sliceCounts: Array.isArray(sliceCounts) && sliceCounts.length ? sliceCounts : [1, 2, 4, 8, 12],
+      });
+      if (!twapReplay) {
+        return res.status(400).json({ error: 'Không đủ snapshot sổ lệnh để chạy TWAP Replay.' });
+      }
+      res.json(twapReplay);
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Internal server error' });
+    }
+  });
+
+  app.post('/api/alerts/custom-eval', async (req, res) => {
+    try {
+      const { dataset, session: reqSession, rules, symbols } = req.body as {
+        dataset?: string;
+        session?: string;
+        rules: CustomAlertRule[];
+        symbols?: string[];
+      };
+      const settings = loadSettings(dataset);
+      const sessions = listSessionDirs(settings.dataset_mode).map((d) => d.date);
+      if (!sessions.length) {
+        return res.status(400).json({ error: 'Chưa có phiên curated để kiểm tra cảnh báo tùy chỉnh.' });
+      }
+      const targetSession =
+        reqSession && sessions.includes(reqSession) ? reqSession : sessions[sessions.length - 1];
+      const safeRules = Array.isArray(rules) ? rules : [];
+      const [snaps, bars, barsLhsAll] = await Promise.all([
+        dataCache.getSnaps(settings, targetSession),
+        dataCache.getBars(settings, targetSession),
+        dataCache.getResult(settings, 'bars_lhs'),
+      ]);
+      const lhsLookup = new Map<string, number>();
+      for (const r of barsLhsAll) {
+        if (r.session_date === targetSession && r.lhs !== null && Number.isFinite(Number(r.lhs))) {
+          lhsLookup.set(`${String(r.symbol).toUpperCase()}|${Number(r.bar_ts_ms)}`, Number(r.lhs));
+        }
+      }
+      const mergedBars = bars.map((b) => ({
+        bar_ts: b.bar_ts,
+        bar_ts_ms: b.bar_ts_ms,
+        symbol: b.symbol,
+        ret_bps: b.ret_bps,
+        lhs: lhsLookup.get(`${String(b.symbol).toUpperCase()}|${Number(b.bar_ts_ms)}`) ?? null,
+      }));
+      const violations = evaluateCustomAlertRules({
+        rules: safeRules,
+        snaps,
+        bars: mergedBars,
+        symbols: Array.isArray(symbols) && symbols.length ? symbols : settings.allSymbols,
+      });
+      res.json({
+        session: targetSession,
+        totalEvaluatedRules: safeRules.filter((r) => r.enabled).length,
+        violations,
+      });
+    } catch (err: any) {
+      console.error('[alerts custom-eval error]', err);
+      res.status(500).json({ error: err?.message || 'Internal server error' });
+    }
+  });
+
+  app.get('/api/stream/replay', async (req, res) => {
+    let closed = false;
+    let timer: ReturnType<typeof setInterval> | null = null;
+    req.on('close', () => {
+      closed = true;
+      if (timer) clearInterval(timer);
+    });
+    try {
+      const dataset = req.query.dataset ? String(req.query.dataset) : undefined;
+      const reqSession = req.query.session ? String(req.query.session) : '';
+      const symbol = req.query.symbol ? String(req.query.symbol).trim().toUpperCase() : 'ALL';
+      const speedRaw = Number(req.query.speed || 20);
+      const speed = speedRaw === 5 || speedRaw === 50 ? speedRaw : 20;
+      const startPhaseRaw = String(req.query.startPhase || 'ALL').toUpperCase();
+      const startPhase: 'ALL' | 'LO_AM' | 'LO_PM' =
+        startPhaseRaw === 'LO_AM' || startPhaseRaw === 'LO_PM' ? startPhaseRaw : 'ALL';
+
+      const settings = loadSettings(dataset);
+      const dirs = listSessionDirs(settings.dataset_mode);
+      const dir = (reqSession ? dirs.find((d) => d.date === reqSession) : undefined) || dirs[dirs.length - 1];
+      if (!dir) {
+        return res.status(404).json({ error: 'Không tìm thấy thư mục dữ liệu RAW để phát lại SSE.' });
+      }
+
+      const records = await readRawStockRecords({
+        rawSessionDir: dir.rawDir,
+        symbol,
+        startPhase,
+        maxRecords: 480,
+      });
+      if (closed) return;
+
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders?.();
+
+      const sendEvent = (event: string, data: any) => {
+        if (closed || res.writableEnded) return;
+        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      };
+
+      sendEvent('meta', {
+        session: dir.date,
+        sessionDir: dir.name,
+        symbol,
+        speed,
+        startPhase,
+        totalQueued: records.length,
+      });
+
+      if (!records.length) {
+        sendEvent('done', { completed: true, totalFrames: 0 });
+        res.end();
+        return;
+      }
+
+      const normalizer = new StreamingRawNormalizer();
+      let idx = 0;
+      const intervalMs = speed === 50 ? 25 : speed === 20 ? 60 : 180;
+
+      timer = setInterval(() => {
+        if (closed || res.writableEnded) {
+          if (timer) clearInterval(timer);
+          return;
+        }
+        while (idx < records.length) {
+          const rec = records[idx++];
+          const frame = normalizer.processRecord(rec);
+          if (frame) {
+            sendEvent('tick', frame);
+            break;
+          }
+        }
+        if (idx >= records.length) {
+          if (timer) clearInterval(timer);
+          sendEvent('done', { completed: true, totalFrames: records.length });
+          res.end();
+        }
+      }, intervalMs);
+    } catch (err: any) {
+      if (!closed && !res.headersSent) {
+        res.status(500).json({ error: err?.message || 'SSE replay error' });
+      } else if (!closed && !res.writableEnded) {
+        res.write(`event: error\ndata: ${JSON.stringify({ message: err?.message || 'SSE error' })}\n\n`);
+        res.end();
+      }
     }
   });
 
@@ -1561,6 +1819,237 @@ async function createServer() {
     const markdown = fs.readFileSync(p, 'utf-8');
     const html = marked.parse(markdown, { async: false }) as string;
     res.json({ filename, markdown, html });
+  });
+
+  // --- Server-Authoritative Real-Time Surveillance Engine (SSE + Control + Live Estimate) ---
+  app.get('/api/realtime/state', (_req, res) => {
+    res.json(realtimeEngine.getSnapshot());
+  });
+
+  app.get('/api/realtime/stream', (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    const writeEvent = (event: string, data: unknown) => {
+      if (res.writableEnded) return;
+      res.write(`event: ${event}\n`);
+      res.write(`data: ${JSON.stringify(data)}\n\n`);
+    };
+
+    writeEvent('snapshot', realtimeEngine.getSnapshot());
+
+    const unsubscribe = realtimeEngine.subscribe((delta) => {
+      writeEvent('tick_batch', delta);
+    });
+
+    const heartbeat = setInterval(() => {
+      writeEvent('heartbeat', { ts: Date.now(), seq: realtimeEngine.getSnapshot().seq });
+    }, 15_000);
+    heartbeat.unref?.();
+
+    req.on('close', () => {
+      clearInterval(heartbeat);
+      unsubscribe();
+      if (!res.writableEnded) res.end();
+    });
+  });
+
+  app.post('/api/realtime/control', async (req, res) => {
+    try {
+      const { action, speed } = req.body as { action?: string; speed?: number };
+      const allowedActions = new Set(['pause', 'resume', 'set_speed', 'probe_live', 'reset']);
+      if (!action || !allowedActions.has(action)) {
+        return res.status(400).json({ error: 'Hành động điều khiển không hợp lệ.' });
+      }
+      if (action === 'pause') {
+        realtimeEngine.pause();
+      } else if (action === 'resume') {
+        realtimeEngine.resume();
+      } else if (action === 'reset') {
+        realtimeEngine.reset();
+      } else if (action === 'set_speed') {
+        if (speed !== 1 && speed !== 5 && speed !== 20) {
+          return res.status(400).json({ error: 'Tốc độ stream phải là 1, 5 hoặc 20.' });
+        }
+        realtimeEngine.setSpeed(speed as RealtimeSpeed);
+      } else if (action === 'probe_live') {
+        await realtimeEngine.probeLiveProviders();
+      }
+      const snap = realtimeEngine.getSnapshot();
+      res.json({
+        ok: true,
+        running: snap.running,
+        speed: snap.speed,
+        sourceMode: snap.sourceMode,
+        apiConnected: snap.apiConnected,
+        apiNote: snap.apiNote,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Internal server error' });
+    }
+  });
+
+  app.post('/api/execution/estimate-live', (req, res) => {
+    try {
+      const {
+        dataset,
+        symbol,
+        side,
+        notional,
+        feeRate,
+        participationRate,
+        replenishmentRate,
+        riskAversion,
+        sliceCounts,
+      } = req.body as {
+        dataset?: string;
+        symbol: string;
+        side: 1 | -1;
+        notional: number;
+        feeRate?: number;
+        participationRate?: number;
+        replenishmentRate?: number;
+        riskAversion?: number;
+        sliceCounts?: number[];
+      };
+
+      const settings = loadSettings(dataset);
+      const tick = realtimeEngine.getLatestTick(String(symbol || ''));
+      if (!tick || tick.mid === null || !Number.isFinite(tick.mid) || tick.mid <= 0) {
+        return res.status(400).json({
+          error: 'Luồng live hiện chưa có sổ lệnh 3 mức hợp lệ cho mã này (có thể đang ATO/ATC hoặc NO_BOOK).',
+        });
+      }
+
+      const effectiveFeeRate =
+        typeof feeRate === 'number' && Number.isFinite(feeRate)
+          ? Math.max(0.0005, Math.min(0.01, feeRate))
+          : settings.execution.fee_rate;
+      const effectiveRho =
+        typeof participationRate === 'number' && Number.isFinite(participationRate)
+          ? Math.max(0.01, Math.min(0.5, participationRate))
+          : settings.execution.participation_rate;
+      const effectiveReplenishment =
+        typeof replenishmentRate === 'number' && Number.isFinite(replenishmentRate)
+          ? Math.max(0.1, Math.min(1.0, replenishmentRate))
+          : 0.75;
+      const effectiveRiskAversion =
+        typeof riskAversion === 'number' && Number.isFinite(riskAversion)
+          ? Math.max(0, Math.min(3.0, riskAversion))
+          : 0.45;
+      const effectiveSliceCounts =
+        Array.isArray(sliceCounts) && sliceCounts.length > 0
+          ? sliceCounts.map((v) => Math.max(1, Math.min(24, Math.round(Number(v)))))
+          : [1, 2, 4, 8, 12];
+
+      const mid = tick.mid;
+      const qty = Math.max(Math.round(Number(notional || 500e6) / mid / 100) * 100, 100);
+      const orderBook = buildOrderBookFromSnap(tick as any);
+      if (!orderBook) {
+        return res.status(400).json({ error: 'Không dựng được sổ lệnh 3 mức live hợp lệ.' });
+      }
+
+      const prices =
+        side === 1
+          ? [tick.ask1, tick.ask2, tick.ask3]
+          : [tick.bid1, tick.bid2, tick.bid3];
+      const vols =
+        side === 1
+          ? [tick.askvol1, tick.askvol2, tick.askvol3]
+          : [tick.bidvol1, tick.bidvol2, tick.bidvol3];
+
+      const lad = ladderWalk(side, qty, prices, vols, mid);
+      const hs_bps = tick.spread_bps != null && Number.isFinite(tick.spread_bps) ? tick.spread_bps / 2 : 0;
+      const obi_now = tick.obi != null && Number.isFinite(tick.obi) ? tick.obi : 0;
+      const costs = tradingCostsBps(qty * mid, side, effectiveFeeRate, settings.execution.sell_tax_rate);
+      const ladderPayload = {
+        ...lad,
+        prices,
+        vols,
+        fills: lad.fills.map((f) => ({
+          ...f,
+          cost_bps: ((side * (f.price - mid)) / mid) * 10_000,
+        })),
+      };
+      const foreignRoomCheck = checkForeignRoomFeasibility({
+        side,
+        orderQtyShares: qty,
+        fRemainShares: tick.f_remain ?? null,
+        fRoomShares: tick.f_room ?? null,
+      });
+      const costCurve = buildCostCurve({
+        mid,
+        side,
+        prices,
+        vols,
+        hs_bps,
+        obi_now,
+        v_rate: null,
+        sigma: null,
+        kappa: 0,
+        y_risk: 1.0,
+        settings,
+        hasFoldModel: false,
+        rhoOverride: effectiveRho,
+      });
+      const slicingComparison = buildOrderSlicingComparison({
+        mid,
+        side,
+        qty,
+        prices,
+        vols,
+        hs_bps,
+        obi_now,
+        v_rate: null,
+        sigma: null,
+        kappa: 0,
+        y_risk: 1.0,
+        settings,
+        hasFoldModel: false,
+        sliceCounts: effectiveSliceCounts,
+        feeRateOverride: effectiveFeeRate,
+        participationRateOverride: effectiveRho,
+        replenishmentRate: effectiveReplenishment,
+        riskAversion: effectiveRiskAversion,
+      });
+
+      res.json({
+        liveSource: true,
+        liveTs: tick.ts,
+        liveTsMs: tick.ts_ms,
+        hasFoldModel: false,
+        foldNote: 'Chế độ Sổ lệnh Live Streaming: tính toán tất định tức thời trên DOM 3 mức vừa nhận qua SSE.',
+        mid,
+        qty,
+        side,
+        effectiveFeeRate,
+        effectiveRho,
+        orderBook,
+        costs,
+        foreignRoomCheck,
+        ladder: ladderPayload,
+        costCurve,
+        slicingComparison,
+        twapReplay: null,
+        full: null,
+        waterfallParts: null,
+        benchmarks: [],
+        transparency: {
+          mode: 'LIVE_STREAMING_DOM',
+          ts_vn: formatVnTimestamp(tick.ts),
+          mid_arrival_vnd: mid,
+          half_spread_bps: hs_bps,
+          OBI_now: obi_now,
+          effective_fee_rate: effectiveFeeRate,
+          participation_rho: effectiveRho,
+        },
+        nOos: 0,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Internal server error' });
+    }
   });
 
   if (process.env.NODE_ENV !== 'production') {

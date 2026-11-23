@@ -6,7 +6,18 @@ import { asyncBufferFromFile, parquetReadObjects } from 'hyparquet';
 import { compressors } from 'hyparquet-compressors';
 import type { AlertRow, BarRow, NeoScopeSettings, SnapRow } from './types.js';
 
-export const REPO_ROOT = process.cwd();
+function resolveRepoRoot(): string {
+  const cwd = process.cwd();
+  if (fs.existsSync(path.join(cwd, 'config', 'settings.yaml')) && fs.existsSync(path.join(cwd, 'data'))) {
+    return cwd;
+  }
+  if (fs.existsSync(path.join(cwd, 'neoscope', 'config', 'settings.yaml'))) {
+    return path.join(cwd, 'neoscope');
+  }
+  return cwd;
+}
+
+export const REPO_ROOT = resolveRepoRoot();
 
 export const SNAP_COLS = [
   'ts', 'seq', 'symbol', 'session_date', 'session', 'group', 'bucket',

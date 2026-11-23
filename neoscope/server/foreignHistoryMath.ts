@@ -19,7 +19,10 @@ export interface ForeignSessionPoint {
   remainPct: number | null;
   remainValueVnd: number | null;
   dailyRoomDeltaPctPts: number | null;
+  roomDeltaMa10PctPts: number | null;
   foreignNetVnd: number | null;
+  netFlowMa10Vnd: number | null;
+  absNetFlowMa10Vnd: number | null;
   sessionTurnoverVnd: number;
   foreignSharePct: number | null;
 }
@@ -34,6 +37,7 @@ export interface ForeignWatchlistLeaderRow {
   riskBand: RoomRiskBand;
   roomDelta10sPctPts: number | null;
   cumNetVnd10s: number | null;
+  netFlowMa10Vnd: number | null;
   consecutiveBuyStreak: number;
   consecutiveSellStreak: number;
 }
@@ -63,7 +67,14 @@ export interface ForeignMultiSessionResult {
     latestRemainPct: number | null;
     latestRemainValueVnd: number | null;
     roomDelta10sPctPts: number | null;
+    avgDailyRoomDecayPctPts: number | null;
+    estSessionsToCritical5Pct: number | null;
+    estSessionsToZero: number | null;
     cumNetVnd10s: number | null;
+    netFlowMa10Vnd: number | null;
+    absNetFlowMa10Vnd: number | null;
+    latestNetVnd: number | null;
+    latestVsAbsMa10Ratio: number | null;
     consecutiveBuyStreak: number;
     consecutiveSellStreak: number;
     riskBand: RoomRiskBand;
@@ -230,9 +241,13 @@ export function buildForeignMultiSessionHistory(params: {
     perSessionSym.set(session, symMap);
   }
 
-  // Selected symbol 10-session timeline
+  // Selected symbol 10-session timeline + rolling moving averages (up to 10 sessions)
   const series: ForeignSessionPoint[] = [];
   let prevPct: number | null = null;
+  const rollingNets: number[] = [];
+  const rollingAbsNets: number[] = [];
+  const rollingRoomDeltas: number[] = [];
+
   for (const { session } of ordered) {
     const agg = perSessionSym.get(session)?.get(symbol);
     const remainShares = agg?.remainShares ?? null;
@@ -247,7 +262,31 @@ export function buildForeignMultiSessionHistory(params: {
       remainPct !== null && prevPct !== null ? remainPct - prevPct : null;
     if (remainPct !== null) prevPct = remainPct;
 
+    if (dailyRoomDeltaPctPts !== null && Number.isFinite(dailyRoomDeltaPctPts)) {
+      rollingRoomDeltas.push(dailyRoomDeltaPctPts);
+      if (rollingRoomDeltas.length > 10) rollingRoomDeltas.shift();
+    }
+    const roomDeltaMa10PctPts =
+      rollingRoomDeltas.length > 0
+        ? rollingRoomDeltas.reduce((a, b) => a + b, 0) / rollingRoomDeltas.length
+        : null;
+
     const foreignNetVnd = !isSsi && agg?.hasFlow ? agg.foreignNetVnd : null;
+    if (foreignNetVnd !== null && Number.isFinite(foreignNetVnd)) {
+      rollingNets.push(foreignNetVnd);
+      rollingAbsNets.push(Math.abs(foreignNetVnd));
+      if (rollingNets.length > 10) rollingNets.shift();
+      if (rollingAbsNets.length > 10) rollingAbsNets.shift();
+    }
+    const netFlowMa10Vnd =
+      !isSsi && rollingNets.length > 0
+        ? rollingNets.reduce((a, b) => a + b, 0) / rollingNets.length
+        : null;
+    const absNetFlowMa10Vnd =
+      !isSsi && rollingAbsNets.length > 0
+        ? rollingAbsNets.reduce((a, b) => a + b, 0) / rollingAbsNets.length
+        : null;
+
     const sessionTurnoverVnd = agg?.turnoverVnd ?? 0;
     const foreignSharePct =
       foreignNetVnd !== null && sessionTurnoverVnd > 0
@@ -261,7 +300,10 @@ export function buildForeignMultiSessionHistory(params: {
       remainPct,
       remainValueVnd,
       dailyRoomDeltaPctPts,
+      roomDeltaMa10PctPts,
       foreignNetVnd,
+      netFlowMa10Vnd,
+      absNetFlowMa10Vnd,
       sessionTurnoverVnd,
       foreignSharePct,
     });
@@ -328,6 +370,7 @@ export function buildForeignMultiSessionHistory(params: {
       riskBand: roomRiskBand(latestPct),
       roomDelta10sPctPts: latestPct !== null && firstPct !== null ? latestPct - firstPct : null,
       cumNetVnd10s: !isSsi && anyFlow ? cumNet : null,
+      netFlowMa10Vnd: !isSsi && anyFlow && sessionNets.length > 0 ? cumNet / sessionNets.length : null,
       consecutiveBuyStreak,
       consecutiveSellStreak,
     });
@@ -338,6 +381,39 @@ export function buildForeignMultiSessionHistory(params: {
   const symLeader = leaderboard.find((l) => l.symbol === symbol);
   const contractProbe = probeForeignContractSemantics(ordered, params.provider);
 
+  const validPointsWithRoom = series.filter((pt) => pt.remainPct !== null);
+  let avgDailyRoomDecayPctPts: number | null = null;
+  if (validPointsWithRoom.length >= 2) {
+    const firstPt = validPointsWithRoom[0];
+    const lastPt = validPointsWithRoom[validPointsWithRoom.length - 1];
+    avgDailyRoomDecayPctPts =
+      ((firstPt.remainPct as number) - (lastPt.remainPct as number)) / (validPointsWithRoom.length - 1);
+  }
+  const latestRemainPct = symLeader?.remainPct ?? null;
+  const estSessionsToCritical5Pct =
+    avgDailyRoomDecayPctPts !== null &&
+    avgDailyRoomDecayPctPts > 0.02 &&
+    latestRemainPct !== null &&
+    latestRemainPct > 5
+      ? (latestRemainPct - 5) / avgDailyRoomDecayPctPts
+      : null;
+  const estSessionsToZero =
+    avgDailyRoomDecayPctPts !== null &&
+    avgDailyRoomDecayPctPts > 0.02 &&
+    latestRemainPct !== null &&
+    latestRemainPct > 0
+      ? latestRemainPct / avgDailyRoomDecayPctPts
+      : null;
+
+  const lastFlowPt = [...series].reverse().find((pt) => pt.foreignNetVnd !== null);
+  const latestNetVnd = lastFlowPt?.foreignNetVnd ?? null;
+  const netFlowMa10Vnd = lastFlowPt?.netFlowMa10Vnd ?? null;
+  const absNetFlowMa10Vnd = lastFlowPt?.absNetFlowMa10Vnd ?? null;
+  const latestVsAbsMa10Ratio =
+    latestNetVnd !== null && absNetFlowMa10Vnd !== null && absNetFlowMa10Vnd > 0
+      ? Math.abs(latestNetVnd) / absNetFlowMa10Vnd
+      : null;
+
   return {
     symbol,
     provider: params.provider,
@@ -347,10 +423,17 @@ export function buildForeignMultiSessionHistory(params: {
     summary: {
       latestRemainShares: symLeader?.latestRemainShares ?? null,
       latestRoomShares: symLeader?.latestRoomShares ?? null,
-      latestRemainPct: symLeader?.remainPct ?? null,
+      latestRemainPct,
       latestRemainValueVnd: symLeader?.remainValueVnd ?? null,
       roomDelta10sPctPts: symLeader?.roomDelta10sPctPts ?? null,
+      avgDailyRoomDecayPctPts,
+      estSessionsToCritical5Pct,
+      estSessionsToZero,
       cumNetVnd10s: symLeader?.cumNetVnd10s ?? null,
+      netFlowMa10Vnd,
+      absNetFlowMa10Vnd,
+      latestNetVnd,
+      latestVsAbsMa10Ratio,
       consecutiveBuyStreak: symLeader?.consecutiveBuyStreak ?? 0,
       consecutiveSellStreak: symLeader?.consecutiveSellStreak ?? 0,
       riskBand: symLeader?.riskBand ?? 'NO_DATA',

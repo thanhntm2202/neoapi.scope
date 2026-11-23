@@ -41,8 +41,16 @@ test('buildForeignMultiSessionHistory computes 10-session room delta, streaks, a
   assert.equal(out.sessionsEvaluated, 3);
   assert.equal(out.series[2].remainPct, 20);
   assert.equal(out.series[2].dailyRoomDeltaPctPts, -5);
+  assert.equal(out.series[2].roomDeltaMa10PctPts, -5);
   assert.equal(out.series[2].remainValueVnd, 20_000_000 * 31_000);
+  assert.ok(Math.abs((out.series[2].netFlowMa10Vnd ?? 0) - 2_000_000_000 / 3) < 1e-3);
+  assert.ok(Math.abs((out.series[2].absNetFlowMa10Vnd ?? 0) - 2_000_000_000 / 3) < 1e-3);
   assert.equal(out.summary.roomDelta10sPctPts, -10); // 20% - 30%
+  assert.equal(out.summary.avgDailyRoomDecayPctPts, 5); // (30 - 20) / 2 = 5 pct pts / session
+  assert.equal(out.summary.estSessionsToCritical5Pct, 3); // (20 - 5) / 5 = 3 sessions
+  assert.equal(out.summary.estSessionsToZero, 4); // 20 / 5 = 4 sessions
+  assert.equal(out.summary.latestNetVnd, 900_000_000);
+  assert.ok((out.summary.latestVsAbsMa10Ratio ?? 0) > 1.3);
   assert.equal(out.summary.cumNetVnd10s, 2_000_000_000);
   assert.equal(out.summary.consecutiveBuyStreak, 3);
   assert.equal(out.summary.consecutiveSellStreak, 0);

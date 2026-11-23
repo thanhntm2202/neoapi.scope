@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity, ChevronLeft, ChevronRight, Download, Pause, Play, ShieldAlert, SlidersHorizontal } from 'lucide-react';
 import { computeWeightedLhs, LhsWeights } from '../../server/liquidityMath';
 import { PlotlyChart } from '../components/PlotlyChart';
+import { ForeignNetFlowPanel } from '../components/ForeignNetFlowPanel';
 import { LhsHistoryAreaPanel } from '../components/LhsHistoryAreaPanel';
 import { PriceTierHeatmapPanel } from '../components/PriceTierHeatmapPanel';
 import { SectionHeading } from '../components/ThemeParts';
@@ -23,6 +24,7 @@ import {
 } from '../lib/format';
 import { buildIntradayHeatmapMatrix, HeatmapMetric } from '../lib/tradingview';
 import { roomRiskBand, RoomRiskBand } from '../lib/foreignFlow';
+import type { ClientRealtimeState } from '../hooks/useRealtimeStream';
 
 interface LiquidityPageProps {
   dataset?: string;
@@ -32,6 +34,8 @@ interface LiquidityPageProps {
   sessionData: any;
   symbols: string[];
   results: any;
+  realtimeSnapshot?: ClientRealtimeState | null;
+  liveOverlayEnabled?: boolean;
   preferredSym?: string | null;
   onConsumePreferredSym?: () => void;
 }
@@ -79,6 +83,8 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
   sessionData,
   symbols,
   results,
+  realtimeSnapshot,
+  liveOverlayEnabled = true,
   preferredSym,
   onConsumePreferredSym,
 }) => {
@@ -144,6 +150,8 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
   const [foreignHistory, setForeignHistory] = useState<any>(null);
   const [foreignHistoryLoading, setForeignHistoryLoading] = useState<boolean>(false);
   const [foreignHistoryErr, setForeignHistoryErr] = useState<string>('');
+  const [foreignTapeRows, setForeignTapeRows] = useState<any[]>([]);
+  const [foreignTapeLoading, setForeignTapeLoading] = useState<boolean>(false);
 
   useEffect(() => {
     if (preferredSym && symOptions.includes(preferredSym)) {
@@ -191,6 +199,29 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
       });
     return () => ctrl.abort();
   }, [dataset, radarSym, selectedSym, symbols]);
+
+  useEffect(() => {
+    const activeSym = radarSym || selectedSym || symbols[0] || '';
+    if (!session || !activeSym) {
+      setForeignTapeRows([]);
+      return;
+    }
+    const ctrl = new AbortController();
+    setForeignTapeLoading(true);
+    const qs = dataset ? `?dataset=${encodeURIComponent(dataset)}` : '';
+    fetch(`/api/tape/${encodeURIComponent(session)}/${encodeURIComponent(activeSym)}${qs}`, {
+      signal: ctrl.signal,
+    })
+      .then((r) => (r.ok ? r.json() : { rows: [] }))
+      .then((d) => setForeignTapeRows(d.rows || []))
+      .catch((err) => {
+        if (err?.name !== 'AbortError') setForeignTapeRows([]);
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setForeignTapeLoading(false);
+      });
+    return () => ctrl.abort();
+  }, [dataset, session, radarSym, selectedSym, symbols]);
 
   const pickedRow = useMemo(() => {
     return atT.find((r: any) => r.symbol === selectedSym) || atT[0];
@@ -1451,8 +1482,27 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
               ? C_BAD
               : C_TEXT;
 
+        const activeRadarOrSelected = activeRadarSym || '';
+        const liveForeignRows =
+          liveOverlayEnabled && realtimeSnapshot && activeRadarOrSelected
+            ? realtimeSnapshot.ticksBySymbol?.[activeRadarOrSelected] || []
+            : [];
+        const effectiveForeignTapeRows =
+          liveForeignRows.length > 0 ? liveForeignRows : foreignTapeRows;
+
         return (
-          <div className="card-panel" id="foreign-room-radar-card" style={{ marginTop: 18 }}>
+          <>
+            <ForeignNetFlowPanel
+              symbol={activeRadarSym}
+              provider={provider}
+              tapeRows={effectiveForeignTapeRows}
+              tapeLoading={foreignTapeLoading && liveForeignRows.length === 0}
+              foreignHistory={foreignHistory}
+              historyLoading={foreignHistoryLoading}
+              symbols={enriched.map((w) => String(w.symbol))}
+              onChangeSymbol={(sym) => setRadarSym(sym)}
+            />
+            <div className="card-panel" id="foreign-room-radar-card" style={{ marginTop: 18 }}>
             <div className="h2h-header-row" style={{ marginBottom: 8 }}>
               <div>
                 <div className="narrative-head" style={{ marginBottom: 4 }}>
@@ -1527,36 +1577,42 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
                 </div>
               </div>
               <div className="metric-card">
-                <div className="m-label">Biến động Room {foreignHistory?.sessionsEvaluated || 10}p ({activeRadarSym})</div>
+                <div className="m-label">Tốc độ dùng Room ({foreignHistory?.sessionsEvaluated || 10}p)</div>
                 <div
                   className="m-val"
                   style={{
                     color:
-                      histSummary?.roomDelta10sPctPts == null
+                      histSummary?.avgDailyRoomDecayPctPts == null
                         ? C_TEXT
-                        : histSummary.roomDelta10sPctPts >= 0
-                          ? C_GOOD
-                          : C_BAD,
+                        : histSummary.avgDailyRoomDecayPctPts > 0.2
+                          ? C_BAD
+                          : C_GOOD,
                   }}
                 >
-                  {histSummary?.roomDelta10sPctPts != null
-                    ? `${histSummary.roomDelta10sPctPts >= 0 ? '+' : ''}${histSummary.roomDelta10sPctPts.toFixed(2)} đpt`
+                  {histSummary?.avgDailyRoomDecayPctPts != null
+                    ? `${histSummary.avgDailyRoomDecayPctPts >= 0 ? '−' : '+'}${Math.abs(histSummary.avgDailyRoomDecayPctPts).toFixed(2)} đpt/p`
                     : '—'}
                 </div>
                 <div className="m-delta">
-                  Trung vị rổ: {medRemainPct !== null ? `${medRemainPct.toFixed(1)}%` : '—'} ({withRoom.length}/{enriched.length} mã)
+                  {histSummary?.estSessionsToCritical5Pct != null
+                    ? `Chạm 5%: ~${histSummary.estSessionsToCritical5Pct.toFixed(1)}p · 0%: ~${histSummary.estSessionsToZero?.toFixed(1) ?? '—'}p`
+                    : `Δ ${foreignHistory?.sessionsEvaluated || 10}p: ${histSummary?.roomDelta10sPctPts != null ? `${histSummary.roomDelta10sPctPts >= 0 ? '+' : ''}${histSummary.roomDelta10sPctPts.toFixed(2)} đpt` : '—'}`}
                 </div>
               </div>
               <div className="metric-card">
-                <div className="m-label">Chuỗi &amp; Dòng ròng 10p ({activeRadarSym})</div>
-                <div className="m-val" style={{ fontSize: 16, color: streakColor }}>
-                  {streakLabel}
+                <div className="m-label">MA10 Ròng &amp; Chuỗi ({activeRadarSym})</div>
+                <div className="m-val" style={{ fontSize: 15.5, color: streakColor }}>
+                  {isSsiLive
+                    ? streakLabel
+                    : histSummary?.netFlowMa10Vnd != null
+                      ? `${histSummary.netFlowMa10Vnd >= 0 ? '+' : ''}${fmtVnd(histSummary.netFlowMa10Vnd)} đ`
+                      : streakLabel}
                 </div>
                 <div className="m-delta">
                   {isSsiLive
                     ? 'Giữ nguyên nguyên tắc Room-Only'
                     : histSummary?.cumNetVnd10s != null
-                      ? `Tổng ròng: ${histSummary.cumNetVnd10s >= 0 ? '+' : ''}${fmtVnd(histSummary.cumNetVnd10s)} đ`
+                      ? `${streakLabel} · Tổng 10p: ${histSummary.cumNetVnd10s >= 0 ? '+' : ''}${fmtVnd(histSummary.cumNetVnd10s)} đ`
                       : 'Chưa có flow'}
                 </div>
               </div>
@@ -1566,9 +1622,10 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
                   {criticalOrLow.length}
                 </div>
                 <div className="m-delta">
+                  Trung vị rổ: {medRemainPct !== null ? `${medRemainPct.toFixed(1)}%` : '—'} ·{' '}
                   {criticalOrLow.length > 0
                     ? criticalOrLow.map((x) => x.symbol).join(', ')
-                    : 'Không có mã căng room'}
+                    : 'Ổn định'}
                 </div>
               </div>
             </div>
@@ -1603,7 +1660,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
                         hovertemplate: '%{x}: %{y:.2f}% room còn lại<extra></extra>',
                       },
                     ]}
-                    height={250}
+                    height={255}
                     title="Cross-section % Room ngoại còn lại (Ngưỡng 5% / 10% / 20%)"
                     layout={{
                       yaxis: { title: '% Room còn lại', rangemode: 'tozero' },
@@ -1612,7 +1669,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
                         { type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 10, y1: 10, line: { color: '#f59e0b', width: 1.2, dash: 'dot' } },
                         { type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 20, y1: 20, line: { color: '#38bdf8', width: 1.1, dash: 'dot' } },
                       ],
-                      margin: { l: 48, r: 22, t: 48, b: 38 },
+                      margin: { l: 48, r: 22, t: 54, b: 38 },
                     }}
                     alt="Biểu đồ cột phần trăm room ngoại còn lại của từng cổ phiếu kèm ngưỡng cảnh báo 5%, 10% và 20%."
                   />
@@ -1620,7 +1677,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
               </div>
               <div style={{ position: 'relative' }}>
                 {foreignHistoryLoading && !histSeries.length ? (
-                  <div className="skeleton-bar" aria-label="Đang tải quỹ đạo room ngoại 10 phiên" style={{ height: 250 }} />
+                  <div className="skeleton-bar" aria-label="Đang tải quỹ đạo room ngoại 10 phiên" style={{ height: 255 }} />
                 ) : histSeries.length > 0 && trajPcts.some((v) => v !== null) ? (
                   <PlotlyChart
                     data={[
@@ -1633,11 +1690,25 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
                               name: 'Mua/bán ròng (tỷ đ)',
                               marker: {
                                 color: trajNets.map((v) =>
-                                  (v ?? 0) >= 0 ? 'rgba(38, 166, 154, 0.32)' : 'rgba(239, 83, 80, 0.32)',
+                                  (v ?? 0) >= 0 ? 'rgba(38, 166, 154, 0.34)' : 'rgba(239, 83, 80, 0.34)',
                                 ),
                               },
                               yaxis: 'y2',
                               hovertemplate: '%{x}: %{y:+.2f} tỷ đ<extra></extra>',
+                            },
+                            {
+                              type: 'scatter',
+                              mode: 'lines',
+                              x: trajDates,
+                              y: histSeries.map((pt) =>
+                                pt.netFlowMa10Vnd !== null && Number.isFinite(pt.netFlowMa10Vnd)
+                                  ? pt.netFlowMa10Vnd / 1e9
+                                  : null,
+                              ),
+                              name: 'MA10 ròng (tỷ đ)',
+                              line: { color: '#fbbf24', width: 2, dash: 'dot' },
+                              yaxis: 'y2',
+                              hovertemplate: '%{x} MA10: %{y:+.2f} tỷ đ<extra></extra>',
                             },
                           ]
                         : []),
@@ -1654,8 +1725,8 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
                         hovertemplate: '%{x}: %{y:.2f}% room còn lại<extra></extra>',
                       },
                     ]}
-                    height={250}
-                    title={`Quỹ đạo % Room ngoại ${histSeries.length} phiên · ${activeRadarSym}`}
+                    height={255}
+                    title={`Quỹ đạo % Room ngoại & MA10 ${histSeries.length} phiên · ${activeRadarSym}`}
                     layout={{
                       xaxis: { type: 'category', range: [-0.35, rightPad] },
                       yaxis: { title: '% Room còn lại', range: [0, 108] },
@@ -1676,12 +1747,12 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
                         { type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 5, y1: 5, line: { color: C_BAD, width: 1.1, dash: 'dash' } },
                         { type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 10, y1: 10, line: { color: '#f59e0b', width: 1.1, dash: 'dot' } },
                       ],
-                      margin: { l: 48, r: 58, t: 66, b: 38 },
+                      margin: { l: 48, r: 58, t: 74, b: 38 },
                     }}
                     alt={`Biểu đồ quỹ đạo phần trăm room ngoại của ${activeRadarSym} qua ${histSeries.length} phiên gần nhất.`}
                   />
                 ) : (
-                  <div className="callout info" style={{ height: 250, alignItems: 'center' }}>
+                  <div className="callout info" style={{ height: 255, alignItems: 'center' }}>
                     <span>Chưa có chuỗi dữ liệu room ngoại nhiều phiên cho mã {activeRadarSym}.</span>
                   </div>
                 )}
@@ -1789,6 +1860,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
               </table>
             </div>
           </div>
+          </>
         );
       })()}
     </div>

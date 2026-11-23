@@ -1,7 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CandlestickChart, Download, FileCode2, SlidersHorizontal } from 'lucide-react';
+import { BellPlus, CandlestickChart, Download, FileCode2, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { PlotlyChart } from '../components/PlotlyChart';
 import { KpiGrid } from '../components/ThemeParts';
+import {
+  CUSTOM_ALERT_METRIC_META,
+  DEFAULT_CUSTOM_ALERT_RULES,
+  evaluateCustomAlertRules,
+  type CustomAlertMetric,
+  type CustomAlertOperator,
+  type CustomAlertPriority,
+  type CustomAlertRule,
+  type CustomAlertViolation,
+} from '../lib/customAlerts';
+import type { ClientRealtimeState } from '../hooks/useRealtimeStream';
 import {
   C_ACCENT,
   C_BAD,
@@ -29,6 +40,8 @@ interface AlertsPageProps {
   symbols: string[];
   results: any;
   mode: string;
+  realtimeSnapshot?: ClientRealtimeState | null;
+  liveOverlayEnabled?: boolean;
   focusedAlert?: { session_date: string; symbol: string; ts_ms: number; type?: string } | null;
   onConsumeFocusedAlert?: () => void;
   onSimulateAtAlert?: (symbol: string, tsMs: number) => void;
@@ -48,6 +61,8 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
   symbols,
   results,
   mode,
+  realtimeSnapshot,
+  liveOverlayEnabled = true,
   focusedAlert,
   onConsumeFocusedAlert,
   onSimulateAtAlert,
@@ -177,6 +192,154 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
   const [eventStudyType, setEventStudyType] = useState<string>('ALL');
   const [eventStudy, setEventStudy] = useState<any>(null);
   const [eventStudyLoading, setEventStudyLoading] = useState<boolean>(false);
+
+  // User-defined Custom Alerts state
+  const [customRules, setCustomRules] = useState<CustomAlertRule[]>(() => {
+    try {
+      const saved = window.localStorage.getItem('neoscope_custom_alert_rules_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return DEFAULT_CUSTOM_ALERT_RULES;
+  });
+  const [customEvalSession, setCustomEvalSession] = useState<string>(session);
+  const [newRuleMetric, setNewRuleMetric] = useState<CustomAlertMetric>('lhs');
+  const [newRuleOp, setNewRuleOp] = useState<CustomAlertOperator>('lt');
+  const [newRuleThreshold, setNewRuleThreshold] = useState<string>('10');
+  const [newRuleSym, setNewRuleSym] = useState<string>('ALL');
+  const [newRulePrio, setNewRulePrio] = useState<CustomAlertPriority>('P1');
+  const [newRuleName, setNewRuleName] = useState<string>('');
+  const [customViolations, setCustomViolations] = useState<CustomAlertViolation[]>([]);
+  const [customEvalLoading, setCustomEvalLoading] = useState<boolean>(false);
+  const [customEvalErr, setCustomEvalErr] = useState<string>('');
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('neoscope_custom_alert_rules_v1', JSON.stringify(customRules));
+    } catch {
+      // ignore storage errors
+    }
+  }, [customRules]);
+
+  useEffect(() => {
+    if (session) setCustomEvalSession(session);
+  }, [session]);
+
+  const evaluateCustomRules = useCallback(
+    async (rulesToEval: CustomAlertRule[], targetSess: string) => {
+      const active = rulesToEval.filter((r) => r.enabled);
+      if (!active.length || !targetSess) {
+        setCustomViolations([]);
+        setCustomEvalErr('');
+        return;
+      }
+      setCustomEvalLoading(true);
+      setCustomEvalErr('');
+      try {
+        const res = await fetch('/api/alerts/custom-eval', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            dataset,
+            session: targetSess,
+            rules: rulesToEval,
+            symbols,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Không đánh giá được cảnh báo tùy chỉnh');
+        setCustomViolations(Array.isArray(data.violations) ? data.violations : []);
+      } catch (err: any) {
+        setCustomEvalErr(err?.message || 'Lỗi đánh giá cảnh báo tùy chỉnh');
+        setCustomViolations([]);
+      } finally {
+        setCustomEvalLoading(false);
+      }
+    },
+    [dataset, symbols],
+  );
+
+  useEffect(() => {
+    evaluateCustomRules(customRules, customEvalSession || session);
+  }, [customRules, customEvalSession, session, evaluateCustomRules]);
+
+  const liveCustomViolations = useMemo(() => {
+    if (!liveOverlayEnabled || !realtimeSnapshot) return [] as CustomAlertViolation[];
+    const allLiveSnaps = Object.values(realtimeSnapshot.ticksBySymbol || {}).flat();
+    return evaluateCustomAlertRules({
+      rules: customRules,
+      snaps: allLiveSnaps,
+      bars: realtimeSnapshot.barsLhs || [],
+      symbols,
+      maxViolations: 40,
+    }).map((v) => ({ ...v, id: `live_${v.id}` }));
+  }, [liveOverlayEnabled, realtimeSnapshot, customRules, symbols]);
+
+  const combinedCustomViolations = useMemo(() => {
+    if (!liveCustomViolations.length) return customViolations;
+    const seen = new Set<string>();
+    const out: CustomAlertViolation[] = [];
+    for (const v of [...liveCustomViolations, ...customViolations]) {
+      const k = `${v.ruleId}|${v.symbol}|${v.ts_ms}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(v);
+    }
+    return out.sort((a, b) => b.ts_ms - a.ts_ms).slice(0, 80);
+  }, [liveCustomViolations, customViolations]);
+
+  const handleMetricSelect = (metric: CustomAlertMetric) => {
+    setNewRuleMetric(metric);
+    const meta = CUSTOM_ALERT_METRIC_META[metric];
+    setNewRuleOp(meta.defaultOp);
+    setNewRuleThreshold(String(meta.defaultThreshold));
+  };
+
+  const handleAddCustomRule = (e: React.FormEvent) => {
+    e.preventDefault();
+    const numVal = Number(newRuleThreshold);
+    if (!Number.isFinite(numVal)) return;
+    const meta = CUSTOM_ALERT_METRIC_META[newRuleMetric];
+    const autoName =
+      newRuleName.trim() ||
+      `${meta.label} ${newRuleOp === 'lt' ? '<' : '>'} ${numVal}${meta.unit ? ` ${meta.unit}` : ''}${newRuleSym !== 'ALL' ? ` (${newRuleSym})` : ''}`;
+    const rule: CustomAlertRule = {
+      id: `custom-${Date.now()}`,
+      name: autoName,
+      metric: newRuleMetric,
+      operator: newRuleOp,
+      threshold: numVal,
+      symbolFilter: newRuleSym,
+      priority: newRulePrio,
+      enabled: true,
+    };
+    setCustomRules((prev) => [rule, ...prev]);
+    setNewRuleName('');
+  };
+
+  const addQuickPreset = (preset: Omit<CustomAlertRule, 'id' | 'enabled'>) => {
+    setCustomRules((prev) => {
+      const exists = prev.some(
+        (r) =>
+          r.metric === preset.metric &&
+          r.operator === preset.operator &&
+          r.threshold === preset.threshold &&
+          r.symbolFilter === preset.symbolFilter,
+      );
+      if (exists) {
+        return prev.map((r) =>
+          r.metric === preset.metric && r.operator === preset.operator && r.threshold === preset.threshold
+            ? { ...r, enabled: true }
+            : r,
+        );
+      }
+      return [{ ...preset, id: `preset-${Date.now()}`, enabled: true }, ...prev];
+    });
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -459,6 +622,130 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
         nội ngày), cổng z + phân vị 99% + dai dẳng ≥ 3 tick + cooldown 60s. Mỗi cảnh báo mang bằng
         chứng đầy đủ.
       </p>
+
+      {liveOverlayEnabled && realtimeSnapshot && (
+        <div className="card-panel" id="live-alerts-surveillance-panel" style={{ marginBottom: 14 }}>
+          <div className="h2h-header-row" style={{ marginBottom: 8 }}>
+            <div>
+              <div className="narrative-head" style={{ marginBottom: 2 }}>
+                <span className="narrative-badge">Luồng Giám sát Thời gian thực · SSE</span>
+                <h4 className="narrative-title">
+                  Cảnh báo MAD &amp; Bẫy Dữ liệu Trực tiếp (Tự động cập nhật)
+                </h4>
+              </div>
+              <p className="small-caption" style={{ margin: 0 }}>
+                Phát hiện đồng thời các cú sốc Spread/Depth/OBI/Room Ngoại và 12 loại bẫy dữ liệu RAW ngay khi gói tin đi qua engine.
+              </p>
+            </div>
+            <span className="mono" style={{ fontSize: 11.5, color: '#4dd0c1' }}>
+              {realtimeSnapshot.recentAlerts.length} cảnh báo · {realtimeSnapshot.recentTraps.length} sự kiện bẫy
+            </span>
+          </div>
+
+          <div className="rt-live-feed-grid" style={{ marginBottom: 0 }}>
+            <div className="sse-stage-box">
+              <div className="sse-stage-head">
+                <span>Cảnh báo MAD &amp; Room Ngoại gần nhất</span>
+                <span className="mono" style={{ color: '#ff8a80' }}>
+                  {realtimeSnapshot.recentAlerts.length} sự kiện
+                </span>
+              </div>
+              {realtimeSnapshot.recentAlerts.length > 0 ? (
+                <div className="table-wrap table-scroll" style={{ maxHeight: 200 }}>
+                  <table className="neo-table compact">
+                    <thead>
+                      <tr>
+                        <th>Ưu tiên</th>
+                        <th>Giờ</th>
+                        <th>Mã</th>
+                        <th>Chi tiết</th>
+                        <th>Thao tác</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {realtimeSnapshot.recentAlerts.slice(0, 8).map((a) => (
+                        <tr key={a.id}>
+                          <td>
+                            <span className={`tag ${a.priority.toLowerCase()}`}>{a.priority}</span>
+                          </td>
+                          <td className="mono">{fmtVnHms(a.ts)}</td>
+                          <td style={{ fontWeight: 700 }}>{a.symbol}</td>
+                          <td style={{ fontSize: 11.5 }}>{a.message}</td>
+                          <td>
+                            {onSimulateAtAlert ? (
+                              <button
+                                type="button"
+                                className="btn"
+                                style={{ padding: '2px 7px', fontSize: 11 }}
+                                onClick={() => onSimulateAtAlert(a.symbol, a.ts_ms)}
+                              >
+                                Mô phỏng →
+                              </button>
+                            ) : (
+                              '—'
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="small-caption" style={{ margin: 0 }}>
+                  Đang quét luồng tick để tìm điểm bền vững n=3 vượt ±3 MAD…
+                </div>
+              )}
+            </div>
+
+            <div className="sse-stage-box">
+              <div className="sse-stage-head">
+                <span>Nhật ký Bẫy Dữ liệu RAW vừa chặn</span>
+                <span className="mono" style={{ color: '#fbbf24' }}>
+                  {realtimeSnapshot.stats.trapCount} gói dính bẫy
+                </span>
+              </div>
+              {realtimeSnapshot.recentTraps.length > 0 ? (
+                <div className="table-wrap table-scroll" style={{ maxHeight: 200 }}>
+                  <table className="neo-table compact">
+                    <thead>
+                      <tr>
+                        <th>Seq</th>
+                        <th>Giờ</th>
+                        <th>Mã</th>
+                        <th>Pha</th>
+                        <th>Cờ bẫy</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {realtimeSnapshot.recentTraps.slice(0, 8).map((tr, idx) => (
+                        <tr key={`${tr.seq}-${idx}`}>
+                          <td className="mono">#{tr.seq}</td>
+                          <td className="mono">{tr.arrivalTsVn}</td>
+                          <td style={{ fontWeight: 700 }}>{tr.symbol}</td>
+                          <td className="mono">{tr.sessionPhase}</td>
+                          <td>
+                            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                              {tr.traps.map((flag) => (
+                                <span key={flag} className="trap-badge">
+                                  {flag}
+                                </span>
+                              ))}
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="small-caption" style={{ margin: 0 }}>
+                  Chưa phát hiện gói tin lỗi hoặc trễ nhịp nào trong cửa sổ hiện tại.
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="card-panel">
         <div className="grid-4">
@@ -833,6 +1120,311 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
           </div>
         </div>
       )}
+
+      <div className="card-panel" id="custom-alerts-card" style={{ marginTop: 20 }}>
+        <div className="h2h-header-row" style={{ marginBottom: 10 }}>
+          <div>
+            <div className="narrative-head" style={{ marginBottom: 4 }}>
+              <span className="narrative-badge">
+                <BellPlus size={12} style={{ marginRight: 4, verticalAlign: '-1px' }} />
+                Cảnh báo tùy chỉnh · Ngưỡng thủ công của Nhà phân tích
+              </span>
+              <h4 className="narrative-title">
+                Cảnh báo Tùy chỉnh theo Ngưỡng Thủ công (Custom Alert Rules &amp; Violations)
+              </h4>
+            </div>
+            <p className="small-caption" style={{ margin: 0 }}>
+              Tạo quy tắc ngưỡng cố định (ví dụ <code>LHS &lt; 10</code>, <code>σ &gt; 50 bps</code>,{' '}
+              <code>Spread &gt; 25 bps</code>) và quét độc lập thành danh sách vi phạm riêng biệt bên dưới
+              không trộn lẫn với bộ phát hiện MAD thống kê.
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+            <label htmlFor="custom-eval-session" className="field-label" style={{ margin: 0 }}>
+              Phiên quét:
+            </label>
+            <select
+              id="custom-eval-session"
+              className="select-input"
+              style={{ width: 'auto', minWidth: 130, padding: '5px 9px', fontSize: 12 }}
+              value={customEvalSession || session}
+              onChange={(e) => setCustomEvalSession(e.target.value)}
+            >
+              {(allSessions.length ? allSessions : [session]).map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="preset-btn"
+              onClick={() =>
+                addQuickPreset({
+                  name: 'LHS sụt ngưỡng khẩn (< 10 điểm)',
+                  metric: 'lhs',
+                  operator: 'lt',
+                  threshold: 10,
+                  symbolFilter: 'ALL',
+                  priority: 'P1',
+                })
+              }
+            >
+              + LHS &lt; 10
+            </button>
+            <button
+              type="button"
+              className="preset-btn"
+              onClick={() =>
+                addQuickPreset({
+                  name: 'Biến động σ > 50 bps',
+                  metric: 'volatility_bps',
+                  operator: 'gt',
+                  threshold: 50,
+                  symbolFilter: 'ALL',
+                  priority: 'P1',
+                })
+              }
+            >
+              + σ &gt; 50 bps
+            </button>
+            <button
+              type="button"
+              className="preset-btn"
+              onClick={() =>
+                addQuickPreset({
+                  name: 'Room ngoại < 10%',
+                  metric: 'foreign_remain_pct',
+                  operator: 'lt',
+                  threshold: 10,
+                  symbolFilter: 'ALL',
+                  priority: 'P2',
+                })
+              }
+            >
+              + Room &lt; 10%
+            </button>
+          </div>
+        </div>
+
+        <form onSubmit={handleAddCustomRule} className="custom-alert-builder-grid" style={{ marginBottom: 12 }}>
+          <div>
+            <label className="field-label" htmlFor="custom-metric-select">
+              Chỉ tiêu theo dõi
+            </label>
+            <select
+              id="custom-metric-select"
+              className="select-input"
+              value={newRuleMetric}
+              onChange={(e) => handleMetricSelect(e.target.value as CustomAlertMetric)}
+            >
+              {(Object.keys(CUSTOM_ALERT_METRIC_META) as CustomAlertMetric[]).map((m) => (
+                <option key={m} value={m}>
+                  {CUSTOM_ALERT_METRIC_META[m].label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="field-label" htmlFor="custom-op-select">
+              Điều kiện
+            </label>
+            <select
+              id="custom-op-select"
+              className="select-input"
+              value={newRuleOp}
+              onChange={(e) => setNewRuleOp(e.target.value as CustomAlertOperator)}
+            >
+              <option value="lt">&lt; (Nhỏ hơn)</option>
+              <option value="gt">&gt; (Lớn hơn)</option>
+            </select>
+          </div>
+          <div>
+            <label className="field-label" htmlFor="custom-threshold-input">
+              Ngưỡng ({CUSTOM_ALERT_METRIC_META[newRuleMetric].unit || 'tỷ lệ'})
+            </label>
+            <input
+              id="custom-threshold-input"
+              type="number"
+              step="any"
+              className="select-input mono"
+              value={newRuleThreshold}
+              onChange={(e) => setNewRuleThreshold(e.target.value)}
+              required
+            />
+          </div>
+          <div>
+            <label className="field-label" htmlFor="custom-sym-select">
+              Áp dụng mã
+            </label>
+            <select
+              id="custom-sym-select"
+              className="select-input"
+              value={newRuleSym}
+              onChange={(e) => setNewRuleSym(e.target.value)}
+            >
+              <option value="ALL">Tất cả watchlist</option>
+              {symbols.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="field-label" htmlFor="custom-prio-select">
+              Mức độ
+            </label>
+            <select
+              id="custom-prio-select"
+              className="select-input"
+              value={newRulePrio}
+              onChange={(e) => setNewRulePrio(e.target.value as CustomAlertPriority)}
+            >
+              <option value="P1">P1 · Khẩn</option>
+              <option value="P2">P2 · Cảnh báo</option>
+              <option value="P3">P3 · Theo dõi</option>
+            </select>
+          </div>
+          <div>
+            <button type="submit" id="add-custom-rule-btn" className="btn btn-primary" style={{ whiteSpace: 'nowrap' }}>
+              <Plus size={14} /> Thêm ngưỡng
+            </button>
+          </div>
+        </form>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 14 }}>
+          {customRules.map((rule) => (
+            <div key={rule.id} className={`custom-rule-row ${rule.enabled ? '' : 'disabled'}`}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <input
+                  type="checkbox"
+                  checked={rule.enabled}
+                  aria-label={`Bật hoặc tắt quy tắc ${rule.name}`}
+                  onChange={() =>
+                    setCustomRules((prev) =>
+                      prev.map((r) => (r.id === rule.id ? { ...r, enabled: !r.enabled } : r)),
+                    )
+                  }
+                />
+                <span className={`tag ${rule.priority.toLowerCase()}`}>{rule.priority}</span>
+                <strong style={{ fontSize: 12.5, color: '#f0f3fa' }}>{rule.name}</strong>
+                <span className="mono" style={{ fontSize: 11.5, color: '#94a3b8' }}>
+                  [{CUSTOM_ALERT_METRIC_META[rule.metric]?.label} {rule.operator === 'lt' ? '<' : '>'}{' '}
+                  {rule.threshold}
+                  {CUSTOM_ALERT_METRIC_META[rule.metric]?.unit ? ` ${CUSTOM_ALERT_METRIC_META[rule.metric].unit}` : ''} ·{' '}
+                  {rule.symbolFilter}]
+                </span>
+              </div>
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '4px 8px', fontSize: 11.5 }}
+                aria-label={`Xóa quy tắc ${rule.name}`}
+                onClick={() => setCustomRules((prev) => prev.filter((r) => r.id !== rule.id))}
+              >
+                <Trash2 size={13} /> Xóa
+              </button>
+            </div>
+          ))}
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 8,
+            marginBottom: 8,
+          }}
+        >
+          <h5 style={{ margin: 0, color: '#f0f3fa', fontSize: 13.5 }}>
+            Danh sách Vi phạm Ngưỡng Tùy chỉnh ({combinedCustomViolations.length} vi phạm ·{' '}
+            {liveCustomViolations.length > 0 ? `${liveCustomViolations.length} trực tiếp + ` : ''}phiên{' '}
+            {customEvalSession || session})
+          </h5>
+          <button
+            type="button"
+            className="btn"
+            style={{ padding: '4px 10px', fontSize: 11.5 }}
+            onClick={() => evaluateCustomRules(customRules, customEvalSession || session)}
+            disabled={customEvalLoading}
+          >
+            {customEvalLoading ? 'Đang quét…' : 'Quét lại ngay'}
+          </button>
+        </div>
+
+        {customEvalErr && <div className="callout error">{customEvalErr}</div>}
+
+        {combinedCustomViolations.length === 0 ? (
+          <div className="callout success" style={{ marginBottom: 0 }}>
+            Không ghi nhận vi phạm ngưỡng tùy chỉnh nào trên các mã đang theo dõi trong phiên{' '}
+            {customEvalSession || session}. Thử nới ngưỡng (ví dụ <code>LHS &lt; 65</code> hoặc{' '}
+            <code>Spread &gt; 15 bps</code>) để kiểm tra bộ lọc vi phạm.
+          </div>
+        ) : (
+          <div className="table-wrap table-scroll" id="custom-alerts-violations-table" style={{ maxHeight: 280 }}>
+            <table className="neo-table compact">
+              <thead>
+                <tr>
+                  <th>Ưu tiên</th>
+                  <th>Thời điểm</th>
+                  <th>Mã</th>
+                  <th>Quy tắc vi phạm</th>
+                  <th className="num">Quan sát vs Ngưỡng</th>
+                  <th className="num">Độ lệch</th>
+                  <th>Nguồn</th>
+                  <th>Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                {combinedCustomViolations.map((v) => {
+                  const unit = CUSTOM_ALERT_METRIC_META[v.metric]?.unit || '';
+                  const isLive = v.id.startsWith('live_');
+                  return (
+                    <tr key={v.id}>
+                      <td>
+                        <span className={`tag ${v.priority.toLowerCase()}`}>{v.priority}</span>
+                      </td>
+                      <td className="mono">{fmtVnHms(v.ts)}</td>
+                      <td style={{ fontWeight: 700 }}>{v.symbol}</td>
+                      <td>{v.ruleName}</td>
+                      <td className="num mono">
+                        <strong style={{ color: '#ff8a80' }}>{fmtNum(v.observedValue, 2)}</strong>{' '}
+                        <span style={{ color: '#787b86' }}>
+                          ({v.operator === 'lt' ? '<' : '>'} {v.threshold}
+                          {unit ? ` ${unit}` : ''})
+                        </span>
+                      </td>
+                      <td className="num" style={{ color: '#fbbf24' }}>
+                        {v.deviationText}
+                      </td>
+                      <td className="mono" style={{ fontSize: 11, color: isLive ? '#4dd0c1' : '#94a3b8' }}>
+                        {isLive ? `LIVE · ${v.sourceKind}` : v.sourceKind}
+                      </td>
+                      <td>
+                        {onSimulateAtAlert ? (
+                          <button
+                            type="button"
+                            className="btn"
+                            style={{ padding: '3px 8px', fontSize: 11 }}
+                            onClick={() => onSimulateAtAlert(v.symbol, v.ts_ms)}
+                          >
+                            Mô phỏng →
+                          </button>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
 
       <div className="card-panel" id="alert-threshold-lab-card" style={{ marginTop: 20 }}>
         <div className="h2h-header-row" style={{ marginBottom: 10 }}>

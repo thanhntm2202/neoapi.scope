@@ -1,5 +1,13 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Download, Maximize2, Minimize2 } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Download,
+  Maximize2,
+  Minimize2,
+  Play,
+  Radio,
+  Square,
+} from 'lucide-react';
 import { PlotlyChart } from '../components/PlotlyChart';
 import { AlertFeed, KpiGrid, SectionHeading, Sparkline } from '../components/ThemeParts';
 import { WatchlistHeatmap } from '../components/WatchlistHeatmap';
@@ -23,7 +31,7 @@ import {
   fmtVnHms,
   toVnIsoLocal,
 } from '../lib/format';
-import { summarizeForeignFlow } from '../lib/foreignFlow';
+import { computeRoomExhaustionAlert, summarizeForeignFlow } from '../lib/foreignFlow';
 import {
   filterTapeWindow,
   SortDir,
@@ -31,6 +39,8 @@ import {
   TapeWindowId,
   WatchlistSortKey,
 } from '../lib/tradingview';
+import { buildIntradayTapeViewModel } from '../lib/intradayTape';
+import type { ClientRealtimeState } from '../hooks/useRealtimeStream';
 
 interface OverviewPageProps {
   dataset: string;
@@ -41,6 +51,8 @@ interface OverviewPageProps {
   summary: any;
   provider: string;
   liveStatus?: any;
+  realtimeSnapshot?: ClientRealtimeState | null;
+  liveOverlayEnabled?: boolean;
   preferredTapeSym?: string | null;
   onConsumePreferredTapeSym?: () => void;
   onInspectAlert?: (alertRow: { session_date: string; symbol: string; ts_ms: number; type?: string }) => void;
@@ -84,6 +96,8 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   summary,
   provider,
   liveStatus,
+  realtimeSnapshot,
+  liveOverlayEnabled = true,
   preferredTapeSym,
   onConsumePreferredTapeSym,
   onInspectAlert,
@@ -93,6 +107,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   const [tapeSym, setTapeSym] = useState<string>('');
   const [tapeRows, setTapeRows] = useState<any[]>([]);
   const [tapeLoading, setTapeLoading] = useState(false);
+  const [tapeSourceMode, setTapeSourceMode] = useState<'live' | 'historical'>('live');
   const [trends, setTrends] = useState<any[]>([]);
 
   // TradingView chart micro-interactions
@@ -100,6 +115,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   const [showTrades, setShowTrades] = useState<boolean>(true);
   const [showAlertMarkers, setShowAlertMarkers] = useState<boolean>(true);
   const [showSpreadPane, setShowSpreadPane] = useState<boolean>(false);
+  const [showRefLine, setShowRefLine] = useState<boolean>(true);
   const [tapeExpanded, setTapeExpanded] = useState<boolean>(false);
   const [hoveredVnIso, setHoveredVnIso] = useState<string | null>(null);
 
@@ -107,6 +123,20 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   const [sortKey, setSortKey] = useState<WatchlistSortKey>('symbol');
   const [sortDir, setSortDir] = useState<SortDir>('asc');
   const [csvSaved, setCsvSaved] = useState(false);
+
+  // 10-session Foreign History (for MA10 & multi-session decay fallback)
+  const [foreignHistory, setForeignHistory] = useState<any>(null);
+
+  // Live RAW Stream Replay (SSE) state
+  const [sseSymbol, setSseSymbol] = useState<string>('ALL');
+  const [ssePhase, setSsePhase] = useState<'ALL' | 'LO_AM' | 'LO_PM'>('ALL');
+  const [sseSpeed, setSseSpeed] = useState<5 | 20 | 50>(20);
+  const [sseRunning, setSseRunning] = useState<boolean>(false);
+  const [sseMeta, setSseMeta] = useState<any>(null);
+  const [sseFrame, setSseFrame] = useState<any>(null);
+  const [sseToasts, setSseToasts] = useState<any[]>([]);
+  const [sseError, setSseError] = useState<string>('');
+  const sseSourceRef = useRef<EventSource | null>(null);
 
   useEffect(() => {
     if (preferredTapeSym && availableSyms.includes(preferredTapeSym)) {
@@ -174,6 +204,88 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
       cancelled = true;
     };
   }, [dataset, symbols]);
+
+  useEffect(() => {
+    if (!tapeSym) {
+      setForeignHistory(null);
+      return;
+    }
+    const ctrl = new AbortController();
+    const params = new URLSearchParams({ symbol: tapeSym, limit: '10' });
+    if (dataset) params.set('dataset', dataset);
+    if (symbols.length) params.set('symbols', symbols.join(','));
+    fetch(`/api/foreign/history?${params.toString()}`, { signal: ctrl.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d) setForeignHistory(d);
+      })
+      .catch(() => {});
+    return () => ctrl.abort();
+  }, [dataset, tapeSym, symbols]);
+
+  const stopSseReplay = () => {
+    if (sseSourceRef.current) {
+      sseSourceRef.current.close();
+      sseSourceRef.current = null;
+    }
+    setSseRunning(false);
+  };
+
+  const startSseReplay = () => {
+    stopSseReplay();
+    setSseError('');
+    setSseFrame(null);
+    setSseToasts([]);
+    const params = new URLSearchParams({
+      session,
+      symbol: sseSymbol,
+      speed: String(sseSpeed),
+      startPhase: ssePhase,
+    });
+    if (dataset) params.set('dataset', dataset);
+    const es = new EventSource(`/api/stream/replay?${params.toString()}`);
+    sseSourceRef.current = es;
+    setSseRunning(true);
+
+    es.addEventListener('meta', (ev: MessageEvent) => {
+      try {
+        setSseMeta(JSON.parse(ev.data));
+      } catch {
+        // ignore parse failure
+      }
+    });
+    es.addEventListener('tick', (ev: MessageEvent) => {
+      try {
+        const frame = JSON.parse(ev.data);
+        setSseFrame(frame);
+        if (frame?.madAlert) {
+          setSseToasts((prev) => [frame.madAlert, ...prev].slice(0, 8));
+        }
+      } catch {
+        // ignore parse failure
+      }
+    });
+    es.addEventListener('done', () => {
+      es.close();
+      if (sseSourceRef.current === es) sseSourceRef.current = null;
+      setSseRunning(false);
+    });
+    es.onerror = () => {
+      es.close();
+      if (sseSourceRef.current === es) sseSourceRef.current = null;
+      setSseRunning(false);
+      setSseError('Luồng SSE RAW replay đã dừng hoặc không tìm thấy file RAW .jsonl.gz.');
+    };
+  };
+
+  useEffect(() => {
+    return () => {
+      if (sseSourceRef.current) {
+        sseSourceRef.current.close();
+        sseSourceRef.current = null;
+      }
+    };
+  }, [dataset, session]);
 
   const kpis = sessionData?.kpis || {};
   const dSpread = calcDelta(kpis.spreadNow, kpis.spreadPrev, 2, ' bps', true);
@@ -269,10 +381,18 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
     };
   }, [sessionData]);
 
+  const liveTapeRows = useMemo(() => {
+    if (!liveOverlayEnabled || !realtimeSnapshot || !tapeSym) return [];
+    return realtimeSnapshot.ticksBySymbol?.[tapeSym] || [];
+  }, [liveOverlayEnabled, realtimeSnapshot, tapeSym]);
+
+  const usingLiveTape = Boolean(liveOverlayEnabled && tapeSourceMode === 'live' && liveTapeRows.length > 0);
+  const activeTapeSourceRows = usingLiveTape ? liveTapeRows : tapeRows;
+
   // Filtered Intraday Liquidity Tape
   const filteredTapeRows = useMemo(
-    () => filterTapeWindow(tapeRows, tapeWindow),
-    [tapeRows, tapeWindow],
+    () => filterTapeWindow(activeTapeSourceRows, tapeWindow),
+    [activeTapeSourceRows, tapeWindow],
   );
 
   // Map local VN ISO strings -> row for instant O(1) TradingView HUD lookup on crosshair hover
@@ -307,14 +427,25 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
       provider === 'SSI' &&
       Number(liveStatus?.foreign_room_audit?.room_records_with_fields || 0) > 0
     );
+    const roomSeriesWithMs = summary.roomSeries.map((r) => ({
+      tsMs: Date.parse(r.ts),
+      remain: r.remain,
+      total: r.total,
+      remainPct: r.remainPct,
+    }));
+    const exhaustionAlert = computeRoomExhaustionAlert({
+      roomSeries: roomSeriesWithMs,
+      avgDailyRoomDecayPctPts: foreignHistory?.summary?.avgDailyRoomDecayPctPts ?? null,
+    });
     return {
       ...summary,
+      exhaustionAlert,
       providerSsi: provider === 'SSI',
       providerSupportsConfirmedFlow: provider !== 'SSI' && summary.flowSeries.length > 0,
       roomConfirmed,
       roomRecordsInCapture: Number(liveStatus?.foreign_room_audit?.room_records_with_fields || 0),
     };
-  }, [filteredTapeRows, provider, liveStatus]);
+  }, [filteredTapeRows, provider, liveStatus, foreignHistory]);
 
   // Match session alerts for the active symbol & visible tape window onto the Mid price line
   const alertMarkers = useMemo(() => {
@@ -367,137 +498,20 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
     });
   }, [sessionData, tapeSym, filteredTapeRows]);
 
-  // Intraday Liquidity Tape traces (split area traces at lunch break >10m so fills never bridge across 11:30–13:00)
-  const tapeData = useMemo(() => {
-    if (!filteredTapeRows.length) return [];
-    const xs: (string | null)[] = [];
-    const mids: (number | null)[] = [];
-    const segments: any[][] = [[]];
-    for (let i = 0; i < filteredTapeRows.length; i++) {
-      const r = filteredTapeRows[i];
-      if (i > 0) {
-        const prevMs = filteredTapeRows[i - 1].ts_ms ?? Date.parse(filteredTapeRows[i - 1].ts);
-        const curMs = r.ts_ms ?? Date.parse(r.ts);
-        if (Number.isFinite(prevMs) && Number.isFinite(curMs) && curMs - prevMs > 600_000) {
-          xs.push(toVnIsoLocal(new Date(prevMs + 1000).toISOString()));
-          mids.push(null);
-          segments.push([]);
-        }
-      }
-      xs.push(toVnIsoLocal(r.ts));
-      mids.push(r.mid ?? null);
-      segments[segments.length - 1].push(r);
-    }
-    const depthYAxis = showSpreadPane ? 'y3' : 'y2';
-    const traces: any[] = [
-      {
-        x: xs,
-        y: mids,
-        name: 'Mid',
-        type: 'scatter',
-        mode: 'lines',
-        connectgaps: false,
-        line: { color: C_ACCENT, width: 1.8 },
-        xaxis: 'x',
-        yaxis: 'y',
-      },
-    ];
-    if (showTrades) {
-      const lpRows = filteredTapeRows.filter(
-        (r) => r.last_price !== null && Number.isFinite(r.last_price),
-      );
-      traces.push({
-        x: lpRows.map((r) => toVnIsoLocal(r.ts)),
-        y: lpRows.map((r) => r.last_price),
-        name: 'Giá khớp',
-        type: 'scatter',
-        mode: 'markers',
-        marker: { size: 3.5, color: '#d1d4dc', opacity: 0.72 },
-        xaxis: 'x',
-        yaxis: 'y',
-      });
-    }
-    if (showAlertMarkers && alertMarkers.length > 0) {
-      traces.push({
-        x: alertMarkers.map((m) => m.x),
-        y: alertMarkers.map((m) => m.y),
-        customdata: alertMarkers.map((m) => m.alert),
-        text: alertMarkers.map(
-          (m) =>
-            `${m.alert.priority || 'P3'} · ${fmtAlertType(m.alert.type)} (z=${Number(m.alert.z).toFixed(2)})`,
-        ),
-        name: `Cảnh báo (${alertMarkers.length})`,
-        type: 'scatter',
-        mode: 'markers',
-        marker: {
-          size: 10,
-          symbol: 'diamond',
-          color: alertMarkers.map((m) => m.color),
-          line: { color: '#131722', width: 1.4 },
-        },
-        hovertemplate: '%{text}<br>%{x}<br><i>Nhấp để xem ở tab Cảnh báo</i><extra></extra>',
-        xaxis: 'x',
-        yaxis: 'y',
-      });
-    }
-    if (showSpreadPane) {
-      segments.forEach((seg, segIdx) => {
-        if (!seg.length) return;
-        traces.push({
-          x: seg.map((r) => toVnIsoLocal(r.ts)),
-          y: seg.map((r) => r.spread_bps ?? null),
-          name: 'Spread (bps)',
-          legendgroup: 'spread',
-          showlegend: segIdx === 0,
-          type: 'scatter',
-          mode: 'lines',
-          connectgaps: false,
-          line: { color: C_THIN, width: 1.4 },
-          fillcolor: 'rgba(245, 158, 11, 0.14)',
-          fill: 'tozeroy',
-          xaxis: 'x',
-          yaxis: 'y2',
-        });
-      });
-    }
-    segments.forEach((seg, segIdx) => {
-      if (!seg.length) return;
-      const segX = seg.map((r) => toVnIsoLocal(r.ts));
-      traces.push(
-        {
-          x: segX,
-          y: seg.map((r) => r.depth_bid_vnd ?? null),
-          name: 'Depth bid',
-          legendgroup: 'depth-bid',
-          showlegend: segIdx === 0,
-          type: 'scatter',
-          mode: 'lines',
-          connectgaps: false,
-          line: { color: C_GOOD, width: 1.3 },
-          fillcolor: 'rgba(38,166,154,0.18)',
-          fill: 'tozeroy',
-          xaxis: 'x',
-          yaxis: depthYAxis,
-        },
-        {
-          x: segX,
-          y: seg.map((r) => r.depth_ask_vnd ?? null),
-          name: 'Depth ask',
-          legendgroup: 'depth-ask',
-          showlegend: segIdx === 0,
-          type: 'scatter',
-          mode: 'lines',
-          connectgaps: false,
-          line: { color: C_BAD, width: 1.3 },
-          fillcolor: 'rgba(239,83,80,0.15)',
-          fill: 'tozeroy',
-          xaxis: 'x',
-          yaxis: depthYAxis,
-        },
-      );
-    });
-    return traces;
-  }, [filteredTapeRows, showTrades, showAlertMarkers, showSpreadPane, alertMarkers]);
+  // Redesigned Intraday Liquidity Tape view model (Mid + Ref baseline + Mirrored Bid/Ask Depth + Lunch Break Shading)
+  const tapeViewModel = useMemo(
+    () =>
+      buildIntradayTapeViewModel({
+        rows: filteredTapeRows,
+        alertMarkers,
+        showTrades,
+        showAlertMarkers,
+        showSpreadPane,
+        showRefLine,
+      }),
+    [filteredTapeRows, alertMarkers, showTrades, showAlertMarkers, showSpreadPane, showRefLine],
+  );
+  const tapeData = tapeViewModel.traces;
 
   // Multi-session trends chart
   const trendData = useMemo(() => {
@@ -711,7 +725,9 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                     overlaying: 'y',
                     side: 'right',
                     gridcolor: 'rgba(0,0,0,0)',
+                    automargin: true,
                   },
+                  margin: { l: 48, r: 62, t: 54, b: 36 },
                 }}
                 alt="Độ rộng thị trường: số mã tăng, giảm và đứng giá trong phiên đã chọn."
               />
@@ -747,6 +763,226 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             </div>
           )}
         </div>
+      </div>
+
+      {/* Live RAW Stream Replay via SSE */}
+      <div className="card-panel" id="live-raw-stream-replay" style={{ marginTop: 14 }}>
+        <div className="h2h-header-row" style={{ marginBottom: 8 }}>
+          <div>
+            <div className="narrative-head" style={{ marginBottom: 4 }}>
+              <span className="narrative-badge">
+                <Radio size={12} style={{ marginRight: 4, verticalAlign: '-1px' }} />
+                Live RAW Stream Replay · SSE
+              </span>
+              <h4 className="narrative-title">
+                Phát lại luồng Streaming thời gian thực từ RAW (.jsonl.gz → Bẫy dữ liệu → DOM 3 mức → Toast MAD)
+              </h4>
+            </div>
+            <p className="small-caption" style={{ margin: 0 }}>
+              Đọc trực tiếp gói tin nén trong <code>data/raw/{session}</code> qua SSE{' '}
+              <code>/api/stream/replay</code> ở tốc độ 5× / 20× / 50× để kiểm chứng quy trình ingest → chuẩn hóa → cảnh báo ngoài giờ giao dịch.
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <select
+              aria-label="Chọn mã phát lại RAW"
+              className="tv-select-compact"
+              value={sseSymbol}
+              onChange={(e) => setSseSymbol(e.target.value)}
+              disabled={sseRunning}
+            >
+              <option value="ALL">Tất cả mã</option>
+              {availableSyms.map((s) => (
+                <option key={s} value={s}>{s}</option>
+              ))}
+            </select>
+            <select
+              aria-label="Chọn pha bắt đầu phát lại"
+              className="tv-select-compact"
+              value={ssePhase}
+              onChange={(e) => setSsePhase(e.target.value as 'ALL' | 'LO_AM' | 'LO_PM')}
+              disabled={sseRunning}
+            >
+              <option value="ALL">Từ đầu phiên (có ATO_ATC)</option>
+              <option value="LO_AM">Khớp liên tục (LO_AM)</option>
+              <option value="LO_PM">Phiên chiều (LO_PM)</option>
+            </select>
+            <div className="tv-seg-group" role="group" aria-label="Tốc độ phát lại RAW">
+              {([5, 20, 50] as const).map((spd) => (
+                <button
+                  key={spd}
+                  type="button"
+                  className={`tv-seg-btn ${sseSpeed === spd ? 'active' : ''}`}
+                  onClick={() => setSseSpeed(spd)}
+                  disabled={sseRunning}
+                >
+                  {spd}×
+                </button>
+              ))}
+            </div>
+            {sseRunning ? (
+              <button
+                type="button"
+                id="sse-replay-stop-btn"
+                className="btn"
+                style={{ borderColor: C_BAD, color: '#ff8a80' }}
+                onClick={stopSseReplay}
+              >
+                <Square size={13} /> Dừng SSE
+              </button>
+            ) : (
+              <button
+                type="button"
+                id="sse-replay-start-btn"
+                className="btn btn-primary"
+                onClick={startSseReplay}
+              >
+                <Play size={13} /> Phát lại RAW Stream
+              </button>
+            )}
+          </div>
+        </div>
+
+        {sseError && <div className="callout warning">{sseError}</div>}
+
+        {(() => {
+          const activeFrame = sseFrame || (liveOverlayEnabled ? realtimeSnapshot?.latestFrame : null);
+          const activeToasts =
+            sseToasts.length > 0
+              ? sseToasts
+              : liveOverlayEnabled
+                ? (realtimeSnapshot?.recentAlerts || []).slice(0, 6)
+                : [];
+          const isAutoMode = !sseFrame && Boolean(liveOverlayEnabled && realtimeSnapshot?.latestFrame);
+
+          if (!activeFrame) {
+            return (
+              <div className="small-caption" style={{ marginTop: 6, marginBottom: 0 }}>
+                Nhấn <strong>&ldquo;Phát lại RAW Stream&rdquo;</strong> để xem trực tiếp từng gói JSONL.gz chạy qua bộ lọc 12 bẫy dữ liệu, cập nhật sổ lệnh 3 mức và kích hoạt cảnh báo MAD bền vững 3 nhịp.
+              </div>
+            );
+          }
+
+          return (
+            <div className="sse-console-grid">
+              <div className="sse-stage-box">
+                <div className="sse-stage-head">
+                  <span style={{ whiteSpace: 'nowrap' }}>
+                    <span className="sse-step-num">1</span>RAW → Bẫy dữ liệu
+                    {isAutoMode ? ' (Tự động)' : ''}
+                  </span>
+                  <span className="mono" style={{ color: '#29b6f6', fontSize: 10.5, whiteSpace: 'nowrap' }}>
+                    #{activeFrame.seq} · {activeFrame.arrivalTsVn} · {activeFrame.sessionPhase}
+                  </span>
+                </div>
+                <div className="trap-badge-row" aria-label="Cờ bẫy dữ liệu phát hiện">
+                  {activeFrame.traps?.length > 0 ? (
+                    activeFrame.traps.map((t: string) => (
+                      <span
+                        key={t}
+                        className={`trap-badge ${t === 'CROSSED_BOOK' || t === 'STALE_GAP' || t === 'DUPLICATE' ? 'critical' : ''}`}
+                      >
+                        ⚠ {t}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="trap-badge clean">✓ Sạch (0 bẫy)</span>
+                  )}
+                </div>
+                <pre className="sse-raw-pre">{JSON.stringify(activeFrame.rawSnippet, null, 2)}</pre>
+              </div>
+
+              <div className="sse-stage-box">
+                <div className="sse-stage-head">
+                  <span><span className="sse-step-num">2</span>Cập nhật DOM 3 mức · {activeFrame.symbol}</span>
+                  <span className="mono" style={{ color: C_MUTED }}>
+                    Mid: {activeFrame.normalized?.mid != null ? `${Math.round(activeFrame.normalized.mid).toLocaleString('en-US')} đ` : '—'}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                  {(activeFrame.dom?.asks || []).map((l: any) => {
+                    const pct = l.vol && activeFrame.dom?.maxVol ? Math.min(100, (l.vol / activeFrame.dom.maxVol) * 100) : 0;
+                    return (
+                      <div key={`sse-ask-${l.level}`} className="ob-row" style={{ padding: '4px 6px', cursor: 'default' }}>
+                        <div className="ob-depth-fill ask" style={{ width: `${pct}%` }} />
+                        <span className="ob-cell" style={{ color: '#ff7b78', fontSize: 11 }}>Ask {l.level}</span>
+                        <span className="ob-cell num ob-price-ask">{l.price != null ? Math.round(l.price).toLocaleString('en-US') : '—'}</span>
+                        <span className="ob-cell num">{l.vol != null ? Math.round(l.vol).toLocaleString('en-US') : '—'}</span>
+                        <span className="ob-cell num" style={{ color: C_MUTED }}>
+                          {l.price && l.vol ? fmtVnd(l.price * l.vol) : '—'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                  <div className="ob-spread-bar" style={{ margin: '2px 0', padding: '4px 8px' }}>
+                    <span>Spread: <strong className="mono">{fmtNum(activeFrame.normalized?.spreadBps, 1)} bps</strong></span>
+                    <span>OBI: <strong className="mono">{fmtNum(activeFrame.normalized?.obi, 2)}</strong></span>
+                    <span>dVol: <strong className="mono">{activeFrame.normalized?.dVol != null ? fmtShares(activeFrame.normalized.dVol) : '—'}</strong></span>
+                  </div>
+                  {(activeFrame.dom?.bids || []).map((l: any) => {
+                    const pct = l.vol && activeFrame.dom?.maxVol ? Math.min(100, (l.vol / activeFrame.dom.maxVol) * 100) : 0;
+                    return (
+                      <div key={`sse-bid-${l.level}`} className="ob-row" style={{ padding: '4px 6px', cursor: 'default' }}>
+                        <div className="ob-depth-fill bid" style={{ width: `${pct}%` }} />
+                        <span className="ob-cell" style={{ color: '#4dd0c1', fontSize: 11 }}>Bid {l.level}</span>
+                        <span className="ob-cell num ob-price-bid">{l.price != null ? Math.round(l.price).toLocaleString('en-US') : '—'}</span>
+                        <span className="ob-cell num">{l.vol != null ? Math.round(l.vol).toLocaleString('en-US') : '—'}</span>
+                        <span className="ob-cell num" style={{ color: C_MUTED }}>
+                          {l.price && l.vol ? fmtVnd(l.price * l.vol) : '—'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="sse-stage-box">
+                <div className="sse-stage-head">
+                  <span><span className="sse-step-num">3</span>Bộ đếm &amp; Toast MAD (n=3)</span>
+                  <span className="mono" style={{ color: sseRunning || isAutoMode ? C_GOOD : C_MUTED }}>
+                    {activeFrame.stats?.rawCount ?? 0}
+                    {sseMeta?.totalQueued ? `/${sseMeta.totalQueued}` : ''} gói
+                  </span>
+                </div>
+                <div className="room-exhaust-metrics" style={{ borderTop: 'none', paddingTop: 0 }}>
+                  <div className="room-exhaust-stat">
+                    <span>Curated hợp lệ</span>
+                    <strong>{activeFrame.stats?.curatedCount ?? 0}</strong>
+                  </div>
+                  <div className="room-exhaust-stat">
+                    <span>Trùng loại bỏ</span>
+                    <strong style={{ color: '#fbbf24' }}>{activeFrame.stats?.duplicateCount ?? 0}</strong>
+                  </div>
+                  <div className="room-exhaust-stat">
+                    <span>Gói dính bẫy</span>
+                    <strong style={{ color: '#fbbf24' }}>{activeFrame.stats?.trapCount ?? 0}</strong>
+                  </div>
+                  <div className="room-exhaust-stat">
+                    <span>Cảnh báo MAD</span>
+                    <strong style={{ color: '#ff8a80' }}>{activeFrame.stats?.alertCount ?? 0}</strong>
+                  </div>
+                </div>
+                <div className="mad-toast-stack" aria-live="polite">
+                  {activeToasts.length > 0 ? (
+                    activeToasts.map((t: any) => (
+                      <div key={t.id} className={`mad-toast-item ${t.priority === 'P2' ? 'p2' : ''}`}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, marginBottom: 2 }}>
+                          <span>{t.priority} · {t.symbol || ''} · {t.type}</span>
+                          <span className="mono">{fmtVnHms(t.ts)}</span>
+                        </div>
+                        <div>{t.message}</div>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="small-caption" style={{ margin: 0 }}>
+                      Đang tích lũy cửa sổ MAD (cần tối thiểu 10 tick liên tiếp và dai dẳng 3 tick vượt ±3σ)...
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       <>
@@ -854,9 +1090,9 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                 height={280}
                 layout={{
                   xaxis: { title: 'Giờ (UTC+7)' },
-                  yaxis: { title: 'Khối lượng (tr cp)', tickformat: ',.2f' },
+                  yaxis: { title: 'Khối lượng (tr cp)', automargin: true },
                   yaxis2: { title: '% còn lại', overlaying: 'y', side: 'right', range: [0, 105], gridcolor: 'rgba(0,0,0,0)' },
-                  margin: { l: 64, r: 56, t: 38, b: 44 },
+                  margin: { l: 64, r: 56, t: 44, b: 44 },
                   legend: { orientation: 'h', y: 1.15, x: 0 },
                   shapes: [
                     { type: 'line', xref: 'paper', x0: 0, x1: 1, yref: 'y2', y0: 20, y1: 20, line: { color: '#f4b942', width: 1, dash: 'dot' } },
@@ -871,6 +1107,75 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                 <span>Chưa có chuỗi room hợp lệ trong cửa sổ đang xem.</span>
               </div>
             )}
+
+            {/* Room Exhaustion Alert Component (Bloom Evaluation) */}
+            {(() => {
+              const ex = foreignTracker.exhaustionAlert;
+              const levelCls =
+                ex.level === 'EXHAUSTED' || ex.level === 'CRITICAL'
+                  ? 'critical'
+                  : ex.level === 'WARNING'
+                    ? 'warning'
+                    : ex.level === 'WATCH'
+                      ? 'watch'
+                      : 'stable';
+              const trendText =
+                ex.trendDirection === 'ACCELERATING'
+                  ? 'Hút nhanh hơn (Tăng tốc)'
+                  : ex.trendDirection === 'DECELERATING'
+                    ? 'Hút chậm lại'
+                    : ex.trendDirection === 'REFILLING'
+                      ? 'Đang hở room trở lại'
+                      : ex.trendDirection === 'STEADY'
+                        ? 'Tiêu thụ đều'
+                        : 'Chưa đủ chuỗi';
+              return (
+                <div className={`room-exhaust-card ${levelCls}`} id="room-exhaustion-alert-card" role="status">
+                  <div className="room-exhaust-top">
+                    <span className="room-exhaust-title">
+                      <AlertTriangle size={14} color={levelCls === 'critical' ? '#ff8a80' : levelCls === 'warning' ? '#fbbf24' : '#38bdf8'} />
+                      <span>Cảnh báo Tốc độ Cạn Room ({tapeSym}): {ex.headline}</span>
+                    </span>
+                    <span className={`room-risk-pill ${levelCls === 'critical' ? 'critical' : levelCls === 'warning' ? 'low' : levelCls === 'watch' ? 'watch' : 'sufficient'}`}>
+                      {ex.level}
+                    </span>
+                  </div>
+                  <div className="small-caption" style={{ margin: 0, color: '#d1d4dc' }}>
+                    {ex.explanation}
+                  </div>
+                  <div className="room-exhaust-metrics">
+                    <div className="room-exhaust-stat">
+                      <span>Tốc độ dùng room</span>
+                      <strong>
+                        {ex.decaySpeedPctPtsPerHr != null
+                          ? `${ex.decaySpeedPctPtsPerHr >= 0 ? '−' : '+'}${Math.abs(ex.decaySpeedPctPtsPerHr).toFixed(2)} đpt/h`
+                          : '—'}
+                      </strong>
+                    </div>
+                    <div className="room-exhaust-stat">
+                      <span>Tốc độ (cp/giờ)</span>
+                      <strong>
+                        {ex.decaySpeedSharesPerHr != null
+                          ? `${fmtShares(Math.abs(ex.decaySpeedSharesPerHr))}/h`
+                          : '—'}
+                      </strong>
+                    </div>
+                    <div className="room-exhaust-stat">
+                      <span>Xu hướng gia tốc</span>
+                      <strong>{trendText}</strong>
+                    </div>
+                    <div className="room-exhaust-stat">
+                      <span>Dự kiến chạm 5% / 0%</span>
+                      <strong>
+                        {ex.estSessionsToCritical5Pct != null || ex.estSessionsToZero != null
+                          ? `~${ex.estSessionsToCritical5Pct?.toFixed(1) ?? '—'}p / ~${ex.estSessionsToZero?.toFixed(1) ?? '—'}p`
+                          : 'An toàn'}
+                      </strong>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             {foreignTracker.roomConfirmed ? (
               <div className="callout info" style={{ marginTop: 12 }}>
@@ -889,20 +1194,36 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           </div>
 
           <div className="card-panel" id="foreign-net-flow-panel" style={{ margin: 0 }}>
-            <SectionHeading title="Dòng tiền ngoại ròng &amp; Lũy kế phiên" />
+            <SectionHeading title="Dòng tiền ngoại ròng &amp; So sánh Trung bình 10 phiên (MA10)" />
             {foreignTracker.providerSupportsConfirmedFlow ? (
               <>
-                <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))' }}>
+                <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
                   <div className="kpi-card">
                     <div className="kpi-label">Net flow cửa sổ</div>
-                    <div className="kpi-value" style={{ color: foreignTracker.netFlowWindow >= 0 ? C_GOOD : C_BAD, fontSize: 16 }}>
+                    <div className="kpi-value" style={{ color: foreignTracker.netFlowWindow >= 0 ? C_GOOD : C_BAD, fontSize: 15.5 }}>
                       {foreignTracker.netFlowWindow >= 0 ? '+' : ''}{fmtVnd(foreignTracker.netFlowWindow)} đ
                     </div>
                     <div className="kpi-sub">buy − sell xác nhận</div>
                   </div>
                   <div className="kpi-card">
+                    <div className="kpi-label">MA10 phiên ({tapeSym})</div>
+                    <div className="kpi-value" style={{
+                      color: (foreignHistory?.summary?.netFlowMa10Vnd ?? 0) >= 0 ? C_GOOD : C_BAD,
+                      fontSize: 15.5,
+                    }}>
+                      {foreignHistory?.summary?.netFlowMa10Vnd != null
+                        ? `${foreignHistory.summary.netFlowMa10Vnd >= 0 ? '+' : ''}${fmtVnd(foreignHistory.summary.netFlowMa10Vnd)} đ`
+                        : '—'}
+                    </div>
+                    <div className="kpi-sub">
+                      {foreignHistory?.summary?.latestVsAbsMa10Ratio != null
+                        ? `Biên độ hôm nay: ×${foreignHistory.summary.latestVsAbsMa10Ratio.toFixed(2)} |MA10|`
+                        : `TB ${foreignHistory?.sessionsEvaluated ?? 10} phiên`}
+                    </div>
+                  </div>
+                  <div className="kpi-card">
                     <div className="kpi-label">Tỷ trọng ngoại</div>
-                    <div className="kpi-value" style={{ color: C_ACCENT, fontSize: 16 }}>
+                    <div className="kpi-value" style={{ color: C_ACCENT, fontSize: 15.5 }}>
                       {foreignTracker.netParticipationPct != null ? `${foreignTracker.netParticipationPct.toFixed(1)}%` : '—'}
                     </div>
                     <div className="kpi-sub">
@@ -910,15 +1231,6 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                         ? `Gross: ${foreignTracker.grossForeignSharePct.toFixed(1)}% GTGD`
                         : 'trên GTGD cửa sổ'}
                     </div>
-                  </div>
-                  <div className="kpi-card">
-                    <div className="kpi-label">Nhịp ròng (+ / −)</div>
-                    <div className="kpi-value" style={{ fontSize: 16 }}>
-                      <span style={{ color: C_GOOD }}>{foreignTracker.buyFlowCount}</span>
-                      {' / '}
-                      <span style={{ color: C_BAD }}>{foreignTracker.sellFlowCount}</span>
-                    </div>
-                    <div className="kpi-sub">nhịp mua / bán ròng</div>
                   </div>
                   <div className="kpi-card">
                     <div className="kpi-label">Tác động giá (Impulse)</div>
@@ -954,17 +1266,59 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                         hovertemplate: 'Lũy kế: %{y:,.0f} đ<extra></extra>',
                       },
                     ]}
-                    height={280}
+                    height={220}
                     layout={{
                       xaxis: { title: 'Giờ (UTC+7)' },
                       yaxis: { title: 'Net từng nhịp (đ)' },
                       yaxis2: { title: 'Lũy kế ròng (đ)', overlaying: 'y', side: 'right', gridcolor: 'rgba(0,0,0,0)' },
-                      legend: { orientation: 'h', y: 1.12 },
-                      margin: { l: 64, r: 62, t: 28, b: 44 },
+                      legend: { orientation: 'h', y: 1.16, x: 0 },
+                      margin: { l: 58, r: 58, t: 36, b: 38 },
                     }}
                     alt="Dòng tiền ngoại ròng từng nhịp và đường lũy kế ròng theo thời gian."
                   />
                 ) : null}
+
+                {Array.isArray(foreignHistory?.series) &&
+                  foreignHistory.series.filter((pt: any) => pt.foreignNetVnd !== null).length >= 2 && (
+                  <div style={{ marginTop: 10 }}>
+                    <PlotlyChart
+                      data={[
+                        {
+                          type: 'bar',
+                          name: 'Ròng từng phiên (tỷ đ)',
+                          x: foreignHistory.series.map((pt: any) => String(pt.session).slice(5)),
+                          y: foreignHistory.series.map((pt: any) => pt.foreignNetVnd != null ? pt.foreignNetVnd / 1e9 : null),
+                          marker: {
+                            color: foreignHistory.series.map((pt: any) =>
+                              (pt.foreignNetVnd ?? 0) >= 0 ? 'rgba(38, 166, 154, 0.72)' : 'rgba(239, 83, 80, 0.72)',
+                            ),
+                          },
+                          hovertemplate: '%{x}: %{y:+.2f} tỷ đ<extra></extra>',
+                        },
+                        {
+                          type: 'scatter',
+                          mode: 'lines+markers',
+                          name: 'MA10 ròng (tỷ đ)',
+                          x: foreignHistory.series.map((pt: any) => String(pt.session).slice(5)),
+                          y: foreignHistory.series.map((pt: any) => pt.netFlowMa10Vnd != null ? pt.netFlowMa10Vnd / 1e9 : null),
+                          line: { color: '#38bdf8', width: 2.3 },
+                          marker: { size: 5, color: '#38bdf8' },
+                          hovertemplate: '%{x} MA10: %{y:+.2f} tỷ đ<extra></extra>',
+                        },
+                      ]}
+                      height={220}
+                      title={`Đối chiếu Dòng tiền Ngoại 10 phiên vs Đường MA10 (${tapeSym})`}
+                      layout={{
+                        xaxis: { type: 'category' },
+                        yaxis: { title: 'tỷ VND', zeroline: true },
+                        legend: { orientation: 'h', y: 1.09, x: 0 },
+                        margin: { l: 50, r: 18, t: 74, b: 32 },
+                      }}
+                      alt={`So sánh giá trị mua bán ròng từng phiên với trung bình trượt 10 phiên của ${tapeSym}.`}
+                    />
+                  </div>
+                )}
+
                 {(foreignTracker.impulseStats.posSpreadBpsMean != null || foreignTracker.impulseStats.negSpreadBpsMean != null) && (
                   <div className="small-caption" style={{ marginTop: 8, marginBottom: 0 }}>
                     Vi cấu trúc khi NN giao dịch: Spread TB lúc mua ròng{' '}
@@ -974,9 +1328,45 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                 )}
               </>
             ) : foreignTracker.providerSsi ? (
-              <div className="callout warning">
-                <strong>Foreign flow đã khóa cho SSI (Provenance Gate):</strong> Room <code>currentRoom/totalRoom</code> vẫn được hiển thị bên trái, nhưng bộ đếm <code>foreignBuyVol / foreignSellVol</code> chưa xác nhận ngữ nghĩa cumulative hay per-event nên NeoScope khóa Net Flow &amp; FOREIGN_BURST thay vì suy diễn sai.
-              </div>
+              <>
+                <div className="callout warning">
+                  <strong>Foreign flow đã khóa cho SSI (Provenance Gate):</strong> Room <code>currentRoom/totalRoom</code> vẫn được hiển thị bên trái, nhưng bộ đếm <code>foreignBuyVol / foreignSellVol</code> chưa xác nhận ngữ nghĩa cumulative hay per-event nên NeoScope khóa Net Flow &amp; FOREIGN_BURST thay vì suy diễn sai.
+                </div>
+                {Array.isArray(foreignHistory?.series) &&
+                  foreignHistory.series.filter((pt: any) => pt.dailyRoomDeltaPctPts !== null).length >= 2 && (
+                  <PlotlyChart
+                    data={[
+                      {
+                        type: 'bar',
+                        name: 'Δ Room/phiên (đpt)',
+                        x: foreignHistory.series.map((pt: any) => String(pt.session).slice(5)),
+                        y: foreignHistory.series.map((pt: any) => pt.dailyRoomDeltaPctPts),
+                        marker: {
+                          color: foreignHistory.series.map((pt: any) =>
+                            (pt.dailyRoomDeltaPctPts ?? 0) >= 0 ? 'rgba(38,166,154,0.65)' : 'rgba(239,83,80,0.65)',
+                          ),
+                        },
+                      },
+                      {
+                        type: 'scatter',
+                        mode: 'lines+markers',
+                        name: 'MA10 Δ Room (đpt)',
+                        x: foreignHistory.series.map((pt: any) => String(pt.session).slice(5)),
+                        y: foreignHistory.series.map((pt: any) => pt.roomDeltaMa10PctPts),
+                        line: { color: '#38bdf8', width: 2.2 },
+                      },
+                    ]}
+                    height={220}
+                    title={`Biến động Room Ngoại 10 phiên vs MA10 (${tapeSym} · Room-Only SSI)`}
+                    layout={{
+                      xaxis: { type: 'category' },
+                      yaxis: { title: 'đpt', zeroline: true },
+                      margin: { l: 50, r: 18, t: 62, b: 34 },
+                    }}
+                    alt={`Biến động room ngoại 10 phiên so với MA10 của ${tapeSym}.`}
+                  />
+                )}
+              </>
             ) : (
               <div className="callout info">Nguồn hiện chưa cung cấp foreign buy/sell đủ để tính net flow.</div>
             )}
@@ -1112,81 +1502,71 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           className={`tv-chart-frame ${tapeExpanded ? 'expanded' : ''}`}
           aria-label={`Biểu đồ TradingView băng thanh khoản ${tapeSym}`}
         >
-          <div className="tv-toolbar">
-            <div className="tv-symbol-badge">
-              <label htmlFor="tape-sym-select" className="field-label" style={{ margin: 0 }}>
-                Băng nội phiên
-              </label>
-              <select
-                id="tape-sym-select"
-                className="tv-select-compact"
-                value={tapeSym}
-                onChange={(e) => setTapeSym(e.target.value)}
-              >
-                {availableSyms.map((sym) => (
-                  <option key={sym} value={sym}>
-                    {sym}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="tv-seg-group" role="group" aria-label="Khung thời gian trong phiên">
-              {TAPE_WINDOWS.map((w) => (
-                <button
-                  key={w.id}
-                  type="button"
-                  className={`tv-seg-btn ${tapeWindow === w.id ? 'active' : ''}`}
-                  aria-pressed={tapeWindow === w.id}
-                  onClick={() => setTapeWindow(w.id)}
+          {/* Tier 1: Symbol + Clean Unboxed Session Stats + Quick Actions */}
+          <div className="tv-tape-head">
+            <div className="tv-tape-title-group">
+              <div className="tv-symbol-badge">
+                <label htmlFor="tape-sym-select" className="field-label" style={{ margin: 0, color: '#f0f3fa', fontSize: 13 }}>
+                  Băng nội phiên
+                </label>
+                <select
+                  id="tape-sym-select"
+                  className="tv-select-compact"
+                  value={tapeSym}
+                  onChange={(e) => setTapeSym(e.target.value)}
                 >
-                  {w.label}
-                </button>
-              ))}
+                  {availableSyms.map((sym) => (
+                    <option key={sym} value={sym}>
+                      {sym}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="tv-tape-meta-inline">
+                <span>
+                  Biến động:{' '}
+                  <strong
+                    className="mono"
+                    style={{
+                      color:
+                        tapeViewModel.summary.changePct == null
+                          ? '#d1d4dc'
+                          : tapeViewModel.summary.changePct >= 0
+                            ? '#4dd0c1'
+                            : '#ff8a80',
+                    }}
+                  >
+                    {tapeViewModel.summary.changePct != null
+                      ? `${tapeViewModel.summary.changePct >= 0 ? '+' : ''}${tapeViewModel.summary.changePct.toFixed(2)}%`
+                      : '—'}
+                  </strong>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  Cao / Thấp:{' '}
+                  <strong className="mono" style={{ color: '#d1d4dc' }}>
+                    {tapeViewModel.summary.sessionHighMid != null
+                      ? Math.round(tapeViewModel.summary.sessionHighMid).toLocaleString('en-US')
+                      : '—'}{' '}
+                    /{' '}
+                    {tapeViewModel.summary.sessionLowMid != null
+                      ? Math.round(tapeViewModel.summary.sessionLowMid).toLocaleString('en-US')
+                      : '—'}
+                  </strong>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  Spread TB:{' '}
+                  <strong className="mono" style={{ color: '#d1d4dc' }}>
+                    {tapeViewModel.summary.avgSpreadBps != null
+                      ? `${tapeViewModel.summary.avgSpreadBps.toFixed(1)} bps`
+                      : '—'}
+                  </strong>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className="mono">{tapeViewModel.summary.tickCount.toLocaleString('en-US')} tick</span>
+              </div>
             </div>
-
-            <button
-              type="button"
-              className={`tv-tool-btn ${showTrades ? 'active' : ''}`}
-              onClick={() => setShowTrades((v) => !v)}
-              aria-pressed={showTrades}
-            >
-              Khớp lệnh
-            </button>
-
-            <button
-              type="button"
-              className={`tv-tool-btn ${showAlertMarkers ? 'active' : ''}`}
-              onClick={() => setShowAlertMarkers((v) => !v)}
-              aria-pressed={showAlertMarkers}
-            >
-              Cảnh báo{alertMarkers.length > 0 ? ` (${alertMarkers.length})` : ''}
-            </button>
-
-            <button
-              type="button"
-              className={`tv-tool-btn ${showSpreadPane ? 'active' : ''}`}
-              onClick={() => setShowSpreadPane((v) => !v)}
-              aria-pressed={showSpreadPane}
-            >
-              Spread (bps)
-            </button>
-
-            {(tapeWindow !== 'ALL' || !showTrades || !showAlertMarkers || showSpreadPane) && (
-              <button
-                type="button"
-                className="tv-tool-btn"
-                onClick={() => {
-                  setTapeWindow('ALL');
-                  setShowTrades(true);
-                  setShowAlertMarkers(true);
-                  setShowSpreadPane(false);
-                }}
-                title="Đặt lại khung giờ và lớp hiển thị mặc định"
-              >
-                Đặt lại
-              </button>
-            )}
 
             <div className="tv-toolbar-right">
               {onJumpToPage && tapeSym && (
@@ -1219,46 +1599,142 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             </div>
           </div>
 
-          <div className="tv-hud-overlay" aria-live="polite">
-            <span className="tv-hud-sym">{tapeSym}</span>
-            <span className="tv-hud-time">
-              {activeHudRow ? `${fmtVnHms(activeHudRow.ts)} UTC+7` : '—'}
-            </span>
-            <span className="tv-hud-kv">
-              Mid:{' '}
-              <strong>
+          {/* Tier 2: Timeframe Filter & Layer Toggles */}
+          <div className="tv-tape-controls-bar">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              {liveOverlayEnabled && liveTapeRows.length > 0 && (
+                <div className="tv-seg-group" role="group" aria-label="Nguồn băng nội phiên">
+                  <button
+                    type="button"
+                    id="tape-src-live-btn"
+                    className={`tv-seg-btn ${tapeSourceMode === 'live' ? 'active' : ''}`}
+                    aria-pressed={tapeSourceMode === 'live'}
+                    onClick={() => setTapeSourceMode('live')}
+                  >
+                    Luồng Live (Server)
+                  </button>
+                  <button
+                    type="button"
+                    id="tape-src-hist-btn"
+                    className={`tv-seg-btn ${tapeSourceMode === 'historical' ? 'active' : ''}`}
+                    aria-pressed={tapeSourceMode === 'historical'}
+                    onClick={() => setTapeSourceMode('historical')}
+                  >
+                    Full phiên tĩnh
+                  </button>
+                </div>
+              )}
+              <div className="tv-seg-group" role="group" aria-label="Khung thời gian trong phiên">
+                {TAPE_WINDOWS.map((w) => (
+                  <button
+                    key={w.id}
+                    type="button"
+                    className={`tv-seg-btn ${tapeWindow === w.id ? 'active' : ''}`}
+                    aria-pressed={tapeWindow === w.id}
+                    onClick={() => setTapeWindow(w.id)}
+                  >
+                    {w.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className={`tv-tool-btn ${showRefLine ? 'active' : ''}`}
+                onClick={() => setShowRefLine((v) => !v)}
+                aria-pressed={showRefLine}
+              >
+                {tapeViewModel.summary.refPrice !== null ? 'Tham chiếu' : 'Mốc mở phiên'}
+              </button>
+              <button
+                type="button"
+                className={`tv-tool-btn ${showTrades ? 'active' : ''}`}
+                onClick={() => setShowTrades((v) => !v)}
+                aria-pressed={showTrades}
+              >
+                Giá khớp
+              </button>
+              <button
+                type="button"
+                className={`tv-tool-btn ${showAlertMarkers ? 'active' : ''}`}
+                onClick={() => setShowAlertMarkers((v) => !v)}
+                aria-pressed={showAlertMarkers}
+              >
+                Cảnh báo{alertMarkers.length > 0 ? ` (${alertMarkers.length})` : ''}
+              </button>
+              <button
+                type="button"
+                className={`tv-tool-btn ${showSpreadPane ? 'active' : ''}`}
+                onClick={() => setShowSpreadPane((v) => !v)}
+                aria-pressed={showSpreadPane}
+              >
+                Spread (bps)
+              </button>
+              {(tapeWindow !== 'ALL' || !showTrades || !showAlertMarkers || showSpreadPane || !showRefLine) && (
+                <button
+                  type="button"
+                  className="tv-tool-btn"
+                  onClick={() => {
+                    setTapeWindow('ALL');
+                    setShowRefLine(true);
+                    setShowTrades(true);
+                    setShowAlertMarkers(true);
+                    setShowSpreadPane(false);
+                  }}
+                  title="Đặt lại khung giờ và lớp hiển thị mặc định"
+                >
+                  Đặt lại
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Structured Telemetry Grid (Crosshair Responsive) */}
+          <div className="tv-tape-telemetry-grid" aria-live="polite">
+            <div className="tv-tape-cell">
+              <span className="tv-tape-cell-label">Thời điểm (UTC+7)</span>
+              <span className="tv-tape-cell-val" style={{ color: '#7dd3fc' }}>
+                {activeHudRow ? fmtVnHms(activeHudRow.ts) : '—'}
+              </span>
+            </div>
+            <div className="tv-tape-cell">
+              <span className="tv-tape-cell-label">Giá Mid</span>
+              <span className="tv-tape-cell-val">
                 {activeHudRow?.mid != null ? `${Math.round(activeHudRow.mid).toLocaleString('en-US')} đ` : '—'}
-              </strong>
-            </span>
-            <span className="tv-hud-kv">
-              Khớp:{' '}
-              <strong>
+              </span>
+            </div>
+            <div className="tv-tape-cell">
+              <span className="tv-tape-cell-label">Giá khớp gần nhất</span>
+              <span className="tv-tape-cell-val">
                 {activeHudRow?.last_price != null
                   ? `${Math.round(activeHudRow.last_price).toLocaleString('en-US')} đ`
                   : '—'}
-              </strong>
-            </span>
-            <span className="tv-hud-kv">
-              Depth Bid:{' '}
-              <strong style={{ color: '#4dd0c1' }}>
-                {activeHudRow?.depth_bid_vnd != null ? fmtVnd(activeHudRow.depth_bid_vnd) : '—'}
-              </strong>
-            </span>
-            <span className="tv-hud-kv">
-              Depth Ask:{' '}
-              <strong style={{ color: '#ff7b78' }}>
-                {activeHudRow?.depth_ask_vnd != null ? fmtVnd(activeHudRow.depth_ask_vnd) : '—'}
-              </strong>
-            </span>
-            <span className="tv-hud-kv">
-              Spread:{' '}
-              <strong>
+              </span>
+            </div>
+            <div className="tv-tape-cell">
+              <span className="tv-tape-cell-label">Spread</span>
+              <span className="tv-tape-cell-val" style={{ color: '#fbbf24' }}>
                 {activeHudRow?.spread_bps != null ? `${fmtNum(activeHudRow.spread_bps, 2)} bps` : '—'}
-              </strong>
-            </span>
-            <span className="tv-hud-kv">
-              OBI:{' '}
-              <strong
+              </span>
+            </div>
+            <div className="tv-tape-cell">
+              <span className="tv-tape-cell-label">Bid 3 mức (+)</span>
+              <span className="tv-tape-cell-val" style={{ color: '#4dd0c1' }}>
+                {activeHudRow?.depth_bid_vnd != null ? `${fmtVnd(activeHudRow.depth_bid_vnd)} đ` : '—'}
+              </span>
+            </div>
+            <div className="tv-tape-cell">
+              <span className="tv-tape-cell-label">Ask 3 mức (−)</span>
+              <span className="tv-tape-cell-val" style={{ color: '#ff7b78' }}>
+                {activeHudRow?.depth_ask_vnd != null ? `${fmtVnd(activeHudRow.depth_ask_vnd)} đ` : '—'}
+              </span>
+            </div>
+            <div className="tv-tape-cell">
+              <span className="tv-tape-cell-label">Cân bằng OBI</span>
+              <span
+                className="tv-tape-cell-val"
                 style={{
                   color:
                     activeHudRow?.obi == null
@@ -1268,20 +1744,22 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                         : '#ff7b78',
                 }}
               >
-                {activeHudRow?.obi != null ? fmtNum(activeHudRow.obi, 2) : '—'}
-              </strong>
-            </span>
+                {activeHudRow?.obi != null
+                  ? `${activeHudRow.obi >= 0 ? '+' : ''}${fmtNum(activeHudRow.obi, 2)}`
+                  : '—'}
+              </span>
+            </div>
           </div>
 
           <div className="tv-chart-canvas">
-            {tapeLoading ? (
+            {tapeLoading && !usingLiveTape ? (
               <div className="small-caption" style={{ padding: 12 }}>
                 Đang tải băng giao dịch nội phiên của {tapeSym}…
               </div>
             ) : tapeData.length > 0 ? (
               <PlotlyChart
                 data={tapeData}
-                height={tapeExpanded ? Math.max(480, window.innerHeight - 170) : showSpreadPane ? 480 : 420}
+                height={tapeExpanded ? Math.max(500, window.innerHeight - 210) : showSpreadPane ? 500 : 440}
                 crosshair
                 onHoverX={setHoveredVnIso}
                 onClickPoint={(pt) => {
@@ -1292,22 +1770,53 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                 layout={
                   showSpreadPane
                     ? {
-                        xaxis: { title: 'Giờ (UTC+7)', anchor: 'y3' },
-                        yaxis: { side: 'right', domain: [0.56, 1.0], title: 'Mid & giá khớp (đ)' },
-                        yaxis2: { side: 'right', domain: [0.29, 0.49], title: 'Spread (bps)' },
-                        yaxis3: { side: 'right', domain: [0.0, 0.22], title: 'Độ sâu (VND)' },
-                        legend: { orientation: 'h', yanchor: 'top', y: 1.04, x: 0 },
-                        margin: { l: 24, r: 72, t: 32, b: 42 },
+                        xaxis: { title: 'Giờ giao dịch (UTC+7 · vùng mờ = nghỉ trưa 11:30–13:00)', anchor: 'y3' },
+                        yaxis: {
+                          side: 'right',
+                          domain: [0.56, 1.0],
+                          title: { text: 'Giá (đ)', font: { size: 11, color: '#94a3b8' }, standoff: 6 },
+                        },
+                        yaxis2: {
+                          side: 'right',
+                          domain: [0.30, 0.49],
+                          title: { text: 'Spread (bps)', font: { size: 11, color: '#94a3b8' }, standoff: 6 },
+                          rangemode: 'tozero',
+                        },
+                        yaxis3: {
+                          side: 'right',
+                          domain: [0.0, 0.23],
+                          title: { text: 'Bid/Ask (tỷ đ)', font: { size: 11, color: '#94a3b8' }, standoff: 6 },
+                          range: [-tapeViewModel.depthAbsRangeB, tapeViewModel.depthAbsRangeB],
+                          zeroline: true,
+                          zerolinecolor: '#475569',
+                          zerolinewidth: 1.2,
+                        },
+                        shapes: tapeViewModel.lunchBreakShapes,
+                        legend: { orientation: 'h', yanchor: 'bottom', y: 1.03, x: 0 },
+                        margin: { l: 18, r: 86, t: 44, b: 44 },
                       }
                     : {
-                        xaxis: { title: 'Giờ (UTC+7)', anchor: 'y2' },
-                        yaxis: { side: 'right', domain: [0.42, 1.0], title: 'Mid & giá khớp (đ)' },
-                        yaxis2: { side: 'right', domain: [0.0, 0.34], title: 'Độ sâu (VND)' },
-                        legend: { orientation: 'h', yanchor: 'top', y: 1.04, x: 0 },
-                        margin: { l: 24, r: 72, t: 32, b: 42 },
+                        xaxis: { title: 'Giờ giao dịch (UTC+7 · vùng mờ = nghỉ trưa 11:30–13:00)', anchor: 'y2' },
+                        yaxis: {
+                          side: 'right',
+                          domain: [0.40, 1.0],
+                          title: { text: 'Giá (đ)', font: { size: 11, color: '#94a3b8' }, standoff: 6 },
+                        },
+                        yaxis2: {
+                          side: 'right',
+                          domain: [0.0, 0.33],
+                          title: { text: 'Bid/Ask (tỷ đ)', font: { size: 11, color: '#94a3b8' }, standoff: 6 },
+                          range: [-tapeViewModel.depthAbsRangeB, tapeViewModel.depthAbsRangeB],
+                          zeroline: true,
+                          zerolinecolor: '#475569',
+                          zerolinewidth: 1.2,
+                        },
+                        shapes: tapeViewModel.lunchBreakShapes,
+                        legend: { orientation: 'h', yanchor: 'bottom', y: 1.03, x: 0 },
+                        margin: { l: 18, r: 86, t: 44, b: 44 },
                       }
                 }
-                alt={`Băng giao dịch nội phiên của ${tapeSym}: mid, giá khớp, cảnh báo và độ sâu hai phía.`}
+                alt={`Băng giao dịch nội phiên thiết kế lại của ${tapeSym}: Mid, giá tham chiếu, giá khớp, cảnh báo và độ sâu Bid dương / Ask âm đối xứng.`}
               />
             ) : (
               <div className="callout info" style={{ margin: 12 }}>
@@ -1323,7 +1832,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           symbol={tapeSym}
           rows={filteredTapeRows}
           focusRow={activeHudRow}
-          loading={tapeLoading}
+          loading={tapeLoading && !usingLiveTape}
           windowLabel={TAPE_WINDOWS.find((w) => w.id === tapeWindow)?.label}
         />
       )}

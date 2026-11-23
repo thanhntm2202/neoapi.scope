@@ -54,10 +54,11 @@ export const PlotlyChart: React.FC<PlotlyChartProps> = ({
       : {};
 
     const hasTitle = Boolean(title);
+    const hasCustomMargin = Boolean(layout.margin);
     const mergedLayout: Record<string, any> = {
       template: 'plotly_dark',
       height,
-      margin: { l: 54, r: 24, t: hasTitle ? 70 : 28, b: 42 },
+      margin: { l: 56, r: 28, t: hasTitle ? 76 : 34, b: 44 },
       paper_bgcolor: 'rgba(0,0,0,0)',
       plot_bgcolor: 'rgba(0,0,0,0)',
       font: {
@@ -72,36 +73,47 @@ export const PlotlyChart: React.FC<PlotlyChartProps> = ({
             x: 0.01,
             y: 0.97,
             yanchor: 'top',
+            pad: { b: 6 },
           }
         : undefined,
       legend: {
         orientation: 'h',
         yanchor: 'bottom',
-        y: 1.01,
+        y: hasTitle ? 1.02 : 1.01,
         x: 0,
-        font: { size: 11, color: C_TEXT },
-        bgcolor: 'rgba(19,23,34,0.68)',
+        font: { size: 11, color: '#b8beca' },
+        bgcolor: 'rgba(19,23,34,0.72)',
+        bordercolor: 'rgba(42,46,57,0.45)',
+        borderwidth: 0,
       },
       hoverlabel: {
-        font: { size: 12, color: '#f0f3fa', family: "'JetBrains Mono', monospace" },
-        bgcolor: '#1e222d',
-        bordercolor: '#363a45',
+        font: { size: 11.5, color: '#f0f3fa', family: "'JetBrains Mono', monospace" },
+        bgcolor: '#181c27',
+        bordercolor: '#3b4254',
       },
       ...(crosshair ? { hovermode: 'x' as const } : {}),
       ...layout,
+      ...(hasTitle && !hasCustomMargin && layout.legend?.y && layout.legend.y > 1.08
+        ? { margin: { l: 56, r: 28, t: 84, b: 44 } }
+        : {}),
       xaxis: {
-        gridcolor: C_GRID,
+        gridcolor: 'rgba(42, 46, 57, 0.72)',
         zerolinecolor: C_GRID,
         linecolor: '#2a2e39',
-        tickfont: { family: "'JetBrains Mono', monospace", size: 11, color: '#787b86' },
+        automargin: true,
+        tickfont: { family: "'JetBrains Mono', monospace", size: 10.5, color: '#8a8f9e' },
+        title: layout.xaxis?.title
+          ? { text: layout.xaxis.title, font: { size: 11.5, color: '#9aa0ae' }, standoff: 8 }
+          : undefined,
         ...spikeOpts,
         ...(layout.xaxis || {}),
       },
       yaxis: {
-        gridcolor: C_GRID,
+        gridcolor: 'rgba(42, 46, 57, 0.72)',
         zerolinecolor: C_GRID,
         linecolor: '#2a2e39',
-        tickfont: { family: "'JetBrains Mono', monospace", size: 11, color: '#787b86' },
+        automargin: true,
+        tickfont: { family: "'JetBrains Mono', monospace", size: 10.5, color: '#8a8f9e' },
         ...spikeOpts,
         ...(layout.yaxis || {}),
       },
@@ -112,7 +124,8 @@ export const PlotlyChart: React.FC<PlotlyChartProps> = ({
         gridcolor: C_GRID,
         zerolinecolor: C_GRID,
         linecolor: '#2a2e39',
-        tickfont: { family: "'JetBrains Mono', monospace", size: 11, color: '#787b86' },
+        automargin: true,
+        tickfont: { family: "'JetBrains Mono', monospace", size: 10.5, color: '#8a8f9e' },
         ...spikeOpts,
         ...layout.yaxis2,
       };
@@ -123,7 +136,8 @@ export const PlotlyChart: React.FC<PlotlyChartProps> = ({
         gridcolor: C_GRID,
         zerolinecolor: C_GRID,
         linecolor: '#2a2e39',
-        tickfont: { family: "'JetBrains Mono', monospace", size: 11, color: '#787b86' },
+        automargin: true,
+        tickfont: { family: "'JetBrains Mono', monospace", size: 10.5, color: '#8a8f9e' },
         ...layout.yaxis3,
       };
     }
