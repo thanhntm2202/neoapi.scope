@@ -10,6 +10,8 @@ import {
   C_BAD,
   C_GOOD,
   C_LARGE,
+  C_MUTED,
+  C_TEXT,
   C_THIN,
   downloadCsv,
   fmtAlertType,
@@ -20,6 +22,7 @@ import {
   fmtVnHms,
   toVnIsoLocal,
 } from '../lib/format';
+import { summarizeForeignFlow } from '../lib/foreignFlow';
 import {
   filterTapeWindow,
   SortDir,
@@ -36,6 +39,7 @@ interface OverviewPageProps {
   symbols: string[];
   summary: any;
   provider: string;
+  liveStatus?: any;
   preferredTapeSym?: string | null;
   onConsumePreferredTapeSym?: () => void;
   onInspectAlert?: (alertRow: { session_date: string; symbol: string; ts_ms: number; type?: string }) => void;
@@ -78,6 +82,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   symbols,
   summary,
   provider,
+  liveStatus,
   preferredTapeSym,
   onConsumePreferredTapeSym,
   onInspectAlert,
@@ -294,6 +299,21 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
     }
     return filteredTapeRows.length ? filteredTapeRows[filteredTapeRows.length - 1] : null;
   }, [hoveredVnIso, tapeByVnIso, filteredTapeRows]);
+
+  const foreignTracker = useMemo(() => {
+    const summary = summarizeForeignFlow(filteredTapeRows, provider);
+    const roomConfirmed = summary.roomSeries.length > 0 || (
+      provider === 'SSI' &&
+      Number(liveStatus?.foreign_room_audit?.room_records_with_fields || 0) > 0
+    );
+    return {
+      ...summary,
+      providerSsi: provider === 'SSI',
+      providerSupportsConfirmedFlow: provider !== 'SSI' && summary.flowSeries.length > 0,
+      roomConfirmed,
+      roomRecordsInCapture: Number(liveStatus?.foreign_room_audit?.room_records_with_fields || 0),
+    };
+  }, [filteredTapeRows, provider, liveStatus]);
 
   // Match session alerts for the active symbol & visible tape window onto the Mid price line
   const alertMarkers = useMemo(() => {
@@ -727,6 +747,210 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           )}
         </div>
       </div>
+
+      <>
+        <SectionHeading
+          title="Foreign Flow & Room Tracker"
+          note="Room được xác nhận theo room topic; foreign buy/sell chỉ kích hoạt khi source xác nhận counter semantics."
+        />
+        <div className="grid-2-weighted" style={{ marginTop: 14 }}>
+          <div className="card-panel" style={{ margin: 0 }}>
+            <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(5, minmax(0, 1fr))' }}>
+              <div className="kpi-card">
+                <div className="kpi-label">Room còn lại</div>
+                <div className="kpi-value" style={{ color: C_LARGE }}>
+                  {foreignTracker.latestRemain != null ? fmtVnd(foreignTracker.latestRemain) : '—'}
+                </div>
+                <div className="kpi-sub">foreignRemain</div>
+              </div>
+              <div className="kpi-card">
+                <div className="kpi-label">Room tổng</div>
+                <div className="kpi-value" style={{ color: C_LARGE }}>
+                  {foreignTracker.latestRoom != null ? fmtVnd(foreignTracker.latestRoom) : '—'}
+                </div>
+                <div className="kpi-sub">foreignRoom</div>
+              </div>
+              <div className="kpi-card">
+                <div className="kpi-label">Room còn lại</div>
+                <div className="kpi-value" style={{
+                  color: foreignTracker.riskBand === 'CRITICAL' ? C_BAD
+                    : foreignTracker.riskBand === 'LOW' || foreignTracker.riskBand === 'WATCH' ? '#f4b942'
+                    : C_GOOD,
+                }}>
+                  {foreignTracker.remainPct != null ? `${foreignTracker.remainPct.toFixed(2)}%` : '—'}
+                </div>
+                <div className="kpi-sub">remain / total</div>
+              </div>
+              <div className="kpi-card">
+                <div className="kpi-label">Đã sử dụng</div>
+                <div className="kpi-value" style={{ color: C_TEXT }}>
+                  {foreignTracker.consumedPct != null ? `${foreignTracker.consumedPct.toFixed(2)}%` : '—'}
+                </div>
+                <div className="kpi-sub">tỷ lệ room tiêu thụ</div>
+              </div>
+              <div className="kpi-card">
+                <div className="kpi-label">Cảnh báo room</div>
+                <div className="kpi-value" style={{
+                  color: foreignTracker.riskBand === 'CRITICAL' ? C_BAD
+                    : foreignTracker.riskBand === 'LOW' || foreignTracker.riskBand === 'WATCH' ? '#f4b942'
+                    : foreignTracker.riskBand === 'SUFFICIENT' ? C_GOOD : C_TEXT,
+                }}>
+                  {foreignTracker.riskBand === 'NO_DATA' ? 'NO DATA'
+                    : foreignTracker.riskBand === 'CRITICAL' ? 'CRITICAL <5%'
+                    : foreignTracker.riskBand === 'LOW' ? 'LOW <10%'
+                    : foreignTracker.riskBand === 'WATCH' ? 'WATCH <20%' : 'SUFFICIENT'}
+                </div>
+                <div className="kpi-sub">Ngưỡng quản trị</div>
+              </div>
+            </div>
+
+            {foreignTracker.roomSeries.length > 0 ? (
+              <PlotlyChart
+                data={[
+                  {
+                    type: 'scatter', mode: 'lines+markers', name: 'Room còn lại',
+                    x: foreignTracker.roomSeries.map((r) => toVnIsoLocal(r.ts)),
+                    y: foreignTracker.roomSeries.map((r) => r.remain),
+                    line: { color: C_LARGE, width: 2 }, marker: { size: 4, color: C_LARGE },
+                    hovertemplate: 'Room còn lại: %{y:,.0f}<extra></extra>',
+                  },
+                  {
+                    type: 'scatter', mode: 'lines', name: 'Room tổng',
+                    x: foreignTracker.roomSeries.map((r) => toVnIsoLocal(r.ts)),
+                    y: foreignTracker.roomSeries.map((r) => r.total),
+                    line: { color: C_MUTED, width: 1, dash: 'dash' },
+                    hovertemplate: 'Room tổng: %{y:,.0f}<extra></extra>',
+                  },
+                  {
+                    type: 'scatter', mode: 'lines', name: 'Tỷ lệ còn lại %',
+                    x: foreignTracker.roomSeries.map((r) => toVnIsoLocal(r.ts)),
+                    y: foreignTracker.roomSeries.map((r) => r.remainPct),
+                    yaxis: 'y2', line: { color: C_GOOD, width: 2 },
+                    hovertemplate: 'Còn lại: %{y:.2f}%<extra></extra>',
+                  },
+                ]}
+                height={280}
+                layout={{
+                  xaxis: { title: 'Giờ (UTC+7)' },
+                  yaxis: { title: 'Room (đơn vị nguồn)', tickformat: ',.0f' },
+                  yaxis2: { title: '% còn lại', overlaying: 'y', side: 'right', range: [0, 100], gridcolor: 'rgba(0,0,0,0)' },
+                  margin: { l: 64, r: 58, t: 28, b: 44 },
+                  legend: { orientation: 'h', y: 1.12 },
+                  shapes: [
+                    { type: 'line', xref: 'paper', x0: 0, x1: 1, yref: 'y2', y0: 20, y1: 20, line: { color: '#f4b942', width: 1, dash: 'dot' } },
+                    { type: 'line', xref: 'paper', x0: 0, x1: 1, yref: 'y2', y0: 10, y1: 10, line: { color: C_BAD, width: 1, dash: 'dot' } },
+                    { type: 'line', xref: 'paper', x0: 0, x1: 1, yref: 'y2', y0: 5, y1: 5, line: { color: C_BAD, width: 1, dash: 'dash' } },
+                  ],
+                }}
+                alt={`Room foreign flow của ${tapeSym} theo thời gian, gồm remain, total và phần trăm còn lại.`}
+              />
+            ) : (
+              <div className="callout info" style={{ marginTop: 12 }}>
+                Chưa có chuỗi room hợp lệ trong cửa sổ đang xem.
+              </div>
+            )}
+
+            {foreignTracker.roomConfirmed ? (
+              <div className="callout info" style={{ marginTop: 12 }}>
+                <strong>{provider} room đã xác nhận:</strong> {tapeSym} có dữ liệu <code>foreignRemain/foreignRoom</code>. Đây là room hiện có, không phải cổ phiếu ngoại mua/bán ròng.
+              </div>
+            ) : (
+              <div className="callout info" style={{ marginTop: 12 }}>
+                <strong>Trạng thái provenance:</strong> phiên hiện chưa ghi nhận room hợp lệ cho mã đang chọn. Không suy diễn room từ dữ liệu khác.
+              </div>
+            )}
+          </div>
+
+          <div className="card-panel" style={{ margin: 0 }}>
+            <SectionHeading title="Dòng tiền ngoại ròng" />
+            {foreignTracker.providerSupportsConfirmedFlow ? (
+              <>
+                <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
+                  <div className="kpi-card">
+                    <div className="kpi-label">Net flow cửa sổ</div>
+                    <div className="kpi-value" style={{ color: foreignTracker.netFlowWindow >= 0 ? C_GOOD : C_BAD }}>
+                      {fmtVnd(foreignTracker.netFlowWindow)}
+                    </div>
+                    <div className="kpi-sub">buy − sell đã xác nhận</div>
+                  </div>
+                  <div className="kpi-card">
+                    <div className="kpi-label">Nhịp ròng dương</div>
+                    <div className="kpi-value" style={{ color: C_GOOD }}>{foreignTracker.buyFlowCount}</div>
+                    <div className="kpi-sub">net flow &gt; 0</div>
+                  </div>
+                  <div className="kpi-card">
+                    <div className="kpi-label">Nhịp ròng âm</div>
+                    <div className="kpi-value" style={{ color: C_BAD }}>{foreignTracker.sellFlowCount}</div>
+                    <div className="kpi-sub">net flow &lt; 0</div>
+                  </div>
+                </div>
+                {foreignTracker.flowSeries.length > 0 ? (
+                  <PlotlyChart
+                    data={[{
+                      type: 'bar', name: 'Foreign net flow',
+                      x: foreignTracker.flowSeries.map((r) => toVnIsoLocal(r.ts)),
+                      y: foreignTracker.flowSeries.map((r) => r.net),
+                      marker: { color: foreignTracker.flowSeries.map((r) => r.net >= 0 ? C_GOOD : C_BAD) },
+                      hovertemplate: 'Net flow: %{y:,.0f}<extra></extra>',
+                    }]}
+                    height={280}
+                    layout={{ xaxis: { title: 'Giờ (UTC+7)' }, yaxis: { title: 'Giá trị ròng (đ)' }, margin: { l: 64, r: 24, t: 28, b: 44 } }}
+                    alt="Dòng tiền ngoại ròng theo thời gian cho source đã xác nhận semantics."
+                  />
+                ) : null}
+              </>
+            ) : foreignTracker.providerSsi ? (
+              <div className="callout warning">
+                <strong>Foreign flow đã khóa cho SSI:</strong> hợp đồng hiện không xác nhận xem các field foreign buy/sell là per-event hay session-cumulative. NeoScope không tính net flow, không tạo FOREIGN_BURST và không ánh xạ room thành dòng tiền.
+              </div>
+            ) : (
+              <div className="callout info">Nguồn hiện chưa cung cấp foreign buy/sell đủ để tính net flow.</div>
+            )}
+          </div>
+        </div>
+
+        <div className="card-panel" style={{ marginTop: 14 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+            <SectionHeading title="Room theo watchlist" note="Snapshot gần nhất; tỷ lệ room được tính remain / room total khi cả hai hợp lệ." />
+            <button
+              type="button"
+              className="btn"
+              onClick={() => downloadCsv(
+                `foreign-room-${session}-${tapeSym}.csv`,
+                ['symbol', 'foreignRemain', 'foreignRoom', 'remainPct', 'foreignNetVal', 'providerStatus'],
+                (sessionData?.watchlist || []).map((r: any) => [
+                  r.symbol,
+                  r.foreignRemain ?? '',
+                  r.foreignRoom ?? '',
+                  r.foreignRemainPct != null ? r.foreignRemainPct.toFixed(4) : '',
+                  provider === 'SSI' ? '' : (r.foreignNetVal ?? ''),
+                  provider === 'SSI' ? 'ROOM_ONLY;FLOW_LOCKED' : 'CONFIRMED_OR_NOT_PROVIDED',
+                ]),
+              )}
+            >Tải CSV tracker</button>
+          </div>
+          <div className="table-wrap">
+            <table className="neo-table">
+              <thead><tr><th>Mã</th><th className="num">Remain</th><th className="num">Room</th><th className="num">Remain %</th><th className="num">Foreign net</th><th>Trạng thái</th></tr></thead>
+              <tbody>
+                {(sessionData?.watchlist || []).map((r: any) => (
+                  <tr key={r.symbol} className={r.symbol === tapeSym ? 'active-tape-row' : undefined}>
+                    <td className="mono">{r.symbol}</td>
+                    <td className="num">{r.foreignRemain != null ? fmtVnd(r.foreignRemain) : '—'}</td>
+                    <td className="num">{r.foreignRoom != null ? fmtVnd(r.foreignRoom) : '—'}</td>
+                    <td className="num">{r.foreignRemainPct != null ? `${r.foreignRemainPct.toFixed(2)}%` : '—'}</td>
+                    <td className="num">{provider === 'SSI' ? '— (LOCKED)' : r.foreignNetVal != null ? fmtVnd(r.foreignNetVal) : '—'}</td>
+                    <td>{provider === 'SSI' ? 'Room / flow chưa xác nhận' : r.foreignRemainPct != null ? 'Room hợp lệ' : 'Chưa cung cấp'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="small-caption" style={{ marginBottom: 0 }}>
+            <strong>Provenance:</strong> room = `foreignRemain/foreignRoom`; buy/sell flow = counter cumulative chỉ bật cho nguồn đã xác nhận. Báo cáo không coi room như proxy cho dòng tiền mua/bán.
+          </div>
+        </div>
+      </>
 
       <WatchlistHeatmap
         symbols={symbols}

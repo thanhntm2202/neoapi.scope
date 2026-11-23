@@ -1,0 +1,421 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { Download, Layers } from 'lucide-react';
+import { PlotlyChart } from './PlotlyChart';
+import { C_BAD, C_GOOD, C_MUTED, C_TEXT, downloadCsv, fmtNum } from '../lib/format';
+
+interface PriceTierHeatmapPanelProps {
+  dataset: string;
+  session: string;
+  symbols: string[];
+  preferredSymbol?: string;
+}
+
+type TierMetricMode = 'total' | 'net' | 'trade';
+
+export const PriceTierHeatmapPanel: React.FC<PriceTierHeatmapPanelProps> = ({
+  dataset,
+  session,
+  symbols,
+  preferredSymbol,
+}) => {
+  const [sym, setSym] = useState<string>(preferredSymbol || symbols[0] || '');
+  const [bins, setBins] = useState<number>(16);
+  const [metric, setMetric] = useState<TierMetricMode>('total');
+  const [data, setData] = useState<any>(null);
+  const [loading, setLoading] = useState<boolean>(false);
+  const [err, setErr] = useState<string>('');
+
+  useEffect(() => {
+    if (preferredSymbol && symbols.includes(preferredSymbol)) {
+      setSym(preferredSymbol);
+    }
+  }, [preferredSymbol, symbols]);
+
+  useEffect(() => {
+    if (symbols.length && (!sym || !symbols.includes(sym))) {
+      setSym(symbols[0]);
+    }
+  }, [symbols, sym]);
+
+  useEffect(() => {
+    if (!session || !sym) {
+      setData(null);
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    setErr('');
+    const params = new URLSearchParams({
+      session,
+      symbol: sym,
+      bins: String(bins),
+    });
+    if (dataset) params.set('dataset', dataset);
+    fetch(`/api/liquidity/price-tiers?${params.toString()}`)
+      .then(async (r) => {
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || 'Không tải được bản đồ nhiệt khoảng giá');
+        return d;
+      })
+      .then((d) => {
+        if (!cancelled) setData(d);
+      })
+      .catch((e) => {
+        if (!cancelled) setErr(e?.message || 'Lỗi tải dữ liệu');
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [dataset, session, sym, bins]);
+
+  const heatmapPlot = useMemo(() => {
+    if (!data || !data.xSlots?.length || !data.yTierLabels?.length) return [];
+    const zMatrix =
+      metric === 'total'
+        ? data.zTotalQty
+        : metric === 'net'
+          ? data.zNetBidAskQty
+          : data.zTradeQty;
+
+    const colorscale =
+      metric === 'total'
+        ? [
+            [0, '#161b26'],
+            [0.25, '#1e3a8a'],
+            [0.55, '#29b6f6'],
+            [0.8, '#26a69a'],
+            [1, '#fbbf24'],
+          ]
+        : metric === 'net'
+          ? [
+              [0, '#ef5350'],
+              [0.35, '#991b1b'],
+              [0.5, '#1e2433'],
+              [0.65, '#115e59'],
+              [1, '#26a69a'],
+            ]
+          : [
+              [0, '#161b26'],
+              [0.35, '#1d4ed8'],
+              [0.7, '#29b6f6'],
+              [1, '#f59e0b'],
+            ];
+
+    let zmin: number | undefined = undefined;
+    let zmax: number | undefined = undefined;
+    if (metric === 'net') {
+      let maxAbs = 0;
+      for (const row of zMatrix as (number | null)[][]) {
+        for (const v of row) {
+          if (typeof v === 'number' && Math.abs(v) > maxAbs) maxAbs = Math.abs(v);
+        }
+      }
+      if (maxAbs > 0) {
+        zmin = -maxAbs;
+        zmax = maxAbs;
+      }
+    }
+
+    const metricLabel =
+      metric === 'total'
+        ? 'Tổng KL chờ (Bid+Ask)'
+        : metric === 'net'
+          ? 'Chênh lệch ròng (Bid−Ask)'
+          : 'KL khớp (CP)';
+
+    return [
+      {
+        type: 'heatmap',
+        x: data.xSlots,
+        y: data.yTierLabels,
+        z: zMatrix,
+        zmin,
+        zmax,
+        colorscale,
+        xgap: 1.5,
+        ygap: 1.5,
+        hoverongaps: false,
+        hovertemplate: `Khoảng giá %{y}<br>Khung %{x} UTC+7<br>${metricLabel}: %{z:,.0f} CP<extra></extra>`,
+        colorbar: {
+          title: { text: 'CP', font: { size: 11, color: C_MUTED } },
+          tickfont: { size: 10, color: C_MUTED },
+          thickness: 12,
+        },
+      },
+    ];
+  }, [data, metric]);
+
+  const profilePlot = useMemo(() => {
+    const tiers: any[] = data?.tiers || [];
+    if (!tiers.length) return [];
+    return [
+      {
+        type: 'bar',
+        orientation: 'h',
+        name: 'Chờ mua (Bid · Hỗ trợ)',
+        y: tiers.map((t) => t.label),
+        x: tiers.map((t) => Math.round(t.avgBidQty)),
+        marker: { color: C_GOOD, opacity: 0.85 },
+        hovertemplate: '%{y}<br>Bid TB: %{x:,.0f} CP<extra></extra>',
+      },
+      {
+        type: 'bar',
+        orientation: 'h',
+        name: 'Chờ bán (Ask · Kháng cự)',
+        y: tiers.map((t) => t.label),
+        x: tiers.map((t) => -Math.round(t.avgAskQty)),
+        marker: { color: C_BAD, opacity: 0.85 },
+        hovertemplate: '%{y}<br>Ask TB: %{customdata:,.0f} CP<extra></extra>',
+        customdata: tiers.map((t) => Math.round(t.avgAskQty)),
+      },
+    ];
+  }, [data]);
+
+  const heatmapShapes = useMemo(() => {
+    if (!data?.supportZone && !data?.resistanceZone) return [];
+    const shapes: any[] = [];
+    if (data.supportZone) {
+      shapes.push({
+        type: 'line',
+        xref: 'paper',
+        yref: 'y',
+        x0: 0,
+        x1: 1,
+        y0: data.supportZone.label,
+        y1: data.supportZone.label,
+        line: { color: '#26a69a', width: 1.6, dash: 'dot' },
+      });
+    }
+    if (data.resistanceZone) {
+      shapes.push({
+        type: 'line',
+        xref: 'paper',
+        yref: 'y',
+        x0: 0,
+        x1: 1,
+        y0: data.resistanceZone.label,
+        y1: data.resistanceZone.label,
+        line: { color: '#ef5350', width: 1.6, dash: 'dot' },
+      });
+    }
+    return shapes;
+  }, [data]);
+
+  return (
+    <div className="card-panel" id="price-tier-heatmap-card" style={{ marginTop: 18 }}>
+      <div className="probe-header-row" style={{ marginBottom: 10 }}>
+        <div>
+          <h3 className="sec-title" style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+            <Layers size={15} color="#29b6f6" />
+            Bản đồ nhiệt mật độ thanh khoản theo Khoảng giá (Price Tiers) &amp; Khối lượng
+          </h3>
+          <div className="sec-note" style={{ margin: '2px 0 0 0' }}>
+            Phân bố độ sâu sổ lệnh 3 mức và khối lượng khớp theo từng vùng giá trong phiên — nhận diện nhanh vùng Hỗ trợ (tường Bid) và Kháng cự (tường Ask) vi cấu trúc.
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <div>
+            <label className="field-label" htmlFor="pt-sym-select">
+              Mã cổ phiếu
+            </label>
+            <select
+              id="pt-sym-select"
+              className="select-input"
+              value={sym}
+              onChange={(e) => setSym(e.target.value)}
+              style={{ minWidth: 96 }}
+            >
+              {symbols.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <span className="field-label">Số khoảng giá</span>
+            <div className="tv-seg-group" role="group" aria-label="Số khoảng giá bản đồ nhiệt">
+              {[12, 16, 20].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  className={`tv-seg-btn ${bins === n ? 'active' : ''}`}
+                  aria-pressed={bins === n}
+                  onClick={() => setBins(n)}
+                >
+                  {n} mức
+                </button>
+              ))}
+            </div>
+          </div>
+          <div>
+            <span className="field-label">Lớp dữ liệu</span>
+            <div className="tv-seg-group" role="group" aria-label="Chế độ mật độ khoảng giá">
+              <button
+                type="button"
+                className={`tv-seg-btn ${metric === 'total' ? 'active' : ''}`}
+                aria-pressed={metric === 'total'}
+                onClick={() => setMetric('total')}
+              >
+                Tổng sổ (Bid+Ask)
+              </button>
+              <button
+                type="button"
+                className={`tv-seg-btn ${metric === 'net' ? 'active' : ''}`}
+                aria-pressed={metric === 'net'}
+                onClick={() => setMetric('net')}
+              >
+                Hỗ trợ / Kháng cự (Bid−Ask)
+              </button>
+              <button
+                type="button"
+                className={`tv-seg-btn ${metric === 'trade' ? 'active' : ''}`}
+                aria-pressed={metric === 'trade'}
+                onClick={() => setMetric('trade')}
+              >
+                KL khớp
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {loading && <div className="skeleton-bar" aria-label="Đang tính bản đồ nhiệt khoảng giá" />}
+      {err && <div className="callout warning">{err}</div>}
+
+      {!loading && !err && data && data.snapCount === 0 && (
+        <div className="callout info">
+          Chưa có dữ liệu sổ lệnh cho mã {sym} trong phiên {session}.
+        </div>
+      )}
+
+      {!loading && !err && data && data.snapCount > 0 && (
+        <>
+          <div className="metric-grid" style={{ marginBottom: 12 }}>
+            <div className="metric-card">
+              <div className="m-label">Hỗ trợ vi cấu trúc (Tường Bid mạnh nhất)</div>
+              <div className="m-val" style={{ color: '#26a69a', fontSize: 17 }}>
+                {data.supportZone ? `${data.supportZone.label} đ` : '—'}
+              </div>
+              <div className="m-delta">
+                {data.supportZone
+                  ? `Bid TB ${Math.round(data.supportZone.avgBidQty).toLocaleString('en-US')} CP · Độ phủ ${data.supportZone.densityScore.toFixed(0)}/100`
+                  : 'Chưa xác định'}
+              </div>
+            </div>
+            <div className="metric-card">
+              <div className="m-label">POC · Vùng thanh khoản tập trung nhất</div>
+              <div className="m-val" style={{ color: '#29b6f6', fontSize: 17 }}>
+                {data.pocTier ? `${data.pocTier.label} đ` : '—'}
+              </div>
+              <div className="m-delta">
+                {data.pocTier
+                  ? `Sổ TB ${Math.round(data.pocTier.avgTotalQty).toLocaleString('en-US')} CP · Khớp ${Math.round(data.pocTier.tradeQty).toLocaleString('en-US')} CP`
+                  : 'Chưa xác định'}
+              </div>
+            </div>
+            <div className="metric-card">
+              <div className="m-label">Kháng cự vi cấu trúc (Tường Ask mạnh nhất)</div>
+              <div className="m-val" style={{ color: '#ef5350', fontSize: 17 }}>
+                {data.resistanceZone ? `${data.resistanceZone.label} đ` : '—'}
+              </div>
+              <div className="m-delta">
+                {data.resistanceZone
+                  ? `Ask TB ${Math.round(data.resistanceZone.avgAskQty).toLocaleString('en-US')} CP · Độ phủ ${data.resistanceZone.densityScore.toFixed(0)}/100`
+                  : 'Chưa xác định'}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid-2-weighted" style={{ alignItems: 'start' }}>
+            <PlotlyChart
+              data={heatmapPlot}
+              height={Math.max(360, bins * 22 + 96)}
+              title={`${sym} · Mật độ thanh khoản theo khoảng giá × khung 15′ (UTC+7)`}
+              layout={{
+                xaxis: { type: 'category', title: 'Khung 15 phút (UTC+7)' },
+                yaxis: { type: 'category', automargin: true, title: 'Khoảng giá (VND)' },
+                shapes: heatmapShapes,
+                margin: { l: 108, r: 64, t: 48, b: 48 },
+              }}
+              alt={`Bản đồ nhiệt mật độ thanh khoản theo khoảng giá và khung giờ của ${sym}.`}
+            />
+            <PlotlyChart
+              data={profilePlot}
+              height={Math.max(360, bins * 22 + 96)}
+              title={`Hồ sơ Bid (Hỗ trợ) vs Ask (Kháng cự) · ${sym}`}
+              layout={{
+                barmode: 'relative',
+                xaxis: {
+                  title: '← Ask TB (CP) | Bid TB (CP) →',
+                  zeroline: true,
+                  zerolinecolor: C_TEXT,
+                },
+                yaxis: { type: 'category', automargin: true, showticklabels: true },
+                legend: { orientation: 'h', yanchor: 'bottom', y: 1.02, x: 0 },
+                margin: { l: 102, r: 16, t: 62, b: 48 },
+              }}
+              alt={`Biểu đồ hồ sơ khối lượng chờ mua và chờ bán theo từng khoảng giá của ${sym}.`}
+            />
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 8,
+              marginTop: 10,
+            }}
+          >
+            <div className="small-caption" style={{ margin: 0 }}>
+              Đường chấm xanh = vùng hỗ trợ Bid lớn nhất · Đường chấm đỏ = vùng kháng cự Ask lớn nhất · Tính từ {data.snapCount.toLocaleString('en-US')} snapshot phiên {session}.
+            </div>
+            <button
+              type="button"
+              className="btn"
+              onClick={() =>
+                downloadCsv(
+                  `neoscope_price_tiers_${sym}_${session}.csv`,
+                  [
+                    'symbol',
+                    'session',
+                    'price_low',
+                    'price_high',
+                    'role',
+                    'avg_bid_qty',
+                    'avg_ask_qty',
+                    'avg_total_qty',
+                    'net_bid_ask_qty',
+                    'trade_qty',
+                    'density_score',
+                  ],
+                  (data.tiers || []).map((t: any) => [
+                    sym,
+                    session,
+                    Math.round(t.low),
+                    Math.round(t.high),
+                    t.zoneRole,
+                    Math.round(t.avgBidQty),
+                    Math.round(t.avgAskQty),
+                    Math.round(t.avgTotalQty),
+                    Math.round(t.netBidAskQty),
+                    Math.round(t.tradeQty),
+                    fmtNum(t.densityScore, 1),
+                  ]),
+                )
+              }
+            >
+              <Download size={14} /> Xuất bảng khoảng giá (.csv)
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+};

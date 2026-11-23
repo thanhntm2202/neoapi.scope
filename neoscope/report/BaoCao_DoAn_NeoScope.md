@@ -58,6 +58,7 @@ Hệ thống thiết kế đáp ứng đầy đủ 6 cấp độ thang đo tư d
 Theo quy định của đề bài cho phép sử dụng **SSI FastConnect API** làm nguồn thay thế khi VPBankS NEO API gặp lỗi kết nối/xác thực, NeoScope triển khai kiến trúc **Dual-Provider Adapter** có cấu hình tường minh trong `config/settings.yaml`:
 - **Nguồn chính hiện hành (LIVE):** `SSI FastConnect API v3` (`https://api.ssi.com.vn`, WebSocket `wss://stream.ssi.com.vn/ws/v3`), gồm REST OAuth2 (`api/v3/Market/AccessToken`), danh mục chứng khoán (`api/v3/Market/Securities`), lịch sử OHLC (`api/v3/Market/DailyOHLCHistory`) và các kênh streaming (`ssi_quote`, `ssi_trade`, `ssi_room`, `ssi_market`, `ssi_indexsummary`).
 - **Nguồn dự phòng / đối ứng theo đề tài:** `VPBankS NEO API` (`https://external.vpbanks.com.vn/auth/token`, REST `https://neoapi.vpbanks.com.vn/neo-api/`, WebSocket `wss://neoapi.vpbanks.com.vn/stock-stream/broker`), xử lý chuẩn các kênh `stockInfo`, `marketInfo`, `marketVolume`, `marketSession`.
+- **Foreign Flow & Room Tracker:** kênh `ssi_room` được xác nhận qua room tổng/còn lại và hiển thị theo chuỗi thời gian, tỷ lệ còn lại, mức tiêu thụ room, ngưỡng <20%/<10%/<5%, bảng watchlist và CSV. Trường foreign buy/sell của SSI được giữ ở trạng thái null và khóa tuyệt đối khỏi flow analytics, vì hợp đồng SSI hiện không xác nhận counter là per-event hay session-cumulative. Đây là cơ chế provenance phòng bịa dữ liệu, không coi room ngoại là proxy dòng tiền mua/bán.
 
 *(Lưu ý thủ tục học vụ: Sinh viên lưu trữ và đính kèm email xác nhận của giảng viên chấp thuận việc chuyển/bổ sung SSI FastConnect API tại Mục Phụ lục trước khi nộp bài chính thức.)*
 
@@ -104,6 +105,7 @@ Hệ thống NeoScope hoạt động theo mô hình Full-Stack tách biệt rõ 
 
 1. **Tầng Thu thập & Lưu trữ Bất biến (`/neoscope/src`):**
    - `capture` đọc WebSocket/REST qua bộ điều tiết `TokenBucket (5 req/s)`, ghi nối tiếp nguyên bản vào `data/raw/<SESSION>/*.jsonl.gz`, đóng phiên sinh `manifest.json` chứa mã băm SHA-256 từng file và `config_hash`.
+   - Tệp Parquet được ghi atomically qua tệp tạm rồi thay thế; dashboard có retry đọc giới hạn để không đọc nửa file trong lúc live-sync ghi lại dữ liệu.
    - `process` chuẩn hóa, khử trùng lặp theo cửa sổ 5 bản ghi, gắn cờ chất lượng, resample thành `snapshots.parquet` (5s) và `bars.parquet` (1m). Có thể tái lập hoàn toàn bằng `neoscope process --force`.
    - `validate` chạy đánh giá ngoài mẫu walk-forward 5 folds và xuất `data/results/summary.json` cùng các bảng kiểm chứng.
 2. **Tầng Máy chủ Node.js/Express (`/server.ts` & `/server/*`):**

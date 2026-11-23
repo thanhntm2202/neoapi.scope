@@ -51,6 +51,8 @@ import {
   testNeoApiConnection,
   type ChaosScenarioId,
 } from './server/providerExtras.ts';
+import { buildPriceTierLiquidityHeatmap } from './server/priceTierHeatmapMath.ts';
+import { computeSpread2SigmaAlerts } from './server/spreadAlertMath.ts';
 
 const NGINX_PORT = process.env.NGINX_PORT ? Number(process.env.NGINX_PORT) : null;
 const ENV_PORT = process.env.PORT ? Number(process.env.PORT) : null;
@@ -147,10 +149,10 @@ async function createServer() {
       if (provider !== 'SSI' && provider !== 'NEO') {
         return res.status(400).json({ ok: false, error: 'Provider LIVE không hợp lệ.' });
       }
-      dataCache.clear();
       const result = await runLiveSync(provider);
       if (!result.ok) {
-        return res.status(409).json(result);
+        const running = result.error?.includes('đang chạy') ? 202 : 409;
+        return res.status(running).json(result);
       }
       dataCache.clear();
       res.json(result);
@@ -505,6 +507,12 @@ async function createServer() {
             depthBidB: db !== undefined ? db / 1e9 : null,
             obi: obiMap.get(sym) ?? null,
             cumVolM: last.cum_vol !== null && Number.isFinite(last.cum_vol) ? last.cum_vol / 1e6 : null,
+            foreignRemain: last.f_remain ?? null,
+            foreignRoom: last.f_room ?? null,
+            foreignRemainPct: last.f_remain != null && last.f_room != null && Number(last.f_room) > 0
+              ? (Number(last.f_remain) / Number(last.f_room)) * 100
+              : null,
+            foreignNetVal: last.d_f_net_val ?? null,
             alertCount: sig?.alertCount ?? 0,
             rareAlertCount: sig?.rareAlertCount ?? 0,
           };
@@ -592,6 +600,8 @@ async function createServer() {
           askvol2: s.askvol2,
           askvol3: s.askvol3,
           d_f_net_val: s.d_f_net_val,
+          f_remain: s.f_remain,
+          f_room: s.f_room,
           d_vol: s.d_vol,
           session: s.session,
         }));
@@ -983,6 +993,36 @@ async function createServer() {
     }
   });
 
+  app.get('/api/liquidity/price-tiers', async (req, res) => {
+    try {
+      const dataset = req.query.dataset ? String(req.query.dataset) : undefined;
+      const settings = loadSettings(dataset);
+      const sessions = listSessionDirs(settings.dataset_mode).map((d) => d.date);
+      const reqSession = req.query.session ? String(req.query.session) : '';
+      const targetSession =
+        reqSession && sessions.includes(reqSession) ? reqSession : sessions[sessions.length - 1];
+      if (!targetSession) {
+        return res.status(400).json({ error: 'Chưa có phiên curated để dựng bản đồ nhiệt khoảng giá.' });
+      }
+      const symbol = String(req.query.symbol || settings.allSymbols[0] || '').trim().toUpperCase();
+      if (!symbol) {
+        return res.status(400).json({ error: 'Thiếu mã cổ phiếu.' });
+      }
+      const bins = req.query.bins ? Number(req.query.bins) : 16;
+      const snaps = await dataCache.getSnaps(settings, targetSession);
+      const result = buildPriceTierLiquidityHeatmap({
+        symbol,
+        session: targetSession,
+        snaps,
+        bins: Number.isFinite(bins) ? bins : 16,
+      });
+      res.json(result);
+    } catch (err: any) {
+      console.error('[liquidity price-tiers error]', err);
+      res.status(500).json({ error: err?.message || 'Internal server error' });
+    }
+  });
+
   app.post('/api/portfolio/stress', async (req, res) => {
     try {
       const { dataset, session: sessionDate, totalVnd, side, holdings } = req.body as {
@@ -1068,6 +1108,58 @@ async function createServer() {
       res.json({ mode: settings.mode, sessionsCount: sessions.length, ...result });
     } catch (err: any) {
       console.error('[alerts lab error]', err);
+      res.status(500).json({ error: err?.message || 'Internal server error' });
+    }
+  });
+
+  app.get('/api/alerts/spread-2sigma', async (req, res) => {
+    try {
+      const dataset = req.query.dataset ? String(req.query.dataset) : undefined;
+      const settings = loadSettings(dataset);
+      const allSessions = listSessionDirs(settings.dataset_mode).map((d) => d.date);
+      if (!allSessions.length) {
+        return res.status(400).json({ error: 'Chưa có phiên curated để tính cảnh báo spread +2σ.' });
+      }
+      const reqSession = req.query.session ? String(req.query.session) : '';
+      const targetSession =
+        reqSession && allSessions.includes(reqSession)
+          ? reqSession
+          : allSessions[allSessions.length - 1];
+      const targetIdx = allSessions.indexOf(targetSession);
+      const windowSessions = allSessions.slice(Math.max(0, targetIdx - 9), targetIdx + 1);
+
+      const hasSymbolsParam = req.query.symbols !== undefined;
+      const symbolsParam = String(req.query.symbols || '');
+      const selectedSymbols = hasSymbolsParam
+        ? symbolsParam.split(',').map((s) => s.trim()).filter(Boolean)
+        : settings.allSymbols;
+      const symbols = selectedSymbols.length ? selectedSymbols : settings.allSymbols;
+
+      const sigmaRaw = req.query.sigma ? Number(req.query.sigma) : 2.0;
+      const sigmaMultiplier = Number.isFinite(sigmaRaw) && sigmaRaw > 0 ? sigmaRaw : 2.0;
+
+      const sessionsData = await Promise.all(
+        windowSessions.map(async (sDate) => ({
+          session: sDate,
+          snaps: await dataCache.getSnaps(settings, sDate),
+        })),
+      );
+
+      const groupMap: Record<string, 'large' | 'thin'> = {};
+      for (const sym of settings.allSymbols) {
+        groupMap[sym] = groupOf(settings, sym);
+      }
+
+      const result = computeSpread2SigmaAlerts({
+        sessionsData,
+        targetSession,
+        symbols,
+        groupMap,
+        sigmaMultiplier,
+      });
+      res.json(result);
+    } catch (err: any) {
+      console.error('[alerts spread-2sigma error]', err);
       res.status(500).json({ error: err?.message || 'Internal server error' });
     }
   });

@@ -665,9 +665,9 @@ export const DataQualityPage: React.FC<DataQualityPageProps> = ({
                 </tr>
                 <tr>
                   <td>ngoại mua/bán</td>
-                  <td>semantics chưa xác nhận</td>
-                  <td>không đưa vào flow analytics</td>
-                  <td>RAW giữ nguyên</td>
+                  <td>cumulative/per-event chưa xác nhận cho SSI</td>
+                  <td>không đưa vào flow analytics SSI</td>
+                  <td>Room <code>foreignRemain/foreignRoom</code> được hiển thị; buy/sell giữ null cho tới khi có xác nhận hợp đồng</td>
                 </tr>
                 <tr>
                   <td><code>indexsummary.data</code></td>
@@ -709,10 +709,10 @@ export const DataQualityPage: React.FC<DataQualityPageProps> = ({
                   <td>Muộn/reset được gắn cờ</td>
                 </tr>
                 <tr>
-                  <td>foreign flow</td>
-                  <td>phụ thuộc payload NEO</td>
-                  <td>cờ chất lượng</td>
-                  <td>Theo hợp đồng NEO được cấu hình</td>
+                  <td>foreign room</td>
+                  <td>SSI `totalRoom/currentRoom`; NEO khi payload hỗ trợ</td>
+                  <td>room còn lại / room tổng</td>
+                  <td>Room được hiển thị; foreign buy/sell flow chỉ mở khi counter semantics được xác nhận</td>
                 </tr>
                 <tr>
                   <td><code>indexValue</code></td>

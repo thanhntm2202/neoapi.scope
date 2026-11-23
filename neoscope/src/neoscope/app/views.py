@@ -736,7 +736,7 @@ def view_data(ctx: dict) -> None:
             "| `bid_prices` / `ask_prices` | danh sách, nghìn VND | VND; ba mức đầu | Giữ payload SSI trong RAW |\n"
             "| `price`, `avg` | VND | giữ VND | Giá giao dịch/giá bình quân |\n"
             "| `total_volume` | lũy kế phiên | delta | Giá trị giao dịch xấp xỉ từ avg × volume |\n"
-            "| ngoại mua/bán | semantics chưa xác nhận | không đưa vào flow analytics | RAW giữ nguyên |\n"
+            "| foreign room (`foreignRemain/foreignRoom`) | `ssi_room` | room còn lại/tổng room | Foreign buy/sell chưa xác nhận semantics, không tính net flow cho SSI |\n"
             "| `indexsummary.data` | payload SSI | marketInfo | Thời gian sự kiện/arrival hiển thị theo UTC+7 |\n"
             "| `market.flag` | board, flag, trading time | marketSession | RAW giữ nguyên trong `ssi_marketflag` |")
         channels = "ssi_quote, ssi_trade, ssi_room, ssi_market, ssi_indexsummary, ssi_marketflag, marketSession"

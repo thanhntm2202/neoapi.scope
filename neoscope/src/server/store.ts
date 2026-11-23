@@ -51,13 +51,22 @@ function normalizeRow(row: Record<string, unknown>): Record<string, any> {
 
 export async function readParquet(filePath: string, columns?: string[]): Promise<Record<string, any>[]> {
   if (!fs.existsSync(filePath)) return [];
-  const file = await asyncBufferFromFile(filePath);
-  const rows = await parquetReadObjects({
-    file,
-    compressors,
-    ...(columns ? { columns } : {}),
-  });
-  return rows.map(normalizeRow);
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const file = await asyncBufferFromFile(filePath);
+      const rows = await parquetReadObjects({
+        file,
+        compressors,
+        ...(columns ? { columns } : {}),
+      });
+      return rows.map(normalizeRow);
+    } catch (error) {
+      lastError = error;
+      await new Promise((resolve) => setTimeout(resolve, 40 * (attempt + 1)));
+    }
+  }
+  throw lastError;
 }
 
 export function loadSettings(datasetOverride?: string): NeoScopeSettings {

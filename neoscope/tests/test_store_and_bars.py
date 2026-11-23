@@ -164,6 +164,15 @@ def test_recover_incomplete_capture_rejects_interior_corruption(tmp_path):
     assert not list(source.parent.glob(f"{source.name}_RECOVERED_*"))
 
 
+def test_write_parquet_is_atomic_and_leaves_no_partial_temporary_file(tmp_path):
+    df = pd.DataFrame({"symbol": ["HPG", "VCB"], "value": [1, 2]})
+    p = tmp_path / "atomic.parquet"
+    write_parquet(df, p)
+    assert p.exists()
+    assert read_parquet(p)["value"].tolist() == [1, 2]
+    assert not list(tmp_path.glob(".atomic.parquet.*.tmp.parquet"))
+
+
 def test_parquet_roundtrip_preserves_tz(tmp_path):
     df = snaps_frame([snap_row(pd.Timestamp("2026-11-03 10:00:00", tz=VN_TZ))])
     p = tmp_path / "x.parquet"

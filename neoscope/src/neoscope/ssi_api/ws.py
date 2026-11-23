@@ -122,6 +122,8 @@ class SsiMarketWS:
         self._stop = threading.Event()
         self._msg_count = 0
         self._topic_counts: dict[str, int] = {}
+        self._room_records_with_fields = 0
+        self._room_symbols_seen: set[str] = set()
         self._state: dict[str, dict[str, Any]] = {}
         self._last_msg_mono = time.monotonic()
         self._status_state = "starting"
@@ -142,6 +144,11 @@ class SsiMarketWS:
                 "updated_at": datetime.now(VN_TZ).isoformat(),
                 "messages": self._msg_count,
                 "topic_messages": dict(self._topic_counts),
+                "foreign_room_audit": {
+                    "room_records_with_fields": self._room_records_with_fields,
+                    "symbols_confirmed": sorted(self._room_symbols_seen),
+                    "flow_buy_sell_confirmed": False,
+                },
                 "queue_depth": self._ingest_queue.qsize(),
                 "callback_errors": self._callback_errors,
                 "mode": "LIVE", "provider": "SSI FastConnect API v3",
@@ -307,6 +314,11 @@ class SsiMarketWS:
         if topic in {"ssi_quote", "ssi_trade", "ssi_market", "ssi_room"}:
             canonical = self._canonical_stock(topic, data)
             if canonical:
+                if (topic == "ssi_room" and canonical.get("foreignRemain") is not None
+                        and canonical.get("foreignRoom") is not None):
+                    with self._status_lock:
+                        self._room_records_with_fields += 1
+                        self._room_symbols_seen.add(str(canonical["symbol"]))
                 self.writer.write("stockInfo", canonical)
         elif topic == "ssi_indexsummary":
             summary_data = data.get("data") if isinstance(data.get("data"), dict) else data

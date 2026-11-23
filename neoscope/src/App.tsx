@@ -1026,6 +1026,7 @@ export function App() {
               symbols={symbols}
               summary={boot.summary}
               provider={provider}
+              liveStatus={liveStatus}
               preferredTapeSym={preferredTapeSym}
               onConsumePreferredTapeSym={() => setPreferredTapeSym(null)}
               onInspectAlert={(a) => {

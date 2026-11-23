@@ -353,8 +353,16 @@ def session_date_of(session_dir: Path) -> str:
 
 
 def write_parquet(df: pd.DataFrame, path: Path) -> None:
+    """Write Parquet atomically so dashboard readers never see a partial file."""
+    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    df.to_parquet(path, index=False)
+    tmp = path.with_name(f".{path.name}.{uuid4().hex}.tmp.parquet")
+    try:
+        df.to_parquet(tmp, index=False)
+        tmp.replace(path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
 
 
 def read_parquet(path: Path) -> pd.DataFrame:

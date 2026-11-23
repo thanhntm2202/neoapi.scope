@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity, ChevronLeft, ChevronRight, Download, Pause, Play, ShieldAlert, SlidersHorizontal } from 'lucide-react';
 import { computeWeightedLhs, LhsWeights } from '../../server/liquidityMath';
 import { PlotlyChart } from '../components/PlotlyChart';
+import { PriceTierHeatmapPanel } from '../components/PriceTierHeatmapPanel';
 import { SectionHeading } from '../components/ThemeParts';
 import {
   C_ACCENT,
@@ -814,6 +815,13 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
           />
         </div>
       )}
+
+      <PriceTierHeatmapPanel
+        dataset={dataset}
+        session={session}
+        symbols={symbols}
+        preferredSymbol={selectedSym}
+      />
 
       <SectionHeading
         title="Phân phối LHS trong phiên"
