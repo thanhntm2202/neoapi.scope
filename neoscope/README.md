@@ -55,7 +55,7 @@ npm run build    # Production Vite bundle
 
 ## Live provider selection
 
-SSI FastConnect v3 is the primary live provider. Create an SSI Market Data key and add `SSI_CLIENT_ID`, `SSI_API_KEY`, and `SSI_API_SECRET` to `.env`. Set `NEOSCOPE_MODE=LIVE`; `NEOSCOPE_PROVIDER=SSI` is the default.
+SSI FastConnect v3 is the primary live provider. Create an SSI Market Data key and add `SSI_API_KEY` and `SSI_API_SECRET` to `.env`. Set `NEOSCOPE_MODE=LIVE`; `NEOSCOPE_PROVIDER=SSI` is the default.
 
 The instructor confirmed that SSI may fully replace NEO when NEO API is unavailable. NeoScope therefore uses SSI as its default live source and retains NEO as an optional alternative. Add `NEO_USERNAME` and `NEO_PASSWORD` to `.env` to select NEO; `NEO_DEVICE_ID` is optional. If a provider is unavailable, stop its recorder, select the other provider, and restart. Selection is explicit; the application never silently switches providers within a session. This preserves a visible source boundary and avoids combining vendor feeds with different field and timing semantics.
 

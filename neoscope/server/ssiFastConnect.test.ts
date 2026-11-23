@@ -36,34 +36,29 @@ test('TokenBucketLimiter enforces SSI 5 req/s rate budget and refills over time'
 });
 
 test('testSsiFastConnectConnection fails gracefully with clear Vietnamese message when credentials are absent', async () => {
-  const prevId = process.env.SSI_CLIENT_ID;
   const prevKey = process.env.SSI_API_KEY;
   const prevSecret = process.env.SSI_API_SECRET;
-  delete process.env.SSI_CLIENT_ID;
-  delete process.env.SSI_API_KEY;
-  delete process.env.SSI_API_SECRET;
 
   try {
     const s = loadSettings();
+    delete process.env.SSI_API_KEY;
+    delete process.env.SSI_API_SECRET;
     const readiness = inspectProviderReadiness(s);
     assert.equal(readiness.readyForLiveRest, false);
 
     const probe = await testSsiFastConnectConnection(s);
     assert.equal(probe.ok, false);
     assert.equal(probe.stage, 'CREDENTIALS');
-    assert.ok(probe.message.includes('SSI_CLIENT_ID'));
+    assert.ok(probe.message.includes('SSI_API_KEY'));
   } finally {
-    if (prevId !== undefined) process.env.SSI_CLIENT_ID = prevId;
     if (prevKey !== undefined) process.env.SSI_API_KEY = prevKey;
     if (prevSecret !== undefined) process.env.SSI_API_SECRET = prevSecret;
   }
 });
 
 test('testSsiFastConnectConnection handles mocked SSI OAuth2 success and HTTP 401 cleanly', async () => {
-  const prevId = process.env.SSI_CLIENT_ID;
   const prevKey = process.env.SSI_API_KEY;
   const prevSecret = process.env.SSI_API_SECRET;
-  process.env.SSI_CLIENT_ID = 'demo-client';
   process.env.SSI_API_KEY = 'demo-key';
   process.env.SSI_API_SECRET = 'demo-secret';
 
@@ -81,8 +76,6 @@ test('testSsiFastConnectConnection handles mocked SSI OAuth2 success and HTTP 40
     assert.equal(failRes.ok, false);
     assert.equal(failRes.statusCode, 401);
   } finally {
-    if (prevId === undefined) delete process.env.SSI_CLIENT_ID;
-    else process.env.SSI_CLIENT_ID = prevId;
     if (prevKey === undefined) delete process.env.SSI_API_KEY;
     else process.env.SSI_API_KEY = prevKey;
     if (prevSecret === undefined) delete process.env.SSI_API_SECRET;

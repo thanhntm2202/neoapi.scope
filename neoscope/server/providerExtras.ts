@@ -211,11 +211,10 @@ export async function fetchSsiRestContext(
 
   const ssiCfg = (settings.data.ssi_api || {}) as Record<string, any>;
   const rateLimitRps = Number(ssiCfg.rate_limit_rps || 5);
-  const clientId = process.env.SSI_CLIENT_ID?.trim() || '';
   const apiKey = process.env.SSI_API_KEY?.trim() || '';
   const apiSecret = process.env.SSI_API_SECRET?.trim() || '';
 
-  if (!clientId || !apiKey || !apiSecret) {
+  if (!apiKey || !apiSecret) {
     return {
       ok: false,
       source: 'SAFE_FALLBACK',
@@ -231,7 +230,7 @@ export async function fetchSsiRestContext(
         catalogCount: null,
       },
       ohlcRows: [],
-      message: `Chưa nạp khóa SSI_CLIENT_ID / SSI_API_KEY / SSI_API_SECRET trên server — không gọi mạng công cộng. Đã kiểm chứng mã ${symbol} trên watchlist nội bộ (${group}).`,
+      message: `Chưa nạp SSI_API_KEY / SSI_API_SECRET trên server — không gọi mạng công cộng. Đã kiểm chứng mã ${symbol} trên watchlist nội bộ (${group}).`,
     };
   }
 
@@ -269,7 +268,7 @@ export async function fetchSsiRestContext(
     const authRes = await fetchImpl(`${baseUrl}/${authPath}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ clientId, apiKey, apiSecret }),
+      body: JSON.stringify({ apiKey, apiSecret }),
       signal: controller.signal,
     });
     if (!authRes.ok) {
@@ -590,7 +589,7 @@ export function buildSystemSelfCheck(params: {
       title: 'Khóa SSI/NEO chỉ lưu server-side (process.env), không lộ ra client',
       status: hasClientSecretsExposed ? 'INFO' : 'PASS',
       detail:
-        'Biến SSI_CLIENT_ID, SSI_API_KEY, SSI_API_SECRET, NEO_USERNAME, NEO_PASSWORD chỉ đọc trong server/*.ts; browser chỉ nhận boolean sẵn sàng.',
+        'Biến SSI_API_KEY, SSI_API_SECRET, NEO_USERNAME, NEO_PASSWORD chỉ đọc trong server/*.ts; browser chỉ nhận boolean sẵn sàng.',
       evidence: 'Server-side only · Zero secret in API responses',
     },
     {

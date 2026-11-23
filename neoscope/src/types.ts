@@ -91,7 +91,6 @@ export interface ProviderStatusData {
   apiUrl: string;
   streamingUrl: string;
   rateLimitRps: number;
-  hasClientId: boolean;
   hasApiKey: boolean;
   hasApiSecret: boolean;
   readyForLiveRest: boolean;

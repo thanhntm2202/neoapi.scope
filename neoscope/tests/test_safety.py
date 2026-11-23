@@ -72,7 +72,6 @@ def test_env_example_has_no_credentials():
                 "SSI_API_KEY", "SSI_API_SECRET"):
         match = re.search(rf"^{key}=(.*)$", text, re.MULTILINE)
         assert match is not None and match.group(1).strip() == ""
-    assert "SSI_CLIENT_ID" not in text
 
 
 def test_settings_yaml_contains_no_credentials():

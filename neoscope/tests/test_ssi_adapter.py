@@ -235,7 +235,6 @@ def test_sdk_config_uses_environment_credentials_and_market_data_defaults(
         settings, tmp_path, monkeypatch):
     isolated = Settings(copy.deepcopy(settings.as_dict()), settings.source)
     isolated._data["paths"]["data_dir"] = str(tmp_path / "data")
-    monkeypatch.delenv("SSI_CLIENT_ID", raising=False)
     for key, value in (("SSI_API_KEY", "key-test"),
                        ("SSI_API_SECRET", "secret-test")):
         monkeypatch.setenv(key, value)
@@ -262,7 +261,6 @@ def test_installed_ssi_sdk_accepts_config_and_market_stream_methods(
 
     isolated = Settings(copy.deepcopy(settings.as_dict()), settings.source)
     isolated._data["paths"]["data_dir"] = str(tmp_path / "data")
-    monkeypatch.delenv("SSI_CLIENT_ID", raising=False)
     monkeypatch.setenv("SSI_API_KEY", "key-test")
     monkeypatch.setenv("SSI_API_SECRET", "secret-test")
     config = sdk_config(isolated)
@@ -354,7 +352,6 @@ def test_recorder_uses_only_market_data_stream_and_closes_capture(
         Auth=FakeAuth, Stream=FakeStream,
         Config=lambda **kwargs: SimpleNamespace(**kwargs),
     ))
-    monkeypatch.delenv("SSI_CLIENT_ID", raising=False)
     monkeypatch.setenv("SSI_API_KEY", "key-test")
     monkeypatch.setenv("SSI_API_SECRET", "secret-test")
     monkeypatch.setenv("SSI_OTP", otp)

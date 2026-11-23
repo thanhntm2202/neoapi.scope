@@ -20,7 +20,7 @@ The recorder writes its expected and server-reported active topics to `data/live
 
 ## Credentials and environment
 
-Set `SSI_API_KEY` and `SSI_API_SECRET` in `.env`. The v3 token request uses these fields (and OTP only if the entitlement requires it); `SSI_CLIENT_ID` is not required. Credentials are not accepted from YAML and are never written to RAW, manifests, status files, or logs. Set `NEOSCOPE_MODE=LIVE` only after SSI has activated the API key and granted the required Market Data scopes. Confirm the portal environment and key before use; UAT and Production credentials are distinct. SSI is selected by default; set `NEOSCOPE_PROVIDER=NEO` to use the alternative provider.
+Set `SSI_API_KEY` and `SSI_API_SECRET` in `.env`. The v3 token request uses these fields (and OTP only if the entitlement requires it). Credentials are not accepted from YAML and are never written to RAW, manifests, status files, or logs. Set `NEOSCOPE_MODE=LIVE` only after SSI has activated the API key and granted the required Market Data scopes. Confirm the portal environment and key before use; UAT and Production credentials are distinct. SSI is selected by default; set `NEOSCOPE_PROVIDER=NEO` to use the alternative provider.
 
 The SDK callback enqueues decoded messages for a dedicated RAW writer so compression and canonicalization do not block the WebSocket reader thread. The queue is bounded by `ssi_api.ingest_queue_size` (default 10,000); saturation stops the session with a failed status so a partial capture cannot look complete. Review the final manifest and status after each capture.
 

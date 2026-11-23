@@ -6,7 +6,6 @@ export interface SsiCredentialStatus {
   apiUrl: string;
   streamingUrl: string;
   rateLimitRps: number;
-  hasClientId: boolean;
   hasApiKey: boolean;
   hasApiSecret: boolean;
   readyForLiveRest: boolean;
@@ -78,7 +77,6 @@ export class TokenBucketLimiter {
 
 export function inspectProviderReadiness(settings: NeoScopeSettings): SsiCredentialStatus {
   const ssiCfg = (settings.data.ssi_api || {}) as Record<string, unknown>;
-  const hasClientId = Boolean(process.env.SSI_CLIENT_ID?.trim());
   const hasApiKey = Boolean(process.env.SSI_API_KEY?.trim());
   const hasApiSecret = Boolean(process.env.SSI_API_SECRET?.trim());
   const neoReady = Boolean(process.env.NEO_USERNAME?.trim() && process.env.NEO_PASSWORD?.trim());
@@ -89,10 +87,9 @@ export function inspectProviderReadiness(settings: NeoScopeSettings): SsiCredent
     apiUrl: String(ssiCfg.api_url || 'https://api.ssi.com.vn'),
     streamingUrl: String(ssiCfg.streaming_url || 'wss://stream.ssi.com.vn/ws/v3'),
     rateLimitRps: Number(ssiCfg.rate_limit_rps || 5),
-    hasClientId,
     hasApiKey,
     hasApiSecret,
-    readyForLiveRest: hasClientId && hasApiKey && hasApiSecret,
+    readyForLiveRest: hasApiKey && hasApiSecret,
     neoBackupReady: neoReady,
   };
 }
@@ -109,7 +106,6 @@ export async function testSsiFastConnectConnection(
 
   if (!status.readyForLiveRest) {
     const missing: string[] = [];
-    if (!status.hasClientId) missing.push('SSI_CLIENT_ID');
     if (!status.hasApiKey) missing.push('SSI_API_KEY');
     if (!status.hasApiSecret) missing.push('SSI_API_SECRET');
     return {
@@ -150,8 +146,8 @@ export async function testSsiFastConnectConnection(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        consumerID: process.env.SSI_CLIENT_ID,
-        consumerSecret: process.env.SSI_API_SECRET,
+        apiKey: process.env.SSI_API_KEY,
+        apiSecret: process.env.SSI_API_SECRET,
       }),
       signal: controller.signal,
     });
@@ -163,7 +159,7 @@ export async function testSsiFastConnectConnection(
         statusCode: res.status,
         latencyMs: elapsed,
         stage: 'AUTH_TOKEN',
-        message: `SSI FastConnect v3 trả mã HTTP ${res.status}. Kiểm tra lại consumerID/consumerSecret hoặc quyền Market Data.`,
+        message: `SSI FastConnect v3 trả mã HTTP ${res.status}. Kiểm tra lại API key, API secret hoặc quyền Market Data.`,
       };
     }
     const payload = (await res.json()) as Record<string, unknown>;

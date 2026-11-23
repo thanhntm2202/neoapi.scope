@@ -44,10 +44,8 @@ test('testNeoApiConnection fails gracefully without credentials and succeeds on 
 });
 
 test('fetchSsiRestContext validates inputs, handles missing keys safely, and parses mocked SSI Securities + DailyOHLC', async () => {
-  const prevId = process.env.SSI_CLIENT_ID;
   const prevKey = process.env.SSI_API_KEY;
   const prevSecret = process.env.SSI_API_SECRET;
-  delete process.env.SSI_CLIENT_ID;
   delete process.env.SSI_API_KEY;
   delete process.env.SSI_API_SECRET;
 
@@ -61,7 +59,6 @@ test('fetchSsiRestContext validates inputs, handles missing keys safely, and par
     assert.equal(fallback.watchlistCheck.symbolKnownInWatchlist, true);
     assert.equal(fallback.watchlistCheck.group, 'large');
 
-    process.env.SSI_CLIENT_ID = 'cid';
     process.env.SSI_API_KEY = 'ckey';
     process.env.SSI_API_SECRET = 'csec';
 
@@ -96,8 +93,6 @@ test('fetchSsiRestContext validates inputs, handles missing keys safely, and par
     assert.equal(liveRes.ohlcRows[0].close, 132000);
     assert.equal(JSON.stringify(liveRes).includes('ssi-tok'), false);
   } finally {
-    if (prevId === undefined) delete process.env.SSI_CLIENT_ID;
-    else process.env.SSI_CLIENT_ID = prevId;
     if (prevKey === undefined) delete process.env.SSI_API_KEY;
     else process.env.SSI_API_KEY = prevKey;
     if (prevSecret === undefined) delete process.env.SSI_API_SECRET;

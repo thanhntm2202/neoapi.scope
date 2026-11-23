@@ -230,9 +230,6 @@ export const DataQualityPage: React.FC<DataQualityPageProps> = ({
             <div className="probe-stat-box">
               <div className="probe-stat-label">Biến môi trường xác thực (Server-side only)</div>
               <div className="probe-cred-row">
-                <span className={`probe-cred-pill ${providerStatus.hasClientId ? 'ok' : 'miss'}`}>
-                  SSI_CLIENT_ID: {providerStatus.hasClientId ? 'Đã nạp' : 'Thiếu'}
-                </span>
                 <span className={`probe-cred-pill ${providerStatus.hasApiKey ? 'ok' : 'miss'}`}>
                   SSI_API_KEY: {providerStatus.hasApiKey ? 'Đã nạp' : 'Thiếu'}
                 </span>
