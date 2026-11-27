@@ -1,0 +1,120 @@
+{
+  "mode": "LIVE",
+  "synthetic": false,
+  "counts": {
+    "marketInfo": 13154,
+    "ssi_indexsummary": 10975,
+    "ssi_quote": 131292,
+    "ssi_room": 2146,
+    "ssi_trade": 56959,
+    "stockInfo": 196309
+  },
+  "total_messages": 410835,
+  "closed_at": "2026-11-27T19:09:53.445160+07:00",
+  "sha256": {
+    "marketInfo.jsonl.gz": "4f6ae65873f2c0d8dfea853db9c0404764839789f6245f3a8bcfdebbd5205d7e",
+    "ssi_indexsummary.jsonl.gz": "d03b40aed8d952d728cc82f58193d3aed5c52db84d78fa91de4e1c8808073926",
+    "ssi_quote.jsonl.gz": "262ab7fc40a135eb2ff36bda270e8e47ab2647bc17a198d8c57a5fb98e020899",
+    "ssi_room.jsonl.gz": "272bb734038d92be773cc63cf792adc6f498dd2cf2d85b02049f7b88b11bc5e1",
+    "ssi_trade.jsonl.gz": "e2c04060946ff01dd7db30523cd031e2e8b895603466bfc9198187158b7c5104",
+    "stockInfo.jsonl.gz": "aba133da51f783c23dfec3e382d0a752c0f7dab01557078a828e942f0fd39267"
+  },
+  "provider": "SSI FastConnect API v3",
+  "source": "Merged SSI FastConnect market-data captures",
+  "session_date": "2026-11-27",
+  "config_hash": "21fe91fed7d112f3",
+  "canonical_price_unit": "VND",
+  "ssi_quote_price_conversion": "SSI quote book prices × 1000 to VND; SDK-decoded provider-shaped messages retained, not wire bytes",
+  "merged": true,
+  "merged_sources": [
+    {
+      "directory": "LIVE_SSI_2026-11-27_083506_cdfd2788_RECOVERED_20261127_153101_fb67e9b9",
+      "source_session": "LIVE_SSI_2026-11-27_083506_cdfd2788",
+      "total_messages": 288224,
+      "counts": {
+        "marketInfo": 8148,
+        "ssi_indexsummary": 8307,
+        "ssi_quote": 93620,
+        "ssi_room": 2146,
+        "ssi_trade": 39190,
+        "stockInfo": 136813
+      },
+      "missing_sequence_count": 3948,
+      "discarded_truncated_tail_records": {
+        "marketInfo": 1,
+        "ssi_indexsummary": 1,
+        "ssi_quote": 1,
+        "ssi_room": 1,
+        "ssi_trade": 1,
+        "stockInfo": 1
+      }
+    },
+    {
+      "directory": "LIVE_SSI_2026-11-27_104929_ef9df3e2_RECOVERED_20261127_153107_e6339b0b",
+      "source_session": "LIVE_SSI_2026-11-27_104929_ef9df3e2",
+      "total_messages": 36497,
+      "counts": {
+        "marketInfo": 2077,
+        "ssi_indexsummary": 1164,
+        "ssi_quote": 10965,
+        "ssi_trade": 4809,
+        "stockInfo": 17482
+      },
+      "missing_sequence_count": 3242,
+      "discarded_truncated_tail_records": {
+        "marketInfo": 1,
+        "ssi_indexsummary": 1,
+        "ssi_quote": 1,
+        "ssi_trade": 1,
+        "stockInfo": 1
+      }
+    },
+    {
+      "directory": "LIVE_SSI_2026-11-27_132434_8de08400_RECOVERED_20261127_153109_65b3c09f",
+      "source_session": "LIVE_SSI_2026-11-27_132434_8de08400",
+      "total_messages": 86114,
+      "counts": {
+        "marketInfo": 2929,
+        "ssi_indexsummary": 1504,
+        "ssi_quote": 26707,
+        "ssi_trade": 12960,
+        "stockInfo": 42014
+      },
+      "missing_sequence_count": 5408,
+      "discarded_truncated_tail_records": {
+        "marketInfo": 1,
+        "ssi_indexsummary": 1,
+        "ssi_quote": 1,
+        "ssi_trade": 1,
+        "stockInfo": 1
+      }
+    }
+  ],
+  "merge_quality": {
+    "inherited_missing_sequence_count": 12598,
+    "discarded_truncated_tail_records": {
+      "LIVE_SSI_2026-11-27_083506_cdfd2788_RECOVERED_20261127_153101_fb67e9b9": {
+        "marketInfo": 1,
+        "ssi_indexsummary": 1,
+        "ssi_quote": 1,
+        "ssi_room": 1,
+        "ssi_trade": 1,
+        "stockInfo": 1
+      },
+      "LIVE_SSI_2026-11-27_104929_ef9df3e2_RECOVERED_20261127_153107_e6339b0b": {
+        "marketInfo": 1,
+        "ssi_indexsummary": 1,
+        "ssi_quote": 1,
+        "ssi_trade": 1,
+        "stockInfo": 1
+      },
+      "LIVE_SSI_2026-11-27_132434_8de08400_RECOVERED_20261127_153109_65b3c09f": {
+        "marketInfo": 1,
+        "ssi_indexsummary": 1,
+        "ssi_quote": 1,
+        "ssi_trade": 1,
+        "stockInfo": 1
+      }
+    }
+  }
+}
