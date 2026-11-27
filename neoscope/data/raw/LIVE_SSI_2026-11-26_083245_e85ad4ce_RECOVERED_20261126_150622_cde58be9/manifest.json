@@ -1,0 +1,56 @@
+{
+  "mode": "LIVE",
+  "synthetic": false,
+  "counts": {
+    "marketInfo": 7902,
+    "ssi_indexsummary": 7853,
+    "ssi_quote": 117295,
+    "ssi_room": 2282,
+    "ssi_trade": 63571,
+    "stockInfo": 184365
+  },
+  "total_messages": 383268,
+  "closed_at": "2026-11-26T15:06:22.285651+07:00",
+  "sha256": {
+    "marketInfo.jsonl.gz": "afe05b09d22748a4b0562b9b61e9ac08b53a3d18d72ec6817481aafdb749e80f",
+    "ssi_indexsummary.jsonl.gz": "6c507d819d55dfc758919ab0a42b2b910fbbac700c7680b198e6400455369131",
+    "ssi_quote.jsonl.gz": "e2b1fdf80f02dba94b9d0cf995d9d5bcdd362038ad5370a65b2ec7176bab22fb",
+    "ssi_room.jsonl.gz": "8098e3b4a1a437cf2d4cdfebff3ee4b514e7ed22ccf9887ef07edcbd19666c57",
+    "ssi_trade.jsonl.gz": "a4132a912fc111db06aef824164819ae98a2713af4a654fe143b2df04a504de2",
+    "stockInfo.jsonl.gz": "520d0ee5fcfe59eee6e3db5da83729f37033eb4867283b82c87d2885760211e4"
+  },
+  "provider": "SSI FastConnect API v3",
+  "source": "SSI FastConnect market-data stream",
+  "session_date": "2026-11-26",
+  "config_hash": "21fe91fed7d112f3",
+  "canonical_price_unit": "VND",
+  "ssi_quote_price_conversion": "SSI quote book prices × 1000 to VND; SDK-decoded provider-shaped messages retained, not wire bytes",
+  "recovered": true,
+  "recovery": {
+    "source_session": "LIVE_SSI_2026-11-26_083245_e85ad4ce",
+    "recovered_at": "2026-11-26T15:06:22.285651+07:00",
+    "discarded_truncated_tail_records": {
+      "marketInfo": 1,
+      "ssi_indexsummary": 1,
+      "ssi_quote": 1,
+      "ssi_room": 1,
+      "ssi_trade": 1,
+      "stockInfo": 1
+    },
+    "gzip_streams_missing_trailer": [
+      "marketInfo.jsonl.gz",
+      "ssi_indexsummary.jsonl.gz",
+      "ssi_quote.jsonl.gz",
+      "ssi_room.jsonl.gz",
+      "ssi_trade.jsonl.gz",
+      "stockInfo.jsonl.gz"
+    ],
+    "omitted_empty_files": [
+      "marketSession.jsonl.gz",
+      "ssi_market.jsonl.gz",
+      "ssi_marketflag.jsonl.gz",
+      "ssi_unknown.jsonl.gz"
+    ],
+    "missing_sequence_count": 2811
+  }
+}
