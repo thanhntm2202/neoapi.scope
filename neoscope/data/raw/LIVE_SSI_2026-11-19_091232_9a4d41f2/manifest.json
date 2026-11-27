@@ -1,0 +1,14 @@
+{
+  "mode": "LIVE",
+  "synthetic": false,
+  "counts": {},
+  "total_messages": 0,
+  "closed_at": "2026-11-19T09:12:32.908967+07:00",
+  "sha256": {},
+  "provider": "SSI FastConnect API v3",
+  "source": "SSI FastConnect market-data stream",
+  "session_date": "2026-11-19",
+  "config_hash": "7b0cbe4e910fc7c1",
+  "canonical_price_unit": "VND",
+  "ssi_quote_price_conversion": "SSI quote book prices × 1000 to VND; SDK-decoded provider-shaped messages retained, not wire bytes"
+}
