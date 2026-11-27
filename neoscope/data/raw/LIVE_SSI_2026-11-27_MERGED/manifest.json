@@ -2,30 +2,33 @@
   "mode": "LIVE",
   "synthetic": false,
   "counts": {
-    "marketInfo": 13154,
+    "stockInfo": 196309,
     "ssi_indexsummary": 10975,
+    "marketInfo": 13154,
     "ssi_quote": 131292,
-    "ssi_room": 2146,
     "ssi_trade": 56959,
-    "stockInfo": 196309
+    "ssi_room": 2146
   },
   "total_messages": 410835,
-  "closed_at": "2026-11-27T19:09:53.445160+07:00",
+  "closed_at": "2026-11-27T19:57:16.933588+07:00",
   "sha256": {
-    "marketInfo.jsonl.gz": "4f6ae65873f2c0d8dfea853db9c0404764839789f6245f3a8bcfdebbd5205d7e",
-    "ssi_indexsummary.jsonl.gz": "d03b40aed8d952d728cc82f58193d3aed5c52db84d78fa91de4e1c8808073926",
-    "ssi_quote.jsonl.gz": "262ab7fc40a135eb2ff36bda270e8e47ab2647bc17a198d8c57a5fb98e020899",
-    "ssi_room.jsonl.gz": "272bb734038d92be773cc63cf792adc6f498dd2cf2d85b02049f7b88b11bc5e1",
-    "ssi_trade.jsonl.gz": "e2c04060946ff01dd7db30523cd031e2e8b895603466bfc9198187158b7c5104",
-    "stockInfo.jsonl.gz": "aba133da51f783c23dfec3e382d0a752c0f7dab01557078a828e942f0fd39267"
+    "marketInfo.jsonl.gz": "cc9b1e2a2e21195ddcf8b19b3a089abccf32a17153aaba7b1f67125dd649f513",
+    "ssi_indexsummary.jsonl.gz": "022360e233f4b8322dd41e5fc308ae40f433ba29aad607c3bd8e32857676354f",
+    "ssi_quote.jsonl.gz": "4c5fa54d190ecd08393f3222f5d9ae79c29e8ed8c71e4530da6a090207b3964e",
+    "ssi_room.jsonl.gz": "d912daac06537bb88f813891fa1933717fdad2bb20e4c6fc1c8d4b7ad6165fbe",
+    "ssi_trade.jsonl.gz": "0335d965312823dc8f80083c97159b4c4915914629f76d38dee97ac5b4f515bd",
+    "stockInfo.jsonl.gz": "6537bcb853becee523820b0d70c51e4ac474b3087db588385886f4eb13f02e63"
   },
   "provider": "SSI FastConnect API v3",
-  "source": "Merged SSI FastConnect market-data captures",
+  "source": "Merged SSI FastConnect captures, globally ordered by arrival_ts",
   "session_date": "2026-11-27",
   "config_hash": "21fe91fed7d112f3",
   "canonical_price_unit": "VND",
   "ssi_quote_price_conversion": "SSI quote book prices × 1000 to VND; SDK-decoded provider-shaped messages retained, not wire bytes",
   "merged": true,
+  "merge_order": "arrival_ts ascending; source index and source_seq break ties",
+  "arrival_start": "2026-11-27T08:44:13.806740+07:00",
+  "arrival_end": "2026-11-27T15:29:16.717326+07:00",
   "merged_sources": [
     {
       "directory": "LIVE_SSI_2026-11-27_083506_cdfd2788_RECOVERED_20261127_153101_fb67e9b9",
@@ -115,6 +118,11 @@
         "ssi_trade": 1,
         "stockInfo": 1
       }
-    }
+    },
+    "global_sequence_gaps_after_merge": 0,
+    "source_sequence_preserved_as": [
+      "merge_source",
+      "source_seq"
+    ]
   }
 }
