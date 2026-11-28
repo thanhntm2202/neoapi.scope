@@ -8,7 +8,7 @@ SSI FastConnect v3 is the default and primary live market-data provider in NeoSc
 |---|---|---|---|
 | `quote` | `ssi_quote` | `stockInfo` | Keeps up to five bid/ask levels in adapter state; maps first three levels into the established research schema. Quote and market prices are converted from VND thousands to VND. |
 | `trade` | `ssi_trade` | `stockInfo` | Trade `p`, `o`, `h`, `l`, `a` and cumulative volume `v`; prices and average are published in VND. Cumulative value is `a × v` when both are present. |
-| `room` | `ssi_room` | `stockInfo` | Foreign room and remaining-room fields are mapped when SSI sends the room topic. SSI buy/sell quantity/value fields stay in RAW because their counter semantics are not specified in the current contract. |
+| `room` | `ssi_room` | `stockInfo` | Maps `current_room/total_room` and session-cumulative `buy_value/sell_value` (`buy_quantity/sell_quantity`) to compute monotonic `d_f_net_val = Δbuy_value − Δsell_value` (fallback `−Δf_remain × Mid` labeled `DERIVED_ROOM` when counters are absent). |
 | `market` | `ssi_market` | `stockInfo` | Reference, floor, and ceiling price; conversion to VND. |
 | `indexsummary` | `ssi_indexsummary` | `marketInfo` | Index value, breadth, market session, cumulative matched/put-through volume and value. |
 | `market.flag` | `ssi_marketflag` | `marketSession` | Board, session flag, and provider event time are retained; subscription state is checked against the server's `LIST_SUBSCRIPTION` response. |
@@ -46,7 +46,7 @@ Kỹ thuật dùng chung với client NEO: token-bucket tần suất (mặc đ�
 - SSI's current quote contract documents complete visible-level lists and notes that a future upgrade may send changed values only. The adapter replaces the current book from the present full-list message. Recheck and redesign the update merge if SSI changes that contract; do not treat a sparse message as a complete book.
 - Quote/book and market-band values follow the published examples' thousand-VND scale, while trade values use VND. Check a known symbol against SSI's display before interpreting live outputs.
 - The daily average times daily volume approximates cumulative traded value using the published average field. It is not a reconstruction from every execution. Use source tick-level trades for trade-level studies.
-- SSI documents foreign buy/sell quantity/value fields but the current contract does not specify whether they are per-event or session-cumulative. They are retained in RAW and excluded from cumulative-flow analytics until verified.
+- SSI `ssi_room` messages emit session-cumulative monotonic `buy_value`/`sell_value` and `buy_quantity`/`sell_quantity` counters. NeoScope computes incremental `d_f_net_val = Δbuy_value − Δsell_value` (reset/late-arrival guarded) with explicit `CONFIRMED` provenance, or falls back to `−Δf_remain × Mid` (`DERIVED_ROOM`) when buy/sell counters are absent.
 - Feed coverage, entitlement, market hours, and network interruption affect what the recorder observes. The manifest and quality panel should be examined before interpreting a result.
 
 ## Official references

@@ -74,6 +74,7 @@ export interface RawReplayFrame {
     foreignRoom: number | null;
     foreignRemainPct: number | null;
     dForeignNetVal: number | null;
+    dForeignNetSource?: 'CONFIRMED' | 'DERIVED_ROOM' | null;
   };
   dom: {
     asks: StreamDomLevel[];
@@ -333,6 +334,7 @@ export class StreamingRawNormalizer {
           foreignRoom: null,
           foreignRemainPct: null,
           dForeignNetVal: null,
+          dForeignNetSource: null,
         },
         dom: {
           asks: [
@@ -573,6 +575,7 @@ export class StreamingRawNormalizer {
     const rawFSellVol = parseNum(payload.foreignSellVolume ?? payload.foreignSellVol ?? payload.fsq ?? payload.fSellVol).value;
 
     let dForeignNetVal: number | null = null;
+    let dForeignNetSource: 'CONFIRMED' | 'DERIVED_ROOM' | null = null;
     if (rawFBuyVal !== null && rawFSellVal !== null) {
       const bStep = advanceMonotonic(rawFBuyVal, st.cumFBuyVal);
       const sStep = advanceMonotonic(rawFSellVal, st.cumFSellVal);
@@ -580,9 +583,11 @@ export class StreamingRawNormalizer {
       st.cumFSellVal = sStep.next;
       if (bStep.delta !== null && sStep.delta !== null) {
         dForeignNetVal = bStep.delta - sStep.delta;
+        dForeignNetSource = 'CONFIRMED';
       } else if (st.cumFBuyVal === rawFBuyVal && st.cumFSellVal === rawFSellVal && rawFBuyVal === bStep.next) {
         // First tick with explicit cumulative/net foreign values when starting fresh
         dForeignNetVal = rawFBuyVal - rawFSellVal;
+        dForeignNetSource = 'CONFIRMED';
       }
     } else if (rawCumFNet !== null) {
       if (st.cumForeignNetVal !== null) {
@@ -591,6 +596,7 @@ export class StreamingRawNormalizer {
         dForeignNetVal = rawCumFNet;
       }
       st.cumForeignNetVal = rawCumFNet;
+      dForeignNetSource = 'CONFIRMED';
     } else if (rawFBuyVol !== null && rawFSellVol !== null && effMid !== null) {
       const bvStep = advanceMonotonic(rawFBuyVol, st.cumFBuyVol);
       const svStep = advanceMonotonic(rawFSellVol, st.cumFSellVol);
@@ -598,6 +604,7 @@ export class StreamingRawNormalizer {
       st.cumFSellVol = svStep.next;
       if (bvStep.delta !== null && svStep.delta !== null) {
         dForeignNetVal = (bvStep.delta - svStep.delta) * effMid;
+        dForeignNetSource = 'CONFIRMED';
       }
     } else if (
       foreignRemain !== null &&
@@ -607,6 +614,7 @@ export class StreamingRawNormalizer {
       !flags.has('LATE_ARRIVAL')
     ) {
       dForeignNetVal = -(foreignRemain - st.prevForeignRemain) * effMid;
+      dForeignNetSource = 'DERIVED_ROOM';
     }
     if (foreignRemain !== null) {
       st.prevForeignRemain = foreignRemain;
@@ -761,6 +769,7 @@ export class StreamingRawNormalizer {
         foreignRoom,
         foreignRemainPct,
         dForeignNetVal,
+        dForeignNetSource,
       },
       dom: {
         asks: [...asks].reverse(),

@@ -1,5 +1,6 @@
 import React from 'react';
 import { C_ACCENT } from '../lib/format';
+import { NeoScopeLogo, NeoScopeWordmark } from './NeoScopeBrand';
 
 export interface PillItem {
   label: string;
@@ -25,25 +26,43 @@ export interface AlertFeedItem {
   raw?: any;
 }
 
-export const HeroBanner: React.FC<{ brand: string; title: string; subtitle: string }> = ({
-  brand,
-  title,
-  subtitle,
-}) => (
+export const HeroBanner: React.FC<{
+  brand: string;
+  providerLabel?: string;
+  title: string;
+  subtitle: string;
+}> = ({ brand, providerLabel, title, subtitle }) => (
   <div className="neoscope-hero">
-    <div className="hero-brand">{brand}</div>
-    <h1 className="hero-title">{title}</h1>
-    <div className="hero-sub">{subtitle}</div>
+    <div className="hero-grid-layout">
+      <div className="hero-copy-col">
+        <div className="hero-brand-lockup">
+          <NeoScopeWordmark variant="hero" />
+          <span className="hero-brand-sep" aria-hidden="true">
+            /
+          </span>
+          <span className="hero-brand">
+            {providerLabel || brand.replace(/^NEOSCOPE\s*·?\s*/i, '')}
+          </span>
+        </div>
+        <h1 className="hero-title">{title}</h1>
+        <div className="hero-sub">{subtitle}</div>
+      </div>
+      <div className="hero-crest-frame" aria-hidden="true">
+        <NeoScopeLogo variant="hero" />
+      </div>
+    </div>
   </div>
 );
 
 export const StatusStrip: React.FC<{ brand: string; title: string; pills: PillItem[] }> = ({
-  brand,
   title,
   pills,
 }) => (
   <div className="status-strip">
-    <span className="s-brand">{brand}</span>
+    <span className="s-brand-lockup">
+      <NeoScopeLogo variant="mini" />
+      <NeoScopeWordmark variant="strip" />
+    </span>
     <span className="s-sep" aria-hidden="true">
       /
     </span>
@@ -203,7 +222,11 @@ export const NeoFooter: React.FC<{ provider: string; mode: string; configHash: s
   configHash,
 }) => (
   <div className="neoscope-footer">
-    <b>NeoScope</b> — công cụ phân tích thanh khoản &amp; vi cấu trúc thị trường chứng khoán Việt Nam.
+    <span className="footer-brand-inline">
+      <NeoScopeLogo variant="mini" />
+      <NeoScopeWordmark variant="strip" />
+    </span>{' '}
+    — công cụ phân tích thanh khoản &amp; vi cấu trúc thị trường chứng khoán Việt Nam.
     Sản phẩm phục vụ nghiên cứu và hỗ trợ ra quyết định; <b>không phải khuyến nghị đầu tư</b>, không đặt lệnh thật, không dự báo giá dài hạn.
     <div className="f-row">
       <span className="f-item">Nguồn dữ liệu: SSI FastConnect API v3 (NEO API dự phòng)</span>

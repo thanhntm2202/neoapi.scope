@@ -1289,7 +1289,13 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                     <div className="kpi-value" style={{ color: foreignTracker.netFlowWindow >= 0 ? C_GOOD : C_BAD, fontSize: 15.5 }}>
                       {foreignTracker.netFlowWindow >= 0 ? '+' : ''}{fmtVnd(foreignTracker.netFlowWindow)} đ
                     </div>
-                    <div className="kpi-sub">buy − sell xác nhận</div>
+                    <div className="kpi-sub">
+                      {sessionData?.foreignNetMeta?.rawUninferred || provider === 'SSI'
+                        ? `Dữ liệu thô SSI · chưa suy diễn semantics (${foreignTracker.contractAudit.flowState === 'DERIVED_ROOM' ? '−Δf_remain × Mid' : 'raw'})`
+                        : foreignTracker.contractAudit.flowState === 'DERIVED_ROOM'
+                          ? 'nội suy −Δf_remain × Mid'
+                          : 'buy − sell xác nhận'}
+                    </div>
                   </div>
                   <div className="kpi-card">
                     <div className="kpi-label">MA10 phiên ({tapeSym})</div>
@@ -1465,7 +1471,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
               className="btn"
               onClick={() => downloadCsv(
                 `foreign-room-${session}-${tapeSym}.csv`,
-                ['symbol', 'foreignRemainShares', 'foreignRoomShares', 'remainPct', 'remainValueVnd', 'foreignNetVal', 'roomStatus', 'flowStatus'],
+                ['symbol', 'foreignRemainShares', 'foreignRoomShares', 'remainPct', 'remainValueVnd', 'foreignNetVal', 'roomStatus', 'flowStatus', 'semanticsFlag'],
                 (sessionData?.watchlist || []).map((r: any) => [
                   r.symbol,
                   r.foreignRemain ?? '',
@@ -1474,13 +1480,31 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                   r.foreignRemainValueVnd != null ? Math.round(r.foreignRemainValueVnd) : '',
                   r.foreignNetVal ?? '',
                   r.foreignRemainPct != null ? 'ROOM_CONFIRMED' : 'ROOM_MISSING',
-                  r.foreignNetVal != null ? 'FLOW_CONFIRMED' : 'FLOW_MISSING',
+                  r.foreignNetVal == null
+                    ? 'FLOW_MISSING'
+                    : r.foreignFlowSource === 'DERIVED_ROOM'
+                      ? 'FLOW_DERIVED_ROOM'
+                      : 'FLOW_CONFIRMED',
+                  r.foreignNetSemantics ??
+                    (r.foreignNetVal == null
+                      ? 'MISSING'
+                      : provider === 'SSI'
+                        ? 'RAW_UNINFERRED'
+                        : 'CONFIRMED_SEMANTICS'),
                 ]),
               )}
             >
               <Download size={14} /> Tải CSV tracker
             </button>
           </div>
+          {(sessionData?.foreignNetMeta?.rawUninferred || provider === 'SSI') && (
+            <div className="callout info" style={{ marginTop: 10, marginBottom: 10 }}>
+              <span>
+                <strong>Cờ dữ liệu thô (SSI · RAW_UNINFERRED):</strong> <code>foreignNetVal</code> được mở khóa hiển thị minh bạch trực tiếp từ SSI và gắn cờ{' '}
+                <strong>Dữ liệu thô · chưa suy diễn semantics</strong> (chưa gán nghĩa mua/bán chuẩn hóa).
+              </span>
+            </div>
+          )}
           <div className="table-wrap">
             <table className="neo-table compact">
               <thead>
@@ -1492,7 +1516,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                   <th className="num">Sức chứa (VND)</th>
                   <th className="num">NN ròng (phiên)</th>
                   <th>Trạng thái Room</th>
-                  <th>Trạng thái Flow</th>
+                  <th>Trạng thái Flow &amp; Semantics</th>
                 </tr>
               </thead>
               <tbody>
@@ -1504,6 +1528,9 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                         ? Number(r.foreignRemain) * Number(r.midLast)
                         : null;
                   const roomOk = r.foreignRemainPct != null && Number.isFinite(r.foreignRemainPct);
+                  const isRawUninferred = Boolean(
+                    r.foreignNetVal != null && (r.foreignNetRawUninferred || provider === 'SSI'),
+                  );
                   return (
                     <tr key={r.symbol} className={r.symbol === tapeSym ? 'active-tape-row' : undefined}>
                       <td>
@@ -1534,10 +1561,25 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                       <td>
                         <span
                           className={`room-risk-pill ${
-                            r.foreignNetVal != null ? 'sufficient' : 'nodata'
+                            r.foreignNetVal == null
+                              ? 'nodata'
+                              : isRawUninferred || r.foreignFlowSource === 'DERIVED_ROOM'
+                                ? 'watch'
+                                : 'sufficient'
                           }`}
+                          title={
+                            isRawUninferred
+                              ? 'Dữ liệu thô từ SSI chưa qua suy diễn semantics mua/bán'
+                              : undefined
+                          }
                         >
-                          {r.foreignNetVal != null ? 'Flow: Xác nhận' : 'Flow: Chưa có'}
+                          {r.foreignNetVal == null
+                            ? 'Flow: Chưa có'
+                            : isRawUninferred
+                              ? `Thô · Chưa suy diễn (${r.foreignFlowSource === 'DERIVED_ROOM' ? 'ΔRoom' : 'SSI'})`
+                              : r.foreignFlowSource === 'DERIVED_ROOM'
+                                ? 'Flow: ΔRoom×Mid'
+                                : 'Flow: Buy−Sell'}
                         </span>
                       </td>
                     </tr>
@@ -1547,7 +1589,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             </table>
           </div>
           <div className="small-caption" style={{ marginBottom: 0 }}>
-            <strong>Provenance:</strong> Room = <code>foreignRemain / foreignRoom</code> (đơn vị cổ phiếu, quy đổi VND theo mid gần nhất); Buy/Sell flow chỉ mở khi nguồn xác nhận counter semantics.
+            <strong>Provenance:</strong> Room = <code>foreignRemain / foreignRoom</code> (đơn vị cổ phiếu, quy đổi VND theo mid gần nhất); Flow ưu tiên cặp counter <code>Buy − Sell</code> (<code>ssi_room / d_f_net_val</code>), tự động nội suy <code>−Δf_remain × Mid</code> khi chỉ có chuỗi room, và gắn cờ <code>RAW_UNINFERRED</code> đối với dữ liệu thô SSI chưa suy diễn semantics.
           </div>
         </div>
       </>

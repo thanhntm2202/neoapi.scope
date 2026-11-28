@@ -157,6 +157,27 @@ export const ForeignNetFlowPanel: React.FC<ForeignNetFlowPanelProps> = ({
             <span>Recharts Dual-Axis</span>
             <span aria-hidden="true">·</span>
             <span>{provider}</span>
+            <span aria-hidden="true">·</span>
+            <span
+              style={{
+                color:
+                  provider === 'SSI' && flowSummary.contractAudit.flowState !== 'MISSING'
+                    ? '#fbbf24'
+                    : flowSummary.contractAudit.flowState === 'CONFIRMED'
+                      ? '#4dd0c1'
+                      : flowSummary.contractAudit.flowState === 'DERIVED_ROOM'
+                        ? '#fbbf24'
+                        : '#94a3b8',
+              }}
+            >
+              {flowSummary.contractAudit.flowState === 'MISSING'
+                ? 'Chưa có Flow'
+                : provider === 'SSI'
+                  ? 'Dữ liệu thô · chưa suy diễn semantics'
+                  : flowSummary.contractAudit.flowState === 'CONFIRMED'
+                    ? 'Buy−Sell xác nhận'
+                    : 'Nội suy ΔRoom×Mid'}
+            </span>
           </div>
           <h3 className="sec-title" style={{ margin: '2px 0 0 0' }}>
             Foreign Net Flow vs. Trung bình 10 phiên (MA10) &amp; Vận tốc Cạn Room ({symbol})

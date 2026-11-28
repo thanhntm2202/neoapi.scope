@@ -178,15 +178,19 @@ export async function readTable(
   columns?: string[],
 ): Promise<Record<string, any>[]> {
   const parquetPath = path.join(baseDir, `${stem}.parquet`);
-  if (fs.existsSync(parquetPath)) {
+  const jsonGzPath = path.join(baseDir, `${stem}.json.gz`);
+  const hasParquet = fs.existsSync(parquetPath);
+  const hasJsonGz = fs.existsSync(jsonGzPath);
+
+  if (hasParquet && (!hasJsonGz || fs.statSync(parquetPath).mtimeMs >= fs.statSync(jsonGzPath).mtimeMs)) {
     return readParquet(parquetPath, columns);
   }
-  const jsonGzPath = path.join(baseDir, `${stem}.json.gz`);
-  if (fs.existsSync(jsonGzPath)) {
+  if (hasJsonGz) {
     try {
       const parsed = JSON.parse(zlib.gunzipSync(fs.readFileSync(jsonGzPath)).toString('utf-8'));
       return Array.isArray(parsed) ? parsed.map(normalizeRow) : [];
     } catch {
+      if (hasParquet) return readParquet(parquetPath, columns);
       return [];
     }
   }

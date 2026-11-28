@@ -196,6 +196,7 @@ export interface RealtimeWatchlistRow {
   foreignRemainPct: number | null;
   foreignRemainValueVnd: number | null;
   foreignNetVal: number | null;
+  foreignFlowSource?: 'CONFIRMED' | 'DERIVED_ROOM' | 'MISSING';
   alertCount: number;
   rareAlertCount: number;
 }
@@ -555,6 +556,7 @@ export class RealtimeSurveillanceEngine {
   private alertCountBySymbol = new Map<string, { total: number; rare: number }>();
   private foreignNetSumBySymbol = new Map<string, number>();
   private foreignNetCntBySymbol = new Map<string, number>();
+  private foreignFlowSourceBySymbol = new Map<string, 'CONFIRMED' | 'DERIVED_ROOM'>();
   private lastForeignRemainBySymbol = new Map<string, { pct: number; tsMs: number }>();
   private lastRoomAlertTsBySymbol = new Map<string, number>();
   private recentAlerts: RealtimeAlertItem[] = [];
@@ -755,6 +757,7 @@ export class RealtimeSurveillanceEngine {
     this.alertCountBySymbol.clear();
     this.foreignNetSumBySymbol.clear();
     this.foreignNetCntBySymbol.clear();
+    this.foreignFlowSourceBySymbol.clear();
     this.lastForeignRemainBySymbol.clear();
     this.lastRoomAlertTsBySymbol.clear();
     this.lastBookBySymbol.clear();
@@ -1059,6 +1062,7 @@ export class RealtimeSurveillanceEngine {
 
       // SSI FastConnect v3 is approved as full replacement/primary source; accept explicit or room-derived flow
       const dForeignNet = frame.normalized.dForeignNetVal;
+      const dForeignSrc = frame.normalized.dForeignNetSource;
       if (dForeignNet !== null && Number.isFinite(dForeignNet)) {
         this.foreignNetSumBySymbol.set(
           frame.symbol,
@@ -1068,6 +1072,12 @@ export class RealtimeSurveillanceEngine {
           frame.symbol,
           (this.foreignNetCntBySymbol.get(frame.symbol) || 0) + 1,
         );
+        const prevSrc = this.foreignFlowSourceBySymbol.get(frame.symbol);
+        if (dForeignSrc === 'CONFIRMED') {
+          this.foreignFlowSourceBySymbol.set(frame.symbol, 'CONFIRMED');
+        } else if (dForeignSrc === 'DERIVED_ROOM' && prevSrc !== 'CONFIRMED') {
+          this.foreignFlowSourceBySymbol.set(frame.symbol, 'DERIVED_ROOM');
+        }
       }
 
       const tickRow: RealtimeTickRow = {
@@ -1457,6 +1467,10 @@ export class RealtimeSurveillanceEngine {
       const netCnt = this.foreignNetCntBySymbol.get(sym) || 0;
       const foreignNetVal =
         netCnt > 0 ? (this.foreignNetSumBySymbol.get(sym) ?? 0) : null;
+      const foreignFlowSource: 'CONFIRMED' | 'DERIVED_ROOM' | 'MISSING' =
+        foreignNetVal !== null
+          ? (this.foreignFlowSourceBySymbol.get(sym) ?? 'DERIVED_ROOM')
+          : 'MISSING';
 
       const cnt = this.alertCountBySymbol.get(sym) || { total: 0, rare: 0 };
 
@@ -1480,6 +1494,7 @@ export class RealtimeSurveillanceEngine {
         foreignRemainPct: fPct,
         foreignRemainValueVnd: fVal,
         foreignNetVal,
+        foreignFlowSource,
         alertCount: cnt.total,
         rareAlertCount: cnt.rare,
       });

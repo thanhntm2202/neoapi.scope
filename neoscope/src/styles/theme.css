@@ -92,33 +92,144 @@ summary:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 2px 4px 10px 4px;
-  border-bottom: 1px solid var(--border);
+  padding: 2px 2px 11px 2px;
+  border-bottom: 1px solid rgba(56, 189, 248, 0.16);
 }
 
 .sidebar-brand {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 800;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--text-bright);
+  gap: 9px;
+  min-width: 0;
 }
 
-.brand-mark {
+.ns-logo-svg {
+  display: block;
+  flex-shrink: 0;
+}
+
+.ns-logo-sidebar {
+  width: 46px;
+  height: 28px;
+  border-radius: 6px;
+  border: 1px solid rgba(52, 211, 153, 0.34);
+  box-shadow:
+    0 3px 10px rgba(4, 7, 13, 0.72),
+    0 0 12px rgba(16, 185, 129, 0.16);
+}
+
+.ns-logo-mini {
+  width: 28px;
+  height: 17px;
+  border-radius: 4px;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  box-shadow: 0 1px 6px rgba(4, 7, 13, 0.65);
+}
+
+.ns-logo-hero {
+  width: 100%;
+  height: 100%;
+  border-radius: 9px;
+  background: #04070d;
+}
+
+/* Avant-garde layered neon-tech NEOSCOPE wordmark */
+.ns-wordmark {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  font-family: 'Chakra Petch', 'Plus Jakarta Sans', sans-serif;
+  font-style: italic;
+  font-weight: 700;
+  text-transform: uppercase;
+  line-height: 1;
+  user-select: none;
+  white-space: nowrap;
+  z-index: 1;
+}
+
+.ns-wordmark-sidebar {
+  font-size: 16px;
+  letter-spacing: 0.08em;
+}
+
+.ns-wordmark-strip {
+  font-size: 13.5px;
+  letter-spacing: 0.09em;
+}
+
+.ns-wordmark-hero {
+  font-size: clamp(23px, 2.35vw, 30px);
+  letter-spacing: 0.1em;
+}
+
+.ns-wm-neo {
+  background: linear-gradient(125deg, #d1fae5 0%, #34d399 45%, #38bdf8 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter:
+    drop-shadow(1.5px 2px 0 rgba(4, 47, 46, 0.92))
+    drop-shadow(0 0 8px rgba(52, 211, 153, 0.42));
+}
+
+.ns-wordmark-hero .ns-wm-neo {
+  filter:
+    drop-shadow(2px 3px 0 rgba(4, 47, 46, 0.95))
+    drop-shadow(0 0 12px rgba(52, 211, 153, 0.48));
+}
+
+.ns-wm-split {
+  display: inline-block;
+  width: 2px;
+  height: 0.86em;
+  margin: 0 3px 0 4px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #6ee7b7 0%, #38bdf8 55%, #f87171 100%);
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.7);
+  transform: skewX(-16deg);
+}
+
+.ns-wm-scope {
+  display: inline-flex;
+  align-items: center;
+  background: linear-gradient(180deg, #ffffff 0%, #cbd5e1 70%, #94a3b8 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter:
+    drop-shadow(1.5px 2px 0 rgba(15, 23, 42, 0.95))
+    drop-shadow(0 0 6px rgba(56, 189, 248, 0.24));
+}
+
+.ns-wordmark-hero .ns-wm-scope {
+  filter:
+    drop-shadow(2px 3px 0 rgba(2, 6, 23, 0.98))
+    drop-shadow(0 0 10px rgba(56, 189, 248, 0.3));
+}
+
+.ns-wm-lens {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 5px;
-  background: var(--accent);
-  color: #ffffff;
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0;
+  color: #f0f9ff;
+  text-shadow: 0 0 10px rgba(56, 189, 248, 0.72);
+  padding: 0 1px;
+}
+
+.ns-wordmark-hero .ns-wm-lens::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 3.5px;
+  height: 3.5px;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 6px #34d399;
+  transform: translate(-48%, -50%);
+  pointer-events: none;
 }
 
 .tv-search-trigger {
@@ -512,36 +623,91 @@ summary:focus-visible {
 
 /* Hero Banner (Tổng quan) */
 .neoscope-hero {
-  border-radius: 8px;
+  border-radius: 10px;
   padding: 18px 22px;
   margin-bottom: 6px;
-  background: var(--panel);
-  border: 1px solid var(--border);
+  background:
+    radial-gradient(95% 130% at 88% 22%, rgba(16, 185, 129, 0.12) 0%, rgba(56, 189, 248, 0.06) 38%, rgba(15, 23, 42, 0.96) 74%, #090e1a 100%),
+    linear-gradient(180deg, #111827 0%, #0b101b 100%);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 12px 30px -14px rgba(2, 6, 23, 0.8);
+}
+
+.hero-grid-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 232px;
+  gap: 22px;
+  align-items: center;
+}
+
+.hero-copy-col {
+  min-width: 0;
+}
+
+.hero-brand-lockup {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 9px;
+}
+
+.hero-brand-sep {
+  color: rgba(148, 163, 184, 0.45);
+  font-size: 14px;
 }
 
 .hero-brand {
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: #5b8cff;
-  margin-bottom: 6px;
+  color: #7dd3fc;
+}
+
+.hero-crest-frame {
+  width: 232px;
+  aspect-ratio: 5 / 3;
+  border-radius: 11px;
+  padding: 2px;
+  background: linear-gradient(
+    135deg,
+    rgba(52, 211, 153, 0.42) 0%,
+    rgba(56, 189, 248, 0.24) 50%,
+    rgba(248, 113, 113, 0.4) 100%
+  );
+  box-shadow:
+    0 14px 28px -10px rgba(2, 6, 23, 0.85),
+    0 0 22px -6px rgba(52, 211, 153, 0.26);
 }
 
 .hero-title {
-  font-size: 24px;
+  font-size: 23px;
   font-weight: 800;
   letter-spacing: -0.02em;
   color: var(--text-bright);
   margin: 0;
+  text-wrap: balance;
 }
 
 .hero-sub {
-  color: var(--muted);
+  color: #94a3b8;
   font-size: 13px;
   margin-top: 6px;
-  max-width: 1040px;
+  max-width: 960px;
   line-height: 1.55;
+}
+
+@media (max-width: 960px) {
+  .hero-grid-layout {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .hero-crest-frame {
+    width: 196px;
+  }
 }
 
 /* TradingView Status Strip & Unboxed Metadata Strip */
@@ -553,17 +719,22 @@ summary:focus-visible {
   padding: 8px 14px;
   margin-bottom: 12px;
   border-radius: 6px;
-  background: var(--panel);
-  border: 1px solid var(--border);
+  background: linear-gradient(90deg, rgba(15, 23, 42, 0.96) 0%, var(--panel) 50%);
+  border: 1px solid rgba(56, 189, 248, 0.18);
 }
 
-.status-strip .s-brand {
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  color: #5b8cff;
-  text-transform: uppercase;
+.s-brand-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   white-space: nowrap;
+}
+
+.footer-brand-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  vertical-align: middle;
 }
 
 .status-strip .s-sep {

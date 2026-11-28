@@ -7,6 +7,7 @@ import {
   computeObiDirection,
   computeResilienceEpisodes,
   enrichDerivedForeignSnaps,
+  mergeSsiRoomEventsIntoSnaps,
   reconstructMergedSsi5sSnaps,
   reconstructStockInfo5sSnaps,
   runExpandingAlerts,
@@ -316,4 +317,60 @@ test('walk-forward OOS validation enforces strict chronological fold split and r
     warmupSessions: 1,
   });
   assert.ok(alerts.every((a) => a.session_date !== '2026-11-19'));
+});
+
+test('mergeSsiRoomEventsIntoSnaps merges monotonic ssi_room buy/sell deltas and avoids double-counting', () => {
+  const baseSnaps = buildSyntheticTestDataset(['2026-11-25'], ['FPT']).map((s) => ({
+    ...s,
+    d_f_net_val: null,
+    f_remain: s.f_remain,
+    f_room: s.f_room,
+  }));
+  // Reset f_remain on first snap to test backfill
+  baseSnaps[0].f_remain = null;
+  baseSnaps[0].f_room = null;
+
+  const t0 = Date.parse('2026-11-25T09:15:00+07:00');
+  const rooms = [
+    {
+      seq: 1,
+      arrival_ts: new Date(t0 + 2_000).toISOString(),
+      channel: 'ssi_room',
+      data: {
+        type: 'room',
+        trading_time: '2026/11/25 09:15:00',
+        symbol: 'FPT',
+        total_room: 924_000_000,
+        current_room: 458_000_000,
+        buy_value: 5_000_000_000,
+        sell_value: 2_000_000_000,
+      },
+    },
+    {
+      seq: 2,
+      arrival_ts: new Date(t0 + 62_000).toISOString(),
+      channel: 'ssi_room',
+      data: {
+        type: 'room',
+        trading_time: '2026/11/25 09:16:00',
+        symbol: 'FPT',
+        total_room: 924_000_000,
+        current_room: 457_500_000,
+        buy_value: 9_000_000_000,
+        sell_value: 3_000_000_000,
+      },
+    },
+  ];
+
+  const merged = mergeSsiRoomEventsIntoSnaps(baseSnaps, rooms, '2026-11-25');
+  assert.equal(merged[0].f_remain, 458_000_000);
+  assert.equal(merged[0].f_room, 924_000_000);
+  const sumConfirmed = merged.reduce((acc, s) => acc + (s.d_f_net_val ?? 0), 0);
+  // Cumulative buy_value - sell_value at end = 9B - 3B = 6B (+3B + +3B)
+  assert.equal(sumConfirmed, 6_000_000_000);
+
+  // enrichDerivedForeignSnaps must NOT add synthetic room-delta flows on top of already-confirmed d_f_net_val
+  const postEnrich = enrichDerivedForeignSnaps(merged);
+  const sumAfterEnrich = postEnrich.reduce((acc, s) => acc + (s.d_f_net_val ?? 0), 0);
+  assert.equal(sumAfterEnrich, 6_000_000_000);
 });

@@ -736,10 +736,10 @@ export const DataQualityPage: React.FC<DataQualityPageProps> = ({
                   <td>Muộn/reset được gắn cờ</td>
                 </tr>
                 <tr>
-                  <td>foreign room</td>
-                  <td>SSI `totalRoom/currentRoom`; NEO khi payload hỗ trợ</td>
-                  <td>room còn lại / room tổng</td>
-                  <td>Room được hiển thị; foreign buy/sell flow chỉ mở khi counter semantics được xác nhận</td>
+                  <td>foreign room &amp; flow</td>
+                  <td>SSI `ssi_room` (`current_room/total_room`, `buy_value/sell_value`); NEO payload</td>
+                  <td>room còn lại / tổng room + `d_f_net_val`</td>
+                  <td>Ưu tiên delta đơn điệu `buy_value − sell_value`; tự động nội suy `−Δf_remain × Mid` khi thiếu counter và ghi nhãn provenance</td>
                 </tr>
                 <tr>
                   <td><code>indexValue</code></td>

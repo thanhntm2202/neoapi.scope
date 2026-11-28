@@ -25,6 +25,7 @@ import {
   PillRow,
   StatusStrip,
 } from './components/ThemeParts';
+import { NeoScopeLogo, NeoScopeWordmark } from './components/NeoScopeBrand';
 import { GlossaryModal, TermHelpButton } from './components/GlossaryModal';
 import { fmtNum } from './lib/format';
 import {
@@ -39,6 +40,7 @@ import {
 } from './lib/symbolFilter';
 import { filterSymbolsByQuery } from './lib/tradingview';
 import { appendLhsNowSample, type LhsNowSample } from './lib/lhsHistory';
+import { buildEffectiveSessionData } from './lib/effectiveSession';
 import {
   computeOfflineReconnectDelayMs,
   isLiveStatusOffline,
@@ -150,6 +152,10 @@ export function App() {
   const providerStatusRef = useRef<any>(null);
   const lastSsiReconnectAttemptMsRef = useRef<number>(0);
   const ssiReconnectingRef = useRef<boolean>(false);
+  const datasetRef = useRef<string>('');
+  const bootstrapSeqRef = useRef<number>(0);
+  const bootstrapAbortRef = useRef<AbortController | null>(null);
+  const [datasetSwitching, setDatasetSwitching] = useState(false);
 
   useEffect(() => {
     realtimeRef.current = realtime;
@@ -163,6 +169,10 @@ export function App() {
     providerStatusRef.current = providerStatus;
   }, [providerStatus]);
 
+  useEffect(() => {
+    datasetRef.current = dataset;
+  }, [dataset]);
+
   // TradingView Quick Symbol Palette (/ or Cmd/Ctrl+K)
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState('');
@@ -175,17 +185,25 @@ export function App() {
   const [symbolSignals, setSymbolSignals] = useState<SymbolSignal[]>([]);
 
   const loadBootstrap = useCallback(async (dsOverride?: string) => {
+    const seq = ++bootstrapSeqRef.current;
+    if (bootstrapAbortRef.current) {
+      bootstrapAbortRef.current.abort();
+    }
+    const ctrl = new AbortController();
+    bootstrapAbortRef.current = ctrl;
     try {
-      const targetDs = dsOverride !== undefined ? dsOverride : dataset;
+      const targetDs = dsOverride !== undefined ? dsOverride : datasetRef.current;
       const qs = targetDs ? `?dataset=${encodeURIComponent(targetDs)}` : '';
-      const r = await fetch(`/api/bootstrap${qs}`);
+      const r = await fetch(`/api/bootstrap${qs}`, { signal: ctrl.signal });
       const d = await r.json();
+      if (seq !== bootstrapSeqRef.current) return;
       if (!r.ok) throw new Error(d.error || 'Không thể nạp dữ liệu NeoScope');
       setBoot(d);
       setBootErr('');
       setLiveStatus(d.liveStatus || null);
       const resolvedDs = d.settings?.dataset_mode || 'SYNTHETIC';
-      if (!targetDs) setDataset(resolvedDs);
+      datasetRef.current = resolvedDs;
+      setDataset(resolvedDs);
       const sessList: string[] = d.sessions || [];
       setSession((prev) =>
         sessList.length ? (prev && sessList.includes(prev) ? prev : sessList[sessList.length - 1]) : '',
@@ -199,12 +217,17 @@ export function App() {
         prev.length ? prev.filter((x) => allSyms.includes(x)) : defaultWl.length ? defaultWl : allSyms,
       );
     } catch (e: any) {
+      if (e?.name === 'AbortError' || seq !== bootstrapSeqRef.current) return;
       setBootErr(e.message || 'Lỗi kết nối máy chủ');
+    } finally {
+      if (seq === bootstrapSeqRef.current) {
+        setDatasetSwitching(false);
+      }
     }
-  }, [dataset]);
+  }, []);
 
   useEffect(() => {
-    loadBootstrap();
+    void loadBootstrap();
   }, [loadBootstrap]);
 
   useEffect(() => {
@@ -266,8 +289,12 @@ export function App() {
   );
 
   useEffect(() => {
-    if (!session || !bootLoaded) {
+    const bootSessions: string[] = boot?.sessions || [];
+    if (!session || !bootLoaded || !bootSessions.includes(session)) {
       if (bootLoaded && !session) setSessionData(null);
+      return;
+    }
+    if (dataset && bootDatasetMode && bootDatasetMode !== dataset) {
       return;
     }
     let cancelled = false;
@@ -293,7 +320,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [session, symbolsKey, bootLoaded, bootFreshness, dataset, manualSessionTick]);
+  }, [session, symbolsKey, bootLoaded, bootFreshness, bootDatasetMode, boot?.sessions, dataset, manualSessionTick]);
 
   // Global TradingView keyboard shortcuts: / or Cmd/Ctrl+K opens symbol jump; 1..7 switches tab
   useEffect(() => {
@@ -534,8 +561,9 @@ export function App() {
   }, [autoRefresh, boot?.settings?.mode, dataset, handleRefresh]);
 
   const handleDatasetChange = async (newDs: string) => {
+    datasetRef.current = newDs;
     setDataset(newDs);
-    setSession('');
+    setDatasetSwitching(true);
     setSessionData(null);
     setSymbolSignals([]);
     await loadBootstrap(newDs);
@@ -672,121 +700,20 @@ export function App() {
     }
   };
 
-  const effectiveSessionData = useMemo(() => {
-    const canOverlay = Boolean(
-      liveOverlayEnabled && realtime && (realtime.provider === provider || isLiveOverride),
-    );
-    if (!sessionData && !canOverlay) return null;
-    if (!canOverlay || !realtime || !realtime.watchlist.length) {
-      return sessionData;
-    }
-
-    const symSet = new Set(symbols.length ? symbols : allSymsList);
-    const liveWl = realtime.watchlist.filter((w) => symSet.has(w.symbol));
-    const medOf = (vals: number[]) => {
-      const s = [...vals].filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
-      if (!s.length) return null;
-      const m = Math.floor(s.length / 2);
-      return s.length % 2 === 0 ? (s[m - 1] + s[m]) / 2 : s[m];
-    };
-    const liveSpreads = liveWl
-      .map((w) => w.spreadBps)
-      .filter((v): v is number => v !== null && Number.isFinite(v));
-    const liveDepths = liveWl
-      .map((w) => w.depthBidB)
-      .filter((v): v is number => v !== null && Number.isFinite(v));
-    const liveLhs = liveWl
-      .map((w) => w.lhsSeries[w.lhsSeries.length - 1])
-      .filter((v): v is number => v !== null && Number.isFinite(v));
-    const liveAlertsFiltered = realtime.recentAlerts.filter((a) => symSet.has(a.symbol));
-    const liveRareCount = liveAlertsFiltered.filter(
-      (a) => a.priority === 'P1' || a.priority === 'P2',
-    ).length;
-
-    const baseAlerts = isLiveOverride ? [] : sessionData?.dayAlerts || [];
-    const mergedAlerts = [...liveAlertsFiltered, ...baseAlerts];
-    const mergedPulse =
-      liveAlertsFiltered.length > 0
-        ? liveAlertsFiltered.slice(0, 6)
-        : isLiveOverride
-          ? []
-          : sessionData?.alertPulse || [];
-
-    const liveBars = realtime.barsLhs.length > 0 ? realtime.barsLhs : isLiveOverride ? [] : sessionData?.barsLhs || [];
-    const liveSpreadNow =
-      medOf(liveSpreads) ??
-      realtime.kpis.spreadNow ??
-      (isLiveOverride ? null : sessionData?.kpis?.spreadNow ?? null);
-    const liveDepthNow =
-      medOf(liveDepths) ??
-      realtime.kpis.depthNow ??
-      (isLiveOverride ? null : sessionData?.kpis?.depthNow ?? null);
-    const liveLhsNow =
-      medOf(liveLhs) ??
-      realtime.kpis.lhsNow ??
-      (isLiveOverride ? null : sessionData?.kpis?.lhsNow ?? null);
-
-    let liveNarrative = sessionData?.narrative;
-    if (isLiveOverride) {
-      const scored = liveWl
-        .map((w) => ({
-          symbol: w.symbol,
-          lhs: w.lhsSeries[w.lhsSeries.length - 1],
-          midLast: w.midLast,
-          foreignRemainPct: w.foreignRemainPct,
-          foreignNetVal: w.foreignNetVal,
-        }))
-        .filter((x) => x.lhs !== null && Number.isFinite(x.lhs))
-        .sort((a, b) => Number(b.lhs) - Number(a.lhs));
-      const leader = scored[0];
-      const laggard = scored[scored.length - 1];
-      const foreignSumVnd = liveWl.reduce(
-        (acc, w) => acc + (w.foreignNetVal !== null && Number.isFinite(w.foreignNetVal) ? w.foreignNetVal : 0),
-        0,
-      );
-      const foreignDir = foreignSumVnd >= 0 ? 'mua ròng' : 'bán ròng';
-      const fmtB = `${(Math.abs(foreignSumVnd) / 1e9).toFixed(2)} tỷ đ`;
-      liveNarrative = {
-        headline: `Tổng hợp thời gian thực SSI · Phiên ${realtime.sessionDate}`,
-        bullets: [
-          `Đang theo dõi ${liveWl.length}/${allSymsList.length} mã trực tiếp qua SSI FastConnect v3 (REST poll 30s + WebSocket).`,
-          leader && laggard
-            ? `Phân hạng LHS hiện tại: dẫn đầu là ${leader.symbol} (${Number(leader.lhs).toFixed(1)}/100), thấp nhất là ${laggard.symbol} (${Number(laggard.lhs).toFixed(1)}/100).`
-            : 'Đang tích lũy thêm bar 1 phút để phân hạng LHS chéo toàn rổ.',
-          liveSpreadNow !== null && liveDepthNow !== null
-            ? `Sổ lệnh 3 mức đang mở: spread trung vị ${liveSpreadNow.toFixed(2)} bps, độ sâu bid ${liveDepthNow.toFixed(2)} tỷ đ.`
-            : 'Ngoài giờ khớp lệnh / chưa có luồng chào giá L1–L3 trên WS: Spread và Độ sâu giữ trung thực bằng rỗng (—), không bịa sổ lệnh.',
-          `Dòng tiền khối ngoại ghi nhận tổng ${foreignDir} ${fmtB} trên các mã đang theo dõi.`,
-        ],
-        caveat: `Nguồn trực tiếp ${realtime.provider} FastConnect API v3 (tự động đồng bộ nền mỗi 30 giây).`,
-      };
-    }
-
-    return {
-      ...(isLiveOverride ? {} : sessionData || {}),
-      session: isLiveOverride ? realtime.sessionDate : sessionData?.session || realtime.sessionDate,
-      narrative: liveNarrative,
-      indices: isLiveOverride ? (realtime.indices || []) : (sessionData?.indices || []),
-      kpis: {
-        ...(isLiveOverride ? {} : sessionData?.kpis || {}),
-        symbolCount: liveWl.length,
-        spreadNow: liveSpreadNow,
-        spreadPrev: isLiveOverride ? null : sessionData?.kpis?.spreadPrev ?? null,
-        depthNow: liveDepthNow,
-        depthPrev: isLiveOverride ? null : sessionData?.kpis?.depthPrev ?? null,
-        lhsNow: liveLhsNow,
-        lhsPrev: isLiveOverride ? null : sessionData?.kpis?.lhsPrev ?? null,
-        alertCount: liveAlertsFiltered.length,
-        rareCount: liveRareCount,
-      },
-      alertPulse: mergedPulse,
-      dayAlerts: mergedAlerts,
-      barsLhs: liveBars,
-      watchlist: liveWl,
-      availableTapeSymbols: liveWl.map((w) => w.symbol).sort(),
-      symbolSignals: realtime.symbolSignals.length ? realtime.symbolSignals : symbolSignals,
-    };
-  }, [sessionData, liveOverlayEnabled, realtime, provider, isLiveOverride, symbols, allSymsList, symbolSignals]);
+  const effectiveSessionData = useMemo(
+    () =>
+      buildEffectiveSessionData({
+        sessionData,
+        realtime,
+        liveOverlayEnabled,
+        provider,
+        isLiveOverride,
+        symbols,
+        allSymsList,
+        symbolSignals,
+      }),
+    [sessionData, liveOverlayEnabled, realtime, provider, isLiveOverride, symbols, allSymsList, symbolSignals],
+  );
 
   const lhsSliceKey = useMemo(
     () => `${dataset}:${effectiveProvider}:${[...symbols].sort().join(',')}`,
@@ -907,8 +834,8 @@ export function App() {
     <div className="app-shell">
       <div className="mobile-topbar">
         <div className="sidebar-brand">
-          <span className="brand-mark">N</span>
-          NEOSCOPE
+          <NeoScopeLogo variant="sidebar" />
+          <NeoScopeWordmark variant="sidebar" />
         </div>
         <button
           type="button"
@@ -923,8 +850,8 @@ export function App() {
       <aside className={`sidebar ${mobileMenuOpen ? '' : 'collapsed-mobile'}`}>
         <div className="sidebar-brand-row">
           <div className="sidebar-brand">
-            <span className="brand-mark">N</span>
-            NEOSCOPE
+            <NeoScopeLogo variant="sidebar" />
+            <NeoScopeWordmark variant="sidebar" />
           </div>
           <span className="tv-kbd" title="Phím tắt đổi trang 1–7">
             1-7
@@ -1365,6 +1292,7 @@ export function App() {
           <>
             <HeroBanner
               brand={`NEOSCOPE · NGUỒN ${effectiveProvider} FASTCONNECT API v3`}
+              providerLabel={`NGUỒN ${effectiveProvider} FASTCONNECT API v3`}
               title="Phòng phân tích thanh khoản & vi cấu trúc thị trường Việt Nam"
               subtitle="Công cụ nghiên cứu cho nhà đầu tư, môi giới và chuyên viên phân tích: đo sức khỏe thanh khoản (LHS), ước tính chi phí thực thi lệnh giả định theo Implementation Shortfall, và truy nguyên cảnh báo bất thường bằng ngưỡng thống kê. Dữ liệu SSI FastConnect API v3 — chỉ đọc, không đặt lệnh thật, không phải khuyến nghị đầu tư."
             />
@@ -1563,7 +1491,9 @@ export function App() {
           )}
         </section>
 
-        {sessionLoading && <div className="skeleton-bar" aria-label="Đang tải dữ liệu phiên" />}
+        {(sessionLoading || datasetSwitching) && (
+          <div className="skeleton-bar" aria-label="Đang tải dữ liệu phiên" />
+        )}
 
         <div key={page} className="page-transition">
           {page === 'overview' && (

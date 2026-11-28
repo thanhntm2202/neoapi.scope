@@ -375,5 +375,55 @@ test('StreamingRawNormalizer rescales 1000x legacy SSI quote/ref prices and read
   }
 });
 
+test('StreamingRawNormalizer tags dForeignNetSource CONFIRMED for fbv/fsv and DERIVED_ROOM for room-only ticks', () => {
+  const norm = new StreamingRawNormalizer();
+  const r1 = norm.processRecord({
+    seq: 1,
+    arrival_ts: '2026-11-27T09:20:00+07:00',
+    channel: 'ssi_room',
+    data: {
+      symbol: 'FPT',
+      trading_time: '2026/11/27 09:20:00',
+      currentRoom: 460_000_000,
+      totalRoom: 924_000_000,
+      foreignBuyValue: 5_000_000_000,
+      foreignSellValue: 2_000_000_000,
+      bidPrice1: 45_000,
+      askPrice1: 45_100,
+    },
+  });
+  assert.ok(r1);
+  assert.equal(r1.normalized.dForeignNetVal, 3_000_000_000);
+  assert.equal(r1.normalized.dForeignNetSource, 'CONFIRMED');
+
+  const r2 = norm.processRecord({
+    seq: 2,
+    arrival_ts: '2026-11-27T09:20:05+07:00',
+    channel: 'ssi_room',
+    data: {
+      symbol: 'VCB',
+      trading_time: '2026/11/27 09:20:05',
+      currentRoom: 100_000_000,
+      totalRoom: 200_000_000,
+      closePrice: 90_000,
+    },
+  });
+  const r3 = norm.processRecord({
+    seq: 3,
+    arrival_ts: '2026-11-27T09:20:10+07:00',
+    channel: 'ssi_room',
+    data: {
+      symbol: 'VCB',
+      trading_time: '2026/11/27 09:20:10',
+      currentRoom: 99_990_000,
+      totalRoom: 200_000_000,
+      closePrice: 90_000,
+    },
+  });
+  assert.ok(r2 && r3);
+  assert.equal(r3.normalized.dForeignNetVal, 10_000 * 90_000);
+  assert.equal(r3.normalized.dForeignNetSource, 'DERIVED_ROOM');
+});
+
 
 

@@ -390,6 +390,8 @@ export function reconstructStockInfo5sSnaps(
     if (rawFBuyVal !== null && rawFSellVal !== null) {
       if (st.cumFBuyVal !== null && st.cumFSellVal !== null && rawFBuyVal >= st.cumFBuyVal && rawFSellVal >= st.cumFSellVal) {
         dFNet = (rawFBuyVal - st.cumFBuyVal) - (rawFSellVal - st.cumFSellVal);
+      } else if (st.cumFBuyVal === null && st.cumFSellVal === null) {
+        dFNet = rawFBuyVal - rawFSellVal;
       }
       st.cumFBuyVal = st.cumFBuyVal === null ? rawFBuyVal : Math.max(st.cumFBuyVal, rawFBuyVal);
       st.cumFSellVal = st.cumFSellVal === null ? rawFSellVal : Math.max(st.cumFSellVal, rawFSellVal);
@@ -820,6 +822,162 @@ export function reconstructMergedSsi5sSnaps(
   return { snaps: finalizeBinsToSnaps(bins), nRaw, nDuplicatesDropped };
 }
 
+export function mergeSsiRoomEventsIntoSnaps(
+  snaps: SnapRow[],
+  roomEvents: RawTickEvent[],
+  sessionDate: string,
+): SnapRow[] {
+  if (!snaps.length || !roomEvents.length) return snaps;
+
+  const cloned: SnapRow[] = snaps.map((s) => ({ ...s }));
+  const snapsBySym = new Map<string, SnapRow[]>();
+  const snapMapBySymBin = new Map<string, SnapRow>();
+
+  for (const s of cloned) {
+    const sym = String(s.symbol || '').trim().toUpperCase();
+    if (!sym) continue;
+    const arr = snapsBySym.get(sym) || [];
+    arr.push(s);
+    snapsBySym.set(sym, arr);
+    snapMapBySymBin.set(`${sym}|${Math.floor(s.ts_ms / 5000) * 5000}`, s);
+  }
+  for (const arr of snapsBySym.values()) {
+    arr.sort((a, b) => a.ts_ms - b.ts_ms);
+  }
+
+  const sortedRooms = [...roomEvents].sort((a, b) => {
+    const ta = a.data?.trading_time ? parseEventIsoToMs(String(a.data.trading_time)) : Date.parse(a.arrival_ts || '');
+    const tb = b.data?.trading_time ? parseEventIsoToMs(String(b.data.trading_time)) : Date.parse(b.arrival_ts || '');
+    return (Number.isFinite(ta) ? ta : 0) - (Number.isFinite(tb) ? tb : 0) || (a.seq ?? 0) - (b.seq ?? 0);
+  });
+
+  const findTargetSnap = (sym: string, tsMs: number): SnapRow | null => {
+    const binMs = Math.floor(tsMs / 5000) * 5000;
+    const exact = snapMapBySymBin.get(`${sym}|${binMs}`);
+    if (exact) return exact;
+    const list = snapsBySym.get(sym);
+    if (!list || !list.length) return null;
+    // Binary search nearest snapshot within symbol's timeline
+    let lo = 0;
+    let hi = list.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (list[mid].ts_ms < tsMs) lo = mid + 1;
+      else hi = mid;
+    }
+    const candA = list[lo];
+    const candB = lo > 0 ? list[lo - 1] : null;
+    if (!candB) return candA;
+    return Math.abs(candB.ts_ms - tsMs) <= Math.abs(candA.ts_ms - tsMs) ? candB : candA;
+  };
+
+  const stateBySym = new Map<
+    string,
+    {
+      cumFBuyVal: number | null;
+      cumFSellVal: number | null;
+      cumFBuyQty: number | null;
+      cumFSellQty: number | null;
+      prevRemain: number | null;
+      hashes: string[];
+    }
+  >();
+
+  for (const ev of sortedRooms) {
+    const d = ev.data;
+    if (!d) continue;
+    const sym = String(d.symbol || '').trim().toUpperCase();
+    if (!sym || !snapsBySym.has(sym)) continue;
+
+    const evMs = d.trading_time ? parseEventIsoToMs(String(d.trading_time)) : NaN;
+    const arrMs = Date.parse(ev.arrival_ts || '');
+    const tsMs = Number.isFinite(evMs) ? evMs : arrMs;
+    if (!Number.isFinite(tsMs) || tsMs <= 0) continue;
+
+    const { vnDate } = vnDateAndPhaseOfMs(tsMs);
+    if (vnDate !== sessionDate) continue;
+
+    let st = stateBySym.get(sym);
+    if (!st) {
+      st = { cumFBuyVal: null, cumFSellVal: null, cumFBuyQty: null, cumFSellQty: null, prevRemain: null, hashes: [] };
+      stateBySym.set(sym, st);
+    }
+
+    const h = payloadHash({ ch: 'ssi_room', ...d });
+    if (st.hashes.includes(h)) continue;
+    st.hashes.push(h);
+    if (st.hashes.length > 5) st.hashes.shift();
+
+    const buyVal = parseNumRaw(d.buy_value ?? d.foreignBuyValue ?? d.fbv);
+    const sellVal = parseNumRaw(d.sell_value ?? d.foreignSellValue ?? d.fsv);
+    const buyQty = parseNumRaw(d.buy_quantity ?? d.foreignBuyVolume ?? d.fbq);
+    const sellQty = parseNumRaw(d.sell_quantity ?? d.foreignSellVolume ?? d.fsq);
+    const curRem = parseNumRaw(d.current_room ?? d.foreignRemain ?? d.cr);
+    const totRm = parseNumRaw(d.total_room ?? d.foreignRoom ?? d.tr);
+
+    const target = findTargetSnap(sym, tsMs);
+    if (!target) continue;
+
+    let dFNet: number | null = null;
+    if (buyVal !== null && sellVal !== null) {
+      if (st.cumFBuyVal !== null && st.cumFSellVal !== null) {
+        if (buyVal >= st.cumFBuyVal && sellVal >= st.cumFSellVal) {
+          dFNet = (buyVal - st.cumFBuyVal) - (sellVal - st.cumFSellVal);
+          st.cumFBuyVal = Math.max(st.cumFBuyVal, buyVal);
+          st.cumFSellVal = Math.max(st.cumFSellVal, sellVal);
+        } else if (buyVal === 0 && sellVal === 0) {
+          st.cumFBuyVal = 0;
+          st.cumFSellVal = 0;
+        }
+      } else {
+        dFNet = buyVal - sellVal;
+        st.cumFBuyVal = buyVal;
+        st.cumFSellVal = sellVal;
+      }
+    } else if (buyQty !== null && sellQty !== null) {
+      const effMid =
+        target.mid !== null && Number.isFinite(target.mid) && target.mid > 0
+          ? target.mid
+          : target.last_price !== null && Number.isFinite(target.last_price) && target.last_price > 0
+            ? target.last_price
+            : null;
+      if (st.cumFBuyQty !== null && st.cumFSellQty !== null) {
+        if (buyQty >= st.cumFBuyQty && sellQty >= st.cumFSellQty && effMid !== null) {
+          dFNet = ((buyQty - st.cumFBuyQty) - (sellQty - st.cumFSellQty)) * effMid;
+          st.cumFBuyQty = Math.max(st.cumFBuyQty, buyQty);
+          st.cumFSellQty = Math.max(st.cumFSellQty, sellQty);
+        }
+      } else {
+        if (effMid !== null) dFNet = (buyQty - sellQty) * effMid;
+        st.cumFBuyQty = buyQty;
+        st.cumFSellQty = sellQty;
+      }
+    } else if (curRem !== null && st.prevRemain !== null) {
+      const effMid =
+        target.mid !== null && Number.isFinite(target.mid) && target.mid > 0
+          ? target.mid
+          : target.last_price !== null && Number.isFinite(target.last_price) && target.last_price > 0
+            ? target.last_price
+            : null;
+      if (effMid !== null) dFNet = -(curRem - st.prevRemain) * effMid;
+    }
+
+    if (curRem !== null) st.prevRemain = curRem;
+
+    if (dFNet !== null && Number.isFinite(dFNet)) {
+      target.d_f_net_val = (target.d_f_net_val ?? 0) + dFNet;
+    }
+    if (curRem !== null && (target.f_remain === null || !Number.isFinite(target.f_remain))) {
+      target.f_remain = curRem;
+    }
+    if (totRm !== null && (target.f_room === null || !Number.isFinite(target.f_room))) {
+      target.f_room = totRm;
+    }
+  }
+
+  return cloned;
+}
+
 export function enrichDerivedForeignSnaps(snaps: SnapRow[]): SnapRow[] {
   const bySymDate = new Map<string, SnapRow[]>();
   for (const s of snaps) {
@@ -831,6 +989,9 @@ export function enrichDerivedForeignSnaps(snaps: SnapRow[]): SnapRow[] {
   const out: SnapRow[] = [];
   for (const list of bySymDate.values()) {
     list.sort((a, b) => a.ts_ms - b.ts_ms);
+    const hasConfirmedFlow = list.some(
+      (s) => s.d_f_net_val !== null && Number.isFinite(s.d_f_net_val),
+    );
     let prevRemain: number | null = null;
     let lastValidMid: number | null = null;
     for (const s of list) {
@@ -842,7 +1003,12 @@ export function enrichDerivedForeignSnaps(snaps: SnapRow[]): SnapRow[] {
             ? s.last_price
             : lastValidMid;
       let dF = s.d_f_net_val;
-      if ((dF === null || !Number.isFinite(dF)) && s.f_remain !== null && Number.isFinite(s.f_remain)) {
+      if (
+        !hasConfirmedFlow &&
+        (dF === null || !Number.isFinite(dF)) &&
+        s.f_remain !== null &&
+        Number.isFinite(s.f_remain)
+      ) {
         if (prevRemain !== null && effMid !== null) {
           dF = -(s.f_remain - prevRemain) * effMid;
         }

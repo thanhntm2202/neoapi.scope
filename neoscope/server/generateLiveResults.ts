@@ -4,10 +4,13 @@ import readline from 'node:readline';
 import zlib from 'node:zlib';
 import {
   REPO_ROOT,
+  SNAP_COLS,
   dataCache,
   groupOf,
   listSessionDirs,
   loadSettings,
+  normalizeLegacyVndSnap,
+  readParquet,
   type SessionDirEntry,
 } from '../src/server/store.js';
 import type { SnapRow } from '../src/server/types.js';
@@ -19,6 +22,7 @@ import {
   computeObiDirection,
   computeResilienceEpisodes,
   enrichDerivedForeignSnaps,
+  mergeSsiRoomEventsIntoSnaps,
   reconstructMergedSsi5sSnaps,
   reconstructStockInfo5sSnaps,
   runExpandingAlerts,
@@ -61,21 +65,62 @@ function stripSnapForStorage(s: SnapRow) {
 async function ensureCanonical5sSnapshots(dir: SessionDirEntry, groupOfSym: (sym: string) => 'large' | 'thin') {
   const snapParquet = path.join(dir.curatedDir, 'snapshots.parquet');
   const snapJsonGz = path.join(dir.curatedDir, 'snapshots.json.gz');
+  const ssiRoomPath = path.join(dir.rawDir, 'ssi_room.jsonl.gz');
+  const stockInfoPath = path.join(dir.rawDir, 'stockInfo.jsonl.gz');
+  const quotePath = path.join(dir.rawDir, 'ssi_quote.jsonl.gz');
+
+  if (fs.existsSync(snapJsonGz)) {
+    try {
+      const parsed = JSON.parse(zlib.gunzipSync(fs.readFileSync(snapJsonGz)).toString('utf-8'));
+      if (
+        Array.isArray(parsed) &&
+        parsed.length > 0 &&
+        (!fs.existsSync(ssiRoomPath) || parsed.some((r: any) => r.d_f_net_val !== null && Number.isFinite(r.d_f_net_val)))
+      ) {
+        console.log(`[live-gen] ${dir.date}: existing snapshots.json.gz with confirmed flow found (${dir.name})`);
+        return;
+      }
+    } catch {
+      // Fall through and rebuild corrupted json.gz
+    }
+  }
+
   if (fs.existsSync(snapParquet)) {
+    const rawRows = await readParquet(snapParquet, SNAP_COLS);
+    const rows: SnapRow[] = rawRows.map((r) => {
+      const norm = normalizeLegacyVndSnap(r) as SnapRow;
+      norm.ts_ms = norm.ts ? new Date(norm.ts).getTime() : 0;
+      return norm;
+    });
+    const hasConfirmedFlow = rows.some((r) => r.d_f_net_val !== null && Number.isFinite(r.d_f_net_val));
+    if (!hasConfirmedFlow && fs.existsSync(ssiRoomPath)) {
+      console.log(`[live-gen] ${dir.date}: merging ssi_room.jsonl.gz confirmed flow into existing snapshots.parquet...`);
+      const rooms = await readJsonlGz(ssiRoomPath);
+      const enriched = mergeSsiRoomEventsIntoSnaps(rows, rooms, dir.date);
+      writeJsonGz(snapJsonGz, enriched.map(stripSnapForStorage));
+      const nWithFlow = enriched.filter((r) => r.d_f_net_val !== null && Number.isFinite(r.d_f_net_val)).length;
+      console.log(
+        `[live-gen] ${dir.date}: wrote ${enriched.length} enriched snapshots (${nWithFlow} bins w/ SSI buy/sell flow) -> ${path.relative(REPO_ROOT, snapJsonGz)}`,
+      );
+      return;
+    }
     console.log(`[live-gen] ${dir.date}: existing snapshots.parquet found (${dir.name})`);
     return;
   }
 
-  const stockInfoPath = path.join(dir.rawDir, 'stockInfo.jsonl.gz');
-  const quotePath = path.join(dir.rawDir, 'ssi_quote.jsonl.gz');
-
   if (fs.existsSync(stockInfoPath)) {
     console.log(`[live-gen] ${dir.date}: reconstructing 5s canonical-VND snapshots from stockInfo.jsonl.gz...`);
     const rawRecs = await readJsonlGz(stockInfoPath);
-    const { snaps, nRaw, nDuplicatesDropped } = reconstructStockInfo5sSnaps(rawRecs, dir.date, groupOfSym);
+    const { snaps: baseSnaps, nRaw, nDuplicatesDropped } = reconstructStockInfo5sSnaps(rawRecs, dir.date, groupOfSym);
+    let snaps = baseSnaps;
+    if (fs.existsSync(ssiRoomPath)) {
+      const rooms = await readJsonlGz(ssiRoomPath);
+      snaps = mergeSsiRoomEventsIntoSnaps(baseSnaps, rooms, dir.date);
+    }
+    const nWithFlow = snaps.filter((r) => r.d_f_net_val !== null && Number.isFinite(r.d_f_net_val)).length;
     writeJsonGz(snapJsonGz, snaps.map(stripSnapForStorage));
     console.log(
-      `[live-gen] ${dir.date}: wrote ${snaps.length} 5s snapshots -> ${path.relative(REPO_ROOT, snapJsonGz)} (raw=${nRaw}, dupDropped=${nDuplicatesDropped})`,
+      `[live-gen] ${dir.date}: wrote ${snaps.length} 5s snapshots (${nWithFlow} bins w/ SSI flow) -> ${path.relative(REPO_ROOT, snapJsonGz)} (raw=${nRaw}, dupDropped=${nDuplicatesDropped})`,
     );
     return;
   }
@@ -85,13 +130,14 @@ async function ensureCanonical5sSnapshots(dir: SessionDirEntry, groupOfSym: (sym
     const [quotes, trades, rooms] = await Promise.all([
       readJsonlGz(quotePath),
       readJsonlGz(path.join(dir.rawDir, 'ssi_trade.jsonl.gz')),
-      readJsonlGz(path.join(dir.rawDir, 'ssi_room.jsonl.gz')),
+      readJsonlGz(ssiRoomPath),
     ]);
     const merged = [...quotes, ...trades, ...rooms];
     const { snaps, nRaw, nDuplicatesDropped } = reconstructMergedSsi5sSnaps(merged, dir.date, groupOfSym);
+    const nWithFlow = snaps.filter((r) => r.d_f_net_val !== null && Number.isFinite(r.d_f_net_val)).length;
     writeJsonGz(snapJsonGz, snaps.map(stripSnapForStorage));
     console.log(
-      `[live-gen] ${dir.date}: wrote ${snaps.length} 5s snapshots -> ${path.relative(REPO_ROOT, snapJsonGz)} (raw=${nRaw}, dupDropped=${nDuplicatesDropped})`,
+      `[live-gen] ${dir.date}: wrote ${snaps.length} 5s snapshots (${nWithFlow} bins w/ SSI flow) -> ${path.relative(REPO_ROOT, snapJsonGz)} (raw=${nRaw}, dupDropped=${nDuplicatesDropped})`,
     );
     return;
   }

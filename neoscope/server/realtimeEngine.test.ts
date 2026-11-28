@@ -206,7 +206,9 @@ test('RealtimeSurveillanceEngine unlocks SSI foreign net flow (explicit fbv/fsv 
     assert.ok(hpg && fpt);
     assert.equal(hpg.foreignRemainPct, 42);
     assert.ok(hpg.foreignNetVal !== null && hpg.foreignNetVal >= 1_500_000_000, `expected HPG SSI foreignNetVal >= 1.5B, got ${hpg.foreignNetVal}`);
+    assert.equal(hpg.foreignFlowSource, 'CONFIRMED');
     assert.ok(fpt.foreignNetVal !== null && Math.abs(fpt.foreignNetVal - 12_000_000_000) < 1e-3, `expected FPT SSI room-delta foreignNetVal=12B, got ${fpt.foreignNetVal}`);
+    assert.equal(fpt.foreignFlowSource, 'DERIVED_ROOM');
   });
 });
 

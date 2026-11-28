@@ -63,7 +63,7 @@ import { computeAlertEventStudy } from './server/alertEventStudyMath.ts';
 import { buildSymbolLhsHistory } from './server/lhsHistoryMath.ts';
 import {
   buildForeignMultiSessionHistory,
-  computeSessionForeignNetBySymbol,
+  computeSessionForeignFlowBySymbol,
   probeForeignContractSemantics,
 } from './server/foreignHistoryMath.ts';
 import { checkForeignRoomFeasibility } from './src/lib/foreignFlow.ts';
@@ -648,7 +648,7 @@ async function createServer() {
         }
       }
 
-      const foreignNetBySym = computeSessionForeignNetBySymbol(daySnaps);
+      const foreignFlowBySym = computeSessionForeignFlowBySymbol(daySnaps);
 
       const watchlist = Array.from(latestBySymbol.values())
         .map((last) => {
@@ -666,7 +666,9 @@ async function createServer() {
             mid: midVal,
           });
           const sig = signalMap.get(sym);
-          const fNetVal = foreignNetBySym.get(sym) ?? null;
+          const fFlow = foreignFlowBySym.get(sym);
+          const fNetVal = fFlow ? fFlow.netVal : null;
+          const foreignFlowSource: 'CONFIRMED' | 'DERIVED_ROOM' | 'MISSING' = fFlow ? fFlow.source : 'MISSING';
           return {
             symbol: sym,
             groupLabel: groupOf(settings, sym) === 'large' ? 'VN30 lớn' : 'Midcap mỏng',
@@ -692,6 +694,7 @@ async function createServer() {
                 ? Number(last.f_remain) * Number(midVal)
                 : null,
             foreignNetVal: fNetVal,
+            foreignFlowSource,
             alertCount: sig?.alertCount ?? 0,
             rareAlertCount: sig?.rareAlertCount ?? 0,
           };

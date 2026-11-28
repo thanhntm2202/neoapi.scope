@@ -2,21 +2,28 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildForeignMultiSessionHistory,
+  computeSessionForeignFlowBySymbol,
   computeSessionForeignNetBySymbol,
   probeForeignContractSemantics,
 } from './foreignHistoryMath.ts';
 
 test('computeSessionForeignNetBySymbol computes CONFIRMED explicit flow and DERIVED_ROOM flow identically', () => {
-  const res = computeSessionForeignNetBySymbol([
+  const snaps = [
     { symbol: 'HPG', ts_ms: 1000, mid: 28_000, d_f_net_val: 250_000_000, f_remain: 50_000_000 },
     { symbol: 'HPG', ts_ms: 2000, mid: 28_100, d_f_net_val: -50_000_000, f_remain: 50_002_000 },
     { symbol: 'DIG', ts_ms: 1000, mid: 10_000, d_f_net_val: null, f_remain: 10_000_000 },
     { symbol: 'DIG', ts_ms: 2000, mid: 10_000, d_f_net_val: null, f_remain: 9_850_000 },
     { symbol: 'FPT', ts_ms: 1000, mid: 46_000, d_f_net_val: null, f_remain: null },
-  ]);
+  ];
+  const res = computeSessionForeignNetBySymbol(snaps);
   assert.equal(res.get('HPG'), 200_000_000);
   assert.equal(res.get('DIG'), 150_000 * 10_000);
   assert.equal(res.has('FPT'), false);
+
+  const withSrc = computeSessionForeignFlowBySymbol(snaps);
+  assert.deepEqual(withSrc.get('HPG'), { netVal: 200_000_000, source: 'CONFIRMED' });
+  assert.deepEqual(withSrc.get('DIG'), { netVal: 1_500_000_000, source: 'DERIVED_ROOM' });
+  assert.equal(withSrc.has('FPT'), false);
 });
 
 test('buildForeignMultiSessionHistory computes 10-session room delta, streaks, and remain VND value', () => {
@@ -118,6 +125,8 @@ test('probeForeignContractSemantics confirms SSI flow when present and derives r
     ],
   });
   assert.equal(ssiHist.series[1].foreignNetVnd, 1_000_000 * 31_000);
+  assert.equal(ssiHist.series[1].flowSource, 'DERIVED_ROOM');
+  assert.equal(ssiHist.leaderboard[0].flowSource, 'DERIVED_ROOM');
   assert.equal(ssiHist.summary.cumNetVnd10s, 1_000_000 * 31_000);
   assert.equal(ssiHist.summary.consecutiveBuyStreak, 1);
 

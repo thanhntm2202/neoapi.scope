@@ -1803,6 +1803,10 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
               band: roomRiskBand(pct),
               roomDelta10sPctPts: lb?.roomDelta10sPctPts ?? null,
               cumNetVnd10s: lb?.cumNetVnd10s ?? null,
+              foreignFlowSource: w.foreignFlowSource ?? lb?.flowSource ?? (w.foreignNetVal != null ? 'CONFIRMED' : 'MISSING'),
+              foreignNetRawUninferred: Boolean(
+                w.foreignNetVal != null && (w.foreignNetRawUninferred || provider === 'SSI'),
+              ),
               consecutiveBuyStreak: lb?.consecutiveBuyStreak ?? 0,
               consecutiveSellStreak: lb?.consecutiveSellStreak ?? 0,
             };
@@ -1880,9 +1884,28 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
                 <span className={`probe-cred-pill ${withRoom.length > 0 ? 'ok' : 'miss'}`}>
                   Room: {withRoom.length > 0 ? 'Xác nhận' : 'Thiếu'}
                 </span>
-                <span className={`probe-cred-pill ${hasTrajFlow ? 'ok' : 'miss'}`}>
-                  Flow: {hasTrajFlow ? 'Xác nhận' : 'Thiếu'}
-                </span>
+                {(() => {
+                  const hasConfirmedTraj =
+                    histSeries.some((pt) => pt.flowSource === 'CONFIRMED') ||
+                    enriched.some((w) => w.foreignFlowSource === 'CONFIRMED');
+                  const hasAnyFlow = hasTrajFlow || enriched.some((w) => w.foreignNetVal != null);
+                  const isRawSsi = Boolean(sessionData?.foreignNetMeta?.rawUninferred || provider === 'SSI');
+                  const flowBadgeCls = !hasAnyFlow
+                    ? 'miss'
+                    : isRawSsi
+                      ? 'warn'
+                      : hasConfirmedTraj
+                        ? 'ok'
+                        : 'warn';
+                  const flowBadgeText = !hasAnyFlow
+                    ? 'Flow: Thiếu'
+                    : isRawSsi
+                      ? 'Flow: Thô · Chưa suy diễn'
+                      : hasConfirmedTraj
+                        ? 'Flow: Buy−Sell'
+                        : 'Flow: ΔRoom×Mid';
+                  return <span className={`probe-cred-pill ${flowBadgeCls}`}>{flowBadgeText}</span>;
+                })()}
                 <label className="small-caption" htmlFor="foreign-radar-sym-select" style={{ margin: 0 }}>
                   Quỹ đạo 10p:
                 </label>
@@ -1905,8 +1928,10 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
             <div className="callout info" style={{ marginBottom: 12 }}>
               <Activity size={16} style={{ flexShrink: 0 }} />
               <span>
-                Đang ở chế độ <strong>{provider}</strong>: đồng bộ cả quỹ đạo <code>% room còn lại</code> và{' '}
-                <code>d_f_net_val</code> (từ trường ngoại trực tiếp hoặc suy diễn chuẩn <code>−Δf_remain × Mid</code> kèm chuỗi mua/bán ròng liên tiếp) trên tối đa 10 phiên.
+                Đang ở chế độ <strong>{provider}</strong>:{' '}
+                {provider === 'SSI'
+                  ? 'đã mở khóa hiển thị minh bạch giá trị foreignNetVal kèm cờ Dữ liệu thô · chưa suy diễn semantics (RAW_UNINFERRED), đối chiếu cùng % room còn lại trên tối đa 10 phiên.'
+                  : 'đồng bộ cả quỹ đạo % room còn lại và d_f_net_val (từ trường ngoại trực tiếp hoặc suy diễn chuẩn −Δf_remain × Mid kèm chuỗi mua/bán ròng liên tiếp) trên tối đa 10 phiên.'}
               </span>
             </div>
 
@@ -2190,9 +2215,34 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
                           {rowStreak}
                         </td>
                         <td className="num" style={{ whiteSpace: 'nowrap' }}>
-                          {w.foreignNetVal != null && Number.isFinite(w.foreignNetVal)
-                            ? `${w.foreignNetVal >= 0 ? '+' : ''}${fmtVnd(w.foreignNetVal)} đ`
-                            : '—'}
+                          {w.foreignNetVal != null && Number.isFinite(w.foreignNetVal) ? (
+                            <>
+                              <span>{`${w.foreignNetVal >= 0 ? '+' : ''}${fmtVnd(w.foreignNetVal)} đ`}</span>
+                              <span
+                                style={{
+                                  marginLeft: 6,
+                                  fontSize: 10,
+                                  color: w.foreignNetRawUninferred || w.foreignFlowSource === 'DERIVED_ROOM' ? '#fbbf24' : '#4dd0c1',
+                                  opacity: 0.92,
+                                }}
+                                title={
+                                  w.foreignNetRawUninferred
+                                    ? 'Dữ liệu thô SSI chưa qua suy diễn semantics mua/bán'
+                                    : w.foreignFlowSource === 'DERIVED_ROOM'
+                                      ? 'Nội suy từ biến động room (−Δf_remain × Mid)'
+                                      : 'Xác nhận từ cặp counter Buy−Sell'
+                                }
+                              >
+                                {w.foreignNetRawUninferred
+                                  ? 'Thô · Chưa suy diễn'
+                                  : w.foreignFlowSource === 'DERIVED_ROOM'
+                                    ? 'ΔRoom'
+                                    : 'Buy−Sell'}
+                              </span>
+                            </>
+                          ) : (
+                            '—'
+                          )}
                         </td>
                       </tr>
                     );

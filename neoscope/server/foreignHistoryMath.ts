@@ -21,6 +21,7 @@ export interface ForeignSessionPoint {
   dailyRoomDeltaPctPts: number | null;
   roomDeltaMa10PctPts: number | null;
   foreignNetVnd: number | null;
+  flowSource?: 'CONFIRMED' | 'DERIVED_ROOM' | 'MISSING';
   netFlowMa10Vnd: number | null;
   absNetFlowMa10Vnd: number | null;
   sessionTurnoverVnd: number;
@@ -37,6 +38,7 @@ export interface ForeignWatchlistLeaderRow {
   riskBand: RoomRiskBand;
   roomDelta10sPctPts: number | null;
   cumNetVnd10s: number | null;
+  flowSource?: 'CONFIRMED' | 'DERIVED_ROOM' | 'MISSING';
   netFlowMa10Vnd: number | null;
   consecutiveBuyStreak: number;
   consecutiveSellStreak: number;
@@ -160,9 +162,14 @@ export function probeForeignContractSemantics(
   };
 }
 
-export function computeSessionForeignNetBySymbol(
+export interface SessionForeignFlowEntry {
+  netVal: number;
+  source: 'CONFIRMED' | 'DERIVED_ROOM';
+}
+
+export function computeSessionForeignFlowBySymbol(
   snaps: readonly ForeignSnapLike[],
-): Map<string, number> {
+): Map<string, SessionForeignFlowEntry> {
   const bySym = new Map<string, ForeignSnapLike[]>();
   for (const s of snaps) {
     const sym = String(s.symbol || '').trim().toUpperCase();
@@ -172,7 +179,7 @@ export function computeSessionForeignNetBySymbol(
     bySym.set(sym, arr);
   }
 
-  const result = new Map<string, number>();
+  const result = new Map<string, SessionForeignFlowEntry>();
   for (const [sym, list] of bySym.entries()) {
     list.sort((a, b) => (a.ts_ms || 0) - (b.ts_ms || 0));
     let explicitSum = 0;
@@ -204,10 +211,21 @@ export function computeSessionForeignNetBySymbol(
     }
 
     if (hasExplicit) {
-      result.set(sym, explicitSum);
+      result.set(sym, { netVal: explicitSum, source: 'CONFIRMED' });
     } else if (hasRoomDelta) {
-      result.set(sym, roomDeltaSum);
+      result.set(sym, { netVal: roomDeltaSum, source: 'DERIVED_ROOM' });
     }
+  }
+  return result;
+}
+
+export function computeSessionForeignNetBySymbol(
+  snaps: readonly ForeignSnapLike[],
+): Map<string, number> {
+  const flows = computeSessionForeignFlowBySymbol(snaps);
+  const result = new Map<string, number>();
+  for (const [sym, entry] of flows.entries()) {
+    result.set(sym, entry.netVal);
   }
   return result;
 }
@@ -351,16 +369,20 @@ export function buildForeignMultiSessionHistory(params: {
         : null;
 
     let foreignNetVnd: number | null = null;
+    let flowSource: 'CONFIRMED' | 'DERIVED_ROOM' | 'MISSING' = 'MISSING';
     if (agg?.hasFlow) {
       foreignNetVnd = agg.foreignNetVnd;
+      flowSource = 'CONFIRMED';
     } else if (agg?.hasRoomDeltaFlow) {
       foreignNetVnd = agg.roomDeltaNetVnd;
+      flowSource = 'DERIVED_ROOM';
     } else if (
       remainShares !== null &&
       prevRemainSharesForSession !== null &&
       (agg?.mid ?? agg?.lastValidMid) != null
     ) {
       foreignNetVnd = -(remainShares - prevRemainSharesForSession) * ((agg?.mid ?? agg?.lastValidMid) as number);
+      flowSource = 'DERIVED_ROOM';
     }
     if (remainShares !== null) prevRemainSharesForSession = remainShares;
 
@@ -394,6 +416,7 @@ export function buildForeignMultiSessionHistory(params: {
       dailyRoomDeltaPctPts,
       roomDeltaMa10PctPts,
       foreignNetVnd,
+      flowSource,
       netFlowMa10Vnd,
       absNetFlowMa10Vnd,
       sessionTurnoverVnd,
@@ -417,6 +440,7 @@ export function buildForeignMultiSessionHistory(params: {
     let latestRemainValueVnd: number | null = null;
     let cumNet = 0;
     let anyFlow = false;
+    let symFlowSource: 'CONFIRMED' | 'DERIVED_ROOM' | 'MISSING' = 'MISSING';
     let prevSymRemain: number | null = null;
     const sessionNets: number[] = [];
 
@@ -435,14 +459,17 @@ export function buildForeignMultiSessionHistory(params: {
       let sessNet: number | null = null;
       if (agg.hasFlow) {
         sessNet = agg.foreignNetVnd;
+        symFlowSource = 'CONFIRMED';
       } else if (agg.hasRoomDeltaFlow) {
         sessNet = agg.roomDeltaNetVnd;
+        if (symFlowSource !== 'CONFIRMED') symFlowSource = 'DERIVED_ROOM';
       } else if (
         agg.remainShares !== null &&
         prevSymRemain !== null &&
         (agg.mid ?? agg.lastValidMid) != null
       ) {
         sessNet = -(agg.remainShares - prevSymRemain) * ((agg.mid ?? agg.lastValidMid) as number);
+        if (symFlowSource !== 'CONFIRMED') symFlowSource = 'DERIVED_ROOM';
       }
       if (agg.remainShares !== null) prevSymRemain = agg.remainShares;
       if (sessNet !== null && Number.isFinite(sessNet)) {
@@ -476,6 +503,7 @@ export function buildForeignMultiSessionHistory(params: {
       riskBand: roomRiskBand(latestPct),
       roomDelta10sPctPts: latestPct !== null && firstPct !== null ? latestPct - firstPct : null,
       cumNetVnd10s: anyFlow ? cumNet : null,
+      flowSource: symFlowSource,
       netFlowMa10Vnd: anyFlow && sessionNets.length > 0 ? cumNet / sessionNets.length : null,
       consecutiveBuyStreak,
       consecutiveSellStreak,
