@@ -28,6 +28,7 @@ import {
   FLAG_DESCRIPTIONS,
   formatVnTimestamp,
   groupOf,
+  hasRawReplayFiles,
   listAvailableDatasets,
   listSessionDirs,
   loadSettings,
@@ -62,6 +63,7 @@ import { computeAlertEventStudy } from './server/alertEventStudyMath.ts';
 import { buildSymbolLhsHistory } from './server/lhsHistoryMath.ts';
 import {
   buildForeignMultiSessionHistory,
+  computeSessionForeignNetBySymbol,
   probeForeignContractSemantics,
 } from './server/foreignHistoryMath.ts';
 import { checkForeignRoomFeasibility } from './src/lib/foreignFlow.ts';
@@ -439,9 +441,12 @@ async function createServer() {
         new Set(settings.allSymbols.length ? settings.allSymbols : summary?.dataset?.symbols ?? []),
       ).sort();
 
+      const sessionCapabilities = dataCache.getSessionCapabilities(settings);
+
       res.json({
         settings,
         sessions,
+        sessionCapabilities,
         allSymbols,
         freshness: freshnessStr,
         availableDatasets: listAvailableDatasets(),
@@ -643,16 +648,7 @@ async function createServer() {
         }
       }
 
-      const foreignNetSumBySym = new Map<string, number>();
-      const foreignNetCntBySym = new Map<string, number>();
-      if (settings.provider !== 'SSI') {
-        for (const s of daySnaps) {
-          if (s.d_f_net_val != null && Number.isFinite(s.d_f_net_val)) {
-            foreignNetSumBySym.set(s.symbol, (foreignNetSumBySym.get(s.symbol) || 0) + Number(s.d_f_net_val));
-            foreignNetCntBySym.set(s.symbol, (foreignNetCntBySym.get(s.symbol) || 0) + 1);
-          }
-        }
-      }
+      const foreignNetBySym = computeSessionForeignNetBySymbol(daySnaps);
 
       const watchlist = Array.from(latestBySymbol.values())
         .map((last) => {
@@ -670,7 +666,7 @@ async function createServer() {
             mid: midVal,
           });
           const sig = signalMap.get(sym);
-          const netCnt = foreignNetCntBySym.get(sym) || 0;
+          const fNetVal = foreignNetBySym.get(sym) ?? null;
           return {
             symbol: sym,
             groupLabel: groupOf(settings, sym) === 'large' ? 'VN30 lớn' : 'Midcap mỏng',
@@ -695,7 +691,7 @@ async function createServer() {
               last.f_remain != null && midVal != null && Number.isFinite(last.f_remain) && Number.isFinite(midVal)
                 ? Number(last.f_remain) * Number(midVal)
                 : null,
-            foreignNetVal: settings.provider === 'SSI' ? null : netCnt > 0 ? (foreignNetSumBySym.get(sym) ?? 0) : null,
+            foreignNetVal: fNetVal,
             alertCount: sig?.alertCount ?? 0,
             rareAlertCount: sig?.rareAlertCount ?? 0,
           };
@@ -722,10 +718,25 @@ async function createServer() {
       });
 
       const availableTapeSymbols = Array.from(latestBySymbol.keys()).sort();
+      const sessionDir = listSessionDirs(settings.dataset_mode).find((d) => d.date === sessionDate);
+      const loBookCount = snapsAll.filter(
+        (s) =>
+          (s.session === 'LO_AM' || s.session === 'LO_PM') &&
+          s.mid !== null &&
+          Number.isFinite(s.mid) &&
+          s.bid1 !== null &&
+          s.ask1 !== null,
+      ).length;
+      const sessionReadiness = {
+        hasBookSnapshots: loBookCount > 0,
+        loBookCount,
+        hasRawReplay: sessionDir ? hasRawReplayFiles(sessionDir.rawDir) : false,
+      };
 
       res.json({
         session: sessionDate,
         prevSession,
+        sessionReadiness,
         kpis: {
           symbolCount: latestBySymbol.size,
           spreadNow,
@@ -1888,24 +1899,56 @@ async function createServer() {
       const calibrationCurve = computeCalibrationCurve(predictions, 'beyond_book');
       const calibrationCurveAll = computeCalibrationCurve(predictions, 'all');
 
+      const extractBenchmarkRow = (id: string, label: string, sessions: number, s: Record<string, any>) => {
+        const metricsArr = Array.isArray(s?.metrics) ? s.metrics : [];
+        const fullMetric = metricsArr.find((m: any) => m.model === 'full' && m.group === 'ALL') || null;
+        const ladderMetric = metricsArr.find((m: any) => m.model === 'ladder_only' && m.group === 'ALL') || null;
+        const naiveMetric = metricsArr.find((m: any) => m.model === 'naive_mid' && m.group === 'ALL') || null;
+        const covArr = Array.isArray(s?.coverage)
+          ? s.coverage
+          : Array.isArray(s?.pi_coverage)
+            ? s.pi_coverage
+            : [];
+        const covBeyond = covArr.find((c: any) => c.group === 'ALL:beyond_book') || null;
+        const obiArr = Array.isArray(s?.obi_direction) ? s.obi_direction : [];
+        const obiQ1 = obiArr.find((o: any) => Number(o.quintile) === 1);
+        const obiQ5 = obiArr.find((o: any) => Number(o.quintile) === 5);
+        const computedObiSpread =
+          s?.obi_q5_minus_q1_bps ??
+          (obiQ1 && obiQ5 ? Number(obiQ5.mean_ret_bps) - Number(obiQ1.mean_ret_bps) : null);
+        return {
+          id,
+          label,
+          sessions,
+          hasSummary: Boolean(s && Object.keys(s).length > 0),
+          hasFullValidation: Boolean(fullMetric && (s?.orders?.n ?? 0) > 0),
+          nOrders: s?.orders?.n ?? 0,
+          maeFullBps: fullMetric?.mae_bps ?? null,
+          maeLadderBps: ladderMetric?.mae_bps ?? null,
+          maeNaiveBps: naiveMetric?.mae_bps ?? null,
+          deltaMaeBeyondBookBps: s?.bootstrap_full_vs_ladder_beyond_book?.delta_mae_bps ?? null,
+          pi90BeyondBookCovPct: covBeyond?.coverage != null ? Number(covBeyond.coverage) * 100 : null,
+          obiQ5MinusQ1Bps: computedObiSpread,
+          lhsIcOverall: s?.lhs_ic_overall ?? null,
+        };
+      };
+
       const datasetsInfo = listAvailableDatasets();
+      const synthInfo = datasetsInfo.find((d) => d.id === 'SYNTHETIC');
+      const synthSummary = dataCache.getSummary(loadSettings('SYNTHETIC'));
+      const syntheticBenchmark = extractBenchmarkRow(
+        'SYNTHETIC',
+        synthInfo?.label || 'SYNTHETIC (Kiểm chứng cơ chế)',
+        Number(synthSummary?.dataset?.n_sessions ?? synthInfo?.sessions ?? 10),
+        synthSummary,
+      );
+
       const liveSummaries = datasetsInfo
         .filter((d) => d.id !== 'SYNTHETIC')
         .map((d) => {
           const liveSettings = loadSettings(d.id);
           const s = dataCache.getSummary(liveSettings);
-          const fullMetric = Array.isArray(s?.metrics)
-            ? s.metrics.find((m: any) => m.model === 'full' && m.group === 'ALL')
-            : null;
-          return {
-            id: d.id,
-            label: d.label,
-            sessions: d.sessions,
-            hasSummary: Boolean(s && Object.keys(s).length > 0),
-            nOrders: s?.orders?.n ?? 0,
-            maeFullBps: fullMetric?.mae_bps ?? null,
-            lhsIcOverall: s?.lhs_ic_overall ?? null,
-          };
+          return extractBenchmarkRow(d.id, d.label, d.sessions, s);
         });
 
       res.json({
@@ -1916,6 +1959,7 @@ async function createServer() {
         calibrationCurveAll,
         liveBenchmark: {
           hasLiveSessions: liveSummaries.some((x) => x.sessions > 0),
+          synthetic: syntheticBenchmark,
           providers: liveSummaries,
         },
       });

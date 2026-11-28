@@ -7,6 +7,24 @@ import type { ClientRealtimeState } from '../hooks/useRealtimeStream';
 interface ExecutionPageProps {
   dataset: string;
   session: string;
+  sessions?: string[];
+  sessionCapabilities?: {
+    date: string;
+    name: string;
+    hasBookSnapshots: boolean;
+    hasRawReplay: boolean;
+    isMerged: boolean;
+    isRecovered: boolean;
+  }[];
+  sessionReadiness?: {
+    hasBookSnapshots?: boolean;
+    hasBars?: boolean;
+    hasForeign?: boolean;
+    snapshotCount?: number;
+  } | null;
+  onSelectSession?: (session: string) => void;
+  onSelectDataset?: (dataset: string) => void;
+  onEnsureSymbolActive?: (sym: string) => void;
   symbols: string[];
   settings: any;
   sessionAlerts?: any[];
@@ -20,9 +38,62 @@ interface ExecutionPageProps {
 
 const NOTIONAL_OPTIONS = [50e6, 100e6, 200e6, 500e6, 1e9, 2e9, 3e9, 5e9];
 
+interface ExecDemoPreset {
+  id: string;
+  label: string;
+  sym: string;
+  side: 1 | -1;
+  notionalIdx: number;
+  intervalS: 15 | 30 | 60;
+  traceSlices: 2 | 4 | 8 | 12;
+  takeaway: string;
+}
+
+const EXEC_DEMO_PRESETS: ExecDemoPreset[] = [
+  {
+    id: 'pdr-sell-2b',
+    label: 'PDR · 2 tỷ · BÁN · TWAP 15s',
+    sym: 'PDR',
+    side: -1,
+    notionalIdx: 5,
+    intervalS: 15,
+    traceSlices: 4,
+    takeaway:
+      'Midcap mỏng (PDR): 1 lệnh gộp 2 tỷ thường vượt quá độ sâu 3 mức bid -> chia TWAP 15s giảm trượt giá rõ rệt.',
+  },
+  {
+    id: 'hpg-sell-2b',
+    label: 'HPG · 2 tỷ · BÁN · TWAP 15s',
+    sym: 'HPG',
+    side: -1,
+    notionalIdx: 5,
+    intervalS: 15,
+    traceSlices: 4,
+    takeaway:
+      'Bluechip thanh khoản cao (HPG): cùng 2 tỷ VND nhưng sổ 3 mức dày -> khớp tỷ lệ lớn ngay tại t0, tránh chia quá vụn.',
+  },
+  {
+    id: 'fpt-buy-5b',
+    label: 'FPT · 5 tỷ · MUA · TWAP 30s',
+    sym: 'FPT',
+    side: 1,
+    notionalIdx: 7,
+    intervalS: 30,
+    traceSlices: 8,
+    takeaway:
+      'Lệnh tổ chức 5 tỷ MUA FPT: kiểm định biên Almgren–Chriss đánh đổi trôi giá κ·OBI vs rủi ro thời gian √τ.',
+  },
+];
+
 export const ExecutionPage: React.FC<ExecutionPageProps> = ({
   dataset,
   session,
+  sessions = [],
+  sessionCapabilities = [],
+  sessionReadiness,
+  onSelectSession,
+  onSelectDataset,
+  onEnsureSymbolActive,
   symbols,
   settings,
   sessionAlerts = [],
@@ -84,6 +155,13 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
   const [twapLoading, setTwapLoading] = useState<boolean>(false);
   const [twapErr, setTwapErr] = useState<string>('');
   const [selectedTwapTraceSlices, setSelectedTwapTraceSlices] = useState<2 | 4 | 8 | 12>(4);
+  const [activePresetId, setActivePresetId] = useState<string>('');
+  const pendingTwapRunRef = useRef<{
+    sym: string;
+    side: 1 | -1;
+    notionalIdx: number;
+    intervalS: 15 | 30 | 60;
+  } | null>(null);
 
   useEffect(() => {
     if (userTouchedFrontierRef.current) return;
@@ -426,6 +504,40 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
     }
   };
 
+  useEffect(() => {
+    const pending = pendingTwapRunRef.current;
+    if (!pending) return;
+    if (
+      sym !== pending.sym ||
+      side !== pending.side ||
+      notionalIdx !== pending.notionalIdx ||
+      estimateLoading ||
+      !estimate?.qty ||
+      !selectedTs
+    ) {
+      return;
+    }
+    pendingTwapRunRef.current = null;
+    void handleTwapIntervalChange(pending.intervalS);
+  }, [sym, side, notionalIdx, estimateLoading, estimate?.qty, selectedTs]);
+
+  const applyDemoPreset = (preset: ExecDemoPreset) => {
+    setActivePresetId(preset.id);
+    setBookSource('historical');
+    onEnsureSymbolActive?.(preset.sym);
+    setSym(preset.sym);
+    setSide(preset.side);
+    setNotionalIdx(preset.notionalIdx);
+    setTwapIntervalS(preset.intervalS);
+    setSelectedTwapTraceSlices(preset.traceSlices);
+    pendingTwapRunRef.current = {
+      sym: preset.sym,
+      side: preset.side,
+      notionalIdx: preset.notionalIdx,
+      intervalS: preset.intervalS,
+    };
+  };
+
   // Book ladder chart
   const ladderChart = useMemo(() => {
     if (!estimate) return { data: [], title: '' };
@@ -652,6 +764,23 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
 
   const hasFold = estimate?.hasFoldModel !== false && Boolean(estimate?.full);
 
+  const readySessionDates = sessionCapabilities
+    .filter((c) => c.hasBookSnapshots)
+    .map((c) => c.date)
+    .sort();
+  const latestReadySession =
+    readySessionDates.length > 0
+      ? readySessionDates[readySessionDates.length - 1]
+      : sessions.length > 0
+        ? sessions[sessions.length - 1]
+        : '';
+  const showReadinessWarning =
+    bookSource === 'historical' &&
+    Boolean(session) &&
+    ((sessionReadiness && sessionReadiness.hasBookSnapshots === false) ||
+      (!estimateLoading && timestamps.length === 0));
+  const activePresetObj = EXEC_DEMO_PRESETS.find((p) => p.id === activePresetId) || null;
+
   return (
     <div>
       <h2 className="page-subheader">Mô phỏng chi phí · Lệnh giả định sẽ tác động sổ ra sao?</h2>
@@ -661,6 +790,40 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
         từ fold walk-forward — không fit trên phiên đang xem.
       </p>
       {foldNote && <div className="small-caption">{foldNote}</div>}
+
+      {showReadinessWarning && (
+        <div
+          id="exec-readiness-banner"
+          className="callout warning"
+          style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginTop: 8 }}
+        >
+          <span>
+            <strong>Phiên {session}</strong> hiện chưa sẵn sàng snapshot sổ lệnh 3 mức cho mã{' '}
+            <strong>{sym || 'đang chọn'}</strong>. Chuyển sang phiên có dữ liệu sổ đầy đủ để chạy mô
+            phỏng &amp; TWAP Replay.
+          </span>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {latestReadySession && latestReadySession !== session && onSelectSession && (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => onSelectSession(latestReadySession)}
+              >
+                Chuyển tới phiên {latestReadySession}
+              </button>
+            )}
+            {dataset !== 'SYNTHETIC' && onSelectDataset && (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => onSelectDataset('SYNTHETIC')}
+              >
+                Chuyển bộ SYNTHETIC
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {alertJumpContext && (
         <div
@@ -689,6 +852,42 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
       )}
 
       <div className="card-panel">
+        <div
+          id="exec-demo-presets"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 8,
+            marginBottom: 12,
+            paddingBottom: 10,
+            borderBottom: '1px solid #262b38',
+          }}
+        >
+          <span className="field-label" style={{ margin: 0 }}>
+            Kịch bản mẫu 1 chạm (tự chạy TWAP Replay):
+          </span>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {EXEC_DEMO_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                data-preset-id={preset.id}
+                className={`preset-btn ${activePresetId === preset.id ? 'active' : ''}`}
+                onClick={() => applyDemoPreset(preset)}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+          {activePresetObj && (
+            <div className="small-caption" style={{ width: '100%', margin: '2px 0 0 0', color: '#93c5fd' }}>
+              {activePresetObj.takeaway}
+            </div>
+          )}
+        </div>
+
         <div className="grid-3">
           <div>
             <label className="field-label" htmlFor="exec-sym-select">

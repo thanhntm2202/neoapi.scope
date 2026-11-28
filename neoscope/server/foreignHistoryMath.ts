@@ -160,6 +160,58 @@ export function probeForeignContractSemantics(
   };
 }
 
+export function computeSessionForeignNetBySymbol(
+  snaps: readonly ForeignSnapLike[],
+): Map<string, number> {
+  const bySym = new Map<string, ForeignSnapLike[]>();
+  for (const s of snaps) {
+    const sym = String(s.symbol || '').trim().toUpperCase();
+    if (!sym) continue;
+    const arr = bySym.get(sym) || [];
+    arr.push(s);
+    bySym.set(sym, arr);
+  }
+
+  const result = new Map<string, number>();
+  for (const [sym, list] of bySym.entries()) {
+    list.sort((a, b) => (a.ts_ms || 0) - (b.ts_ms || 0));
+    let explicitSum = 0;
+    let hasExplicit = false;
+    let roomDeltaSum = 0;
+    let hasRoomDelta = false;
+    let prevRemain: number | null = null;
+    let lastValidMid: number | null = null;
+
+    for (const s of list) {
+      if (typeof s.mid === 'number' && Number.isFinite(s.mid) && s.mid > 0) {
+        lastValidMid = s.mid;
+      }
+      if (typeof s.d_f_net_val === 'number' && Number.isFinite(s.d_f_net_val)) {
+        explicitSum += s.d_f_net_val;
+        hasExplicit = true;
+      }
+      if (typeof s.f_remain === 'number' && Number.isFinite(s.f_remain)) {
+        const effMid =
+          typeof s.mid === 'number' && Number.isFinite(s.mid) && s.mid > 0
+            ? s.mid
+            : lastValidMid;
+        if (prevRemain !== null && effMid !== null) {
+          roomDeltaSum += -(s.f_remain - prevRemain) * effMid;
+          hasRoomDelta = true;
+        }
+        prevRemain = s.f_remain;
+      }
+    }
+
+    if (hasExplicit) {
+      result.set(sym, explicitSum);
+    } else if (hasRoomDelta) {
+      result.set(sym, roomDeltaSum);
+    }
+  }
+  return result;
+}
+
 export function buildForeignMultiSessionHistory(params: {
   symbol: string;
   sessionsData: { session: string; snaps: readonly ForeignSnapLike[] }[];

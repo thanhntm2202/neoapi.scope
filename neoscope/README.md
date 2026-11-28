@@ -34,7 +34,7 @@ The web workbench runs on port `3000` with TradingView-inspired dark theming, in
 ```bash
 npm install
 npm run dev      # Express API + Vite SPA on http://localhost:3000
-npm test         # 70 TypeScript unit test cases (70/70 PASS via node:test / tsx --test)
+npm test         # 117 TypeScript unit test cases (117/117 PASS via node:test / tsx --test)
 npm run build    # Production Vite bundle
 npm run lint     # TypeScript strict check (tsc --noEmit)
 ```

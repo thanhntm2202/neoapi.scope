@@ -1373,8 +1373,10 @@ export function App() {
               <div className="callout info">
                 <span>
                   <strong>DỮ LIỆU THỊ TRƯỜNG THẬT ({realtime.provider})</strong> ·{' '}
-                  {realtime.apiNote} Các tab lịch sử nhiều phiên &amp; Walk-Forward vẫn giữ bộ
-                  chuẩn <code>SYNTHETIC</code> cho đến khi có dữ liệu Parquet lưu trên đĩa.
+                  {realtime.apiNote}{' '}
+                  {datasetMode === 'LIVE_SSI'
+                    ? 'Dashboard lịch sử & Walk-Forward đang dùng 6 phiên LIVE_SSI curated trên đĩa.'
+                    : 'Đang xem chế độ SYNTHETIC cho tab lịch sử — chuyển sang LIVE_SSI ở thanh bên để xem 6 phiên thực tế & kiểm chứng 4-fold.'}
                 </span>
               </div>
             ) : (
@@ -1614,6 +1616,12 @@ export function App() {
             <ExecutionPage
               dataset={datasetMode}
               session={session}
+              sessions={boot.sessions || []}
+              sessionCapabilities={boot.sessionCapabilities || []}
+              sessionReadiness={sessionData?.sessionReadiness || null}
+              onSelectSession={(nextSess) => setSession(nextSess)}
+              onSelectDataset={(nextDs) => void handleDatasetChange(nextDs)}
+              onEnsureSymbolActive={ensureSymbolActive}
               symbols={symbols}
               settings={settings}
               sessionAlerts={effectiveSessionData?.dayAlerts || []}

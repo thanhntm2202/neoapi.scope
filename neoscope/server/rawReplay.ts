@@ -119,19 +119,33 @@ function sessionPhaseOf(iso: string): string {
   return 'POST';
 }
 
+const LEGACY_SSI_PRICE_THRESHOLD = 1_000_000;
+
+function scaleLegacySsiPrice(v: number | null): number | null {
+  if (v === null || !Number.isFinite(v)) return null;
+  return v >= LEGACY_SSI_PRICE_THRESHOLD ? v / 1000 : v;
+}
+
 function parsePrice(v: unknown): { value: number | null; flag: RawTrapFlag | null } {
   if (v === null || v === undefined || v === '') return { value: null, flag: 'NULL_FIELD' };
-  if (typeof v === 'number') return Number.isFinite(v) ? { value: v, flag: null } : { value: null, flag: 'PARSE_FAIL' };
+  if (typeof v === 'number') {
+    return Number.isFinite(v) ? { value: scaleLegacySsiPrice(v), flag: null } : { value: null, flag: 'PARSE_FAIL' };
+  }
   const s = String(v).trim().toUpperCase();
   if (PRICE_SENTINELS.has(s)) return { value: null, flag: 'ATO_ATC' };
   const n = Number(s);
-  return Number.isFinite(n) ? { value: n, flag: null } : { value: null, flag: 'PARSE_FAIL' };
+  return Number.isFinite(n) ? { value: scaleLegacySsiPrice(n), flag: null } : { value: null, flag: 'PARSE_FAIL' };
 }
 
 function parseNum(v: unknown): { value: number | null; flag: RawTrapFlag | null } {
   if (v === null || v === undefined || v === '') return { value: null, flag: 'NULL_FIELD' };
   const n = Number(v);
   return Number.isFinite(n) ? { value: n, flag: null } : { value: null, flag: 'PARSE_FAIL' };
+}
+
+function parseScaledNum(v: unknown): { value: number | null; flag: RawTrapFlag | null } {
+  const res = parseNum(v);
+  return { value: scaleLegacySsiPrice(res.value), flag: res.flag };
 }
 
 function payloadHash(payload: Record<string, any>): string {
@@ -406,9 +420,9 @@ export class StreamingRawNormalizer {
     const isSsiChannel = Boolean(rec.channel && rec.channel.startsWith('ssi:'));
     const expectsBook = !rec.channel || !NON_BOOK_CHANNELS.has(rec.channel) || hasAnyBookKey;
 
-    const refParsed = parseNum(payload.refPrice);
-    const ceilParsed = parseNum(payload.ceilingPrice);
-    const floorParsed = parseNum(payload.floorPrice);
+    const refParsed = parseScaledNum(payload.refPrice);
+    const ceilParsed = parseScaledNum(payload.ceilingPrice);
+    const floorParsed = parseScaledNum(payload.floorPrice);
     if (ceilParsed.flag && (!isSsiChannel || 'ceilingPrice' in payload)) flags.add(ceilParsed.flag);
     if (floorParsed.flag && (!isSsiChannel || 'floorPrice' in payload)) flags.add(floorParsed.flag);
 
@@ -480,7 +494,7 @@ export class StreamingRawNormalizer {
     // 5. Crossed book / beyond band / no book
     const b1 = bids[0].price;
     const a1 = asks[0].price;
-    const closePxParsed = parseNum(payload.closePrice);
+    const closePxParsed = parseScaledNum(payload.closePrice);
     if (expectsBook && b1 === null && a1 === null) flags.add('NO_BOOK');
     if (b1 !== null && a1 !== null) {
       if (b1 >= a1 && (sessionPhase === 'LO_AM' || sessionPhase === 'LO_PM')) {
@@ -523,7 +537,7 @@ export class StreamingRawNormalizer {
     const sumBidVol = bids.reduce((sum, l) => sum + (l.vol ?? 0), 0);
     const sumAskVol = asks.reduce((sum, l) => sum + (l.vol ?? 0), 0);
     const obi = sumBidVol + sumAskVol > 0 ? (sumBidVol - sumAskVol) / (sumBidVol + sumAskVol) : null;
-    const lastPrice = parseNum(payload.closePrice).value;
+    const lastPrice = closePxParsed.value;
     const totalTradingValue = parseNum(payload.totalTradingValue).value;
     const foreignRemain = parseNum(payload.foreignRemain ?? payload.currentRoom ?? payload.cr).value;
     const foreignRoom = parseNum(payload.foreignRoom ?? payload.totalRoom ?? payload.tr).value;
@@ -765,22 +779,25 @@ export class StreamingRawNormalizer {
   }
 }
 
-export async function readRawStockRecords(params: {
-  rawSessionDir: string;
-  symbol?: string;
-  startPhase?: 'ALL' | 'LO_AM' | 'LO_PM';
-  maxRecords?: number;
-}): Promise<RawStreamRecord[]> {
-  const { rawSessionDir, symbol, startPhase = 'ALL', maxRecords = 600 } = params;
-  const gzPath = path.join(rawSessionDir, 'stockInfo.jsonl.gz');
-  if (!fs.existsSync(gzPath)) return [];
+function parseTradingTimeIso(tradingTime: unknown, arrivalTs: string): string {
+  if (typeof tradingTime === 'string' && tradingTime.trim()) {
+    const m = tradingTime.trim().match(/^(\d{4})[\/-](\d{2})[\/-](\d{2})\s+(\d{2}:\d{2}:\d{2}(?:\.\d+)?)$/);
+    if (m) return `${m[1]}-${m[2]}-${m[3]}T${m[4]}+07:00`;
+    const parsed = Date.parse(tradingTime);
+    if (Number.isFinite(parsed)) return new Date(parsed).toISOString();
+  }
+  return arrivalTs;
+}
 
-  const targetSym = symbol && symbol !== 'ALL' ? symbol.trim().toUpperCase() : null;
-  const records: RawStreamRecord[] = [];
+async function readJsonlGzRecords(
+  gzPath: string,
+  targetSym: string | null,
+): Promise<{ seq: number; arrivalTs: string; arrivalMs: number; channel: string; data: Record<string, any> }[]> {
+  if (!fs.existsSync(gzPath)) return [];
+  const out: { seq: number; arrivalTs: string; arrivalMs: number; channel: string; data: Record<string, any> }[] = [];
   const gunzip = zlib.createGunzip();
   const stream = fs.createReadStream(gzPath).pipe(gunzip);
   const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
-
   for await (const line of rl) {
     if (!line.trim()) continue;
     let parsed: any;
@@ -791,19 +808,143 @@ export async function readRawStockRecords(params: {
     }
     if (parsed._meta || !parsed.data) continue;
     const sym = String(parsed.data.symbol || '').trim().toUpperCase();
-    if (targetSym && sym !== targetSym) continue;
+    if (!sym || (targetSym && sym !== targetSym)) continue;
+    const arrivalTs = String(parsed.arrival_ts || '');
+    const arrivalMs = Date.parse(arrivalTs) || 0;
+    out.push({
+      seq: Number(parsed.seq ?? 0),
+      arrivalTs,
+      arrivalMs,
+      channel: String(parsed.channel || ''),
+      data: parsed.data,
+    });
+  }
+  return out;
+}
+
+export async function readRawStockRecords(params: {
+  rawSessionDir: string;
+  symbol?: string;
+  startPhase?: 'ALL' | 'LO_AM' | 'LO_PM';
+  maxRecords?: number;
+}): Promise<RawStreamRecord[]> {
+  const { rawSessionDir, symbol, startPhase = 'ALL', maxRecords = 600 } = params;
+  const targetSym = symbol && symbol !== 'ALL' ? symbol.trim().toUpperCase() : null;
+  const gzPath = path.join(rawSessionDir, 'stockInfo.jsonl.gz');
+
+  if (fs.existsSync(gzPath)) {
+    const records: RawStreamRecord[] = [];
+    const gunzip = zlib.createGunzip();
+    const stream = fs.createReadStream(gzPath).pipe(gunzip);
+    const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
+
+    for await (const line of rl) {
+      if (!line.trim()) continue;
+      let parsed: any;
+      try {
+        parsed = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (parsed._meta || !parsed.data) continue;
+      const sym = String(parsed.data.symbol || '').trim().toUpperCase();
+      if (targetSym && sym !== targetSym) continue;
+      if (startPhase !== 'ALL') {
+        const tsIso = String(parsed.data.event_ts || parsed.arrival_ts || '');
+        const phase = sessionPhaseOf(tsIso);
+        if (startPhase === 'LO_AM' && phase !== 'LO_AM' && phase !== 'LO_PM') continue;
+        if (startPhase === 'LO_PM' && phase !== 'LO_PM') continue;
+      }
+      records.push(parsed as RawStreamRecord);
+      if (records.length >= maxRecords) {
+        rl.close();
+        stream.destroy();
+        break;
+      }
+    }
+    return records;
+  }
+
+  // Fallback for split SSI SDK raw archives (e.g. LIVE_SSI_2026-11-27_MERGED)
+  const quotePath = path.join(rawSessionDir, 'ssi_quote.jsonl.gz');
+  if (!fs.existsSync(quotePath)) return [];
+
+  const [quotes, trades, rooms] = await Promise.all([
+    readJsonlGzRecords(quotePath, targetSym),
+    readJsonlGzRecords(path.join(rawSessionDir, 'ssi_trade.jsonl.gz'), targetSym),
+    readJsonlGzRecords(path.join(rawSessionDir, 'ssi_room.jsonl.gz'), targetSym),
+  ]);
+
+  const combined = [...quotes, ...trades, ...rooms].sort(
+    (a, b) => a.arrivalMs - b.arrivalMs || a.seq - b.seq,
+  );
+
+  const symState = new Map<string, Record<string, any>>();
+  const records: RawStreamRecord[] = [];
+
+  for (const ev of combined) {
+    const d = ev.data;
+    const sym = String(d.symbol || '').trim().toUpperCase();
+    const cur = symState.get(sym) || { symbol: sym };
+    const eventTs = parseTradingTimeIso(d.trading_time ?? d.event_ts, ev.arrivalTs);
+    cur.event_ts = eventTs;
+
+    if (ev.channel === 'ssi_quote' || d.type === 'quote' || Array.isArray(d.bid_prices)) {
+      const bps: unknown[] = Array.isArray(d.bid_prices) ? d.bid_prices : [];
+      const bvs: unknown[] = Array.isArray(d.bid_volumes) ? d.bid_volumes : [];
+      const aps: unknown[] = Array.isArray(d.ask_prices) ? d.ask_prices : [];
+      const avs: unknown[] = Array.isArray(d.ask_volumes) ? d.ask_volumes : [];
+      const normPx = (v: unknown) => {
+        if (typeof v === 'string' && PRICE_SENTINELS.has(v.trim().toUpperCase())) return v.trim().toUpperCase();
+        const n = Number(v);
+        if (!Number.isFinite(n) || n <= 0) return null;
+        return scaleLegacySsiPrice(n);
+      };
+      const normVol = (v: unknown) => {
+        const n = Number(v);
+        return Number.isFinite(n) && n > 0 ? n : null;
+      };
+      cur.bidPrice1 = normPx(bps[0]);
+      cur.bidVol1 = normVol(bvs[0]);
+      cur.bidPrice2 = normPx(bps[1]);
+      cur.bidVol2 = normVol(bvs[1]);
+      cur.bidPrice3 = normPx(bps[2]);
+      cur.bidVol3 = normVol(bvs[2]);
+      cur.askPrice1 = normPx(aps[0]);
+      cur.askVol1 = normVol(avs[0]);
+      cur.askPrice2 = normPx(aps[1]);
+      cur.askVol2 = normVol(avs[1]);
+      cur.askPrice3 = normPx(aps[2]);
+      cur.askVol3 = normVol(avs[2]);
+    } else if (ev.channel === 'ssi_trade' || d.type === 'trade') {
+      if (d.price != null) cur.closePrice = scaleLegacySsiPrice(Number(d.price));
+      if (d.quantity != null) cur.lastVol = Number(d.quantity);
+      if (d.side != null) cur.tradeSide = d.side;
+      if (d.total_volume != null) cur.totalTradingVolume = Number(d.total_volume);
+      if (d.total_value != null) cur.totalTradingValue = Number(d.total_value);
+    } else if (ev.channel === 'ssi_room' || d.type === 'room') {
+      if (d.current_room != null) cur.foreignRemain = Number(d.current_room);
+      if (d.total_room != null) cur.foreignRoom = Number(d.total_room);
+      if (d.buy_value != null) cur.foreignBuyValue = Number(d.buy_value);
+      if (d.sell_value != null) cur.foreignSellValue = Number(d.sell_value);
+    }
+
+    symState.set(sym, cur);
+
     if (startPhase !== 'ALL') {
-      const tsIso = String(parsed.data.event_ts || parsed.arrival_ts || '');
-      const phase = sessionPhaseOf(tsIso);
+      const phase = sessionPhaseOf(eventTs);
       if (startPhase === 'LO_AM' && phase !== 'LO_AM' && phase !== 'LO_PM') continue;
       if (startPhase === 'LO_PM' && phase !== 'LO_PM') continue;
     }
-    records.push(parsed as RawStreamRecord);
-    if (records.length >= maxRecords) {
-      rl.close();
-      stream.destroy();
-      break;
-    }
+
+    records.push({
+      seq: ev.seq,
+      arrival_ts: ev.arrivalTs || eventTs,
+      channel: 'stockInfo',
+      data: { ...cur },
+    });
+    if (records.length >= maxRecords) break;
   }
+
   return records;
 }

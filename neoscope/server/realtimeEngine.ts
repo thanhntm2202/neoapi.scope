@@ -1906,6 +1906,35 @@ export class RealtimeSurveillanceEngine {
       return { ok: true, sessionDate, sessionName, recordsFlushed: 0, snapshots: 0, bars: 0 };
     }
 
+    if (this.sourceMode === 'AUTO_RAW_STREAM') {
+      this.pendingRawStockByDate.delete(sessionDate);
+      this.pendingRawIndexByDate.delete(sessionDate);
+      return { ok: true, sessionDate, sessionName, recordsFlushed: 0, snapshots: 0, bars: 0 };
+    }
+
+    const validBookCount = snapshots.filter(
+      (s) => s.mid !== null && Number.isFinite(s.mid) && s.bid1 !== null && s.ask1 !== null,
+    ).length;
+    const curatedBase = path.join(this.dataDir, 'curated');
+    const prefix = `LIVE_${provider}_${sessionDate}`;
+    const hasBetterCuratedArchive =
+      fs.existsSync(curatedBase) &&
+      fs
+        .readdirSync(curatedBase, { withFileTypes: true })
+        .some(
+          (d) =>
+            d.isDirectory() &&
+            d.name.startsWith(prefix) &&
+            (d.name.includes('_MERGED') ||
+              d.name.includes('_RECOVERED') ||
+              fs.existsSync(path.join(curatedBase, d.name, 'snapshots.parquet'))),
+        );
+    if (hasBetterCuratedArchive && (validBookCount === 0 || snapshots.length < 1000)) {
+      this.pendingRawStockByDate.delete(sessionDate);
+      this.pendingRawIndexByDate.delete(sessionDate);
+      return { ok: true, sessionDate, sessionName, recordsFlushed: 0, snapshots: 0, bars: 0 };
+    }
+
     this.pendingRawStockByDate.delete(sessionDate);
     this.pendingRawIndexByDate.delete(sessionDate);
 

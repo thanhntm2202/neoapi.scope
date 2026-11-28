@@ -116,6 +116,14 @@ export function liveSessionDirName(provider: 'SSI' | 'NEO', sessionDate: string)
   return `LIVE_${provider}_${sessionDate}`;
 }
 
+function extractSessionDate(dirName: string): string {
+  const parts = dirName.split('_');
+  if (parts.length >= 3 && parts[0] === 'LIVE' && (parts[1] === 'SSI' || parts[1] === 'NEO')) {
+    return parts[2];
+  }
+  return dirName;
+}
+
 export async function flushLiveSessionArchive(
   dataDir: string,
   payload: LiveSessionPersistPayload,
@@ -184,23 +192,36 @@ export async function flushLiveSessionArchive(
   writeJsonGz(path.join(curatedDir, 'quality.json.gz'), payload.quality);
   writeJsonGz(path.join(curatedDir, 'quality_meta.json.gz'), payload.qualityMeta);
 
-  // Merge multi-day results in data/results/<PROVIDER>/
+  // Merge multi-day results in data/results/<PROVIDER>/ without wiping pre-existing richer curated bars_lhs/alerts
   const prevBarsLhs = readJsonGz<Record<string, any>[]>(path.join(resultsDir, 'bars_lhs.json.gz')) || [];
-  const nextBarsLhs = mergeBySessionDate(prevBarsLhs, payload.barsLhs, payload.sessionDate);
+  const existingDayBarsCount = prevBarsLhs.filter((r) => String(r?.session_date || '') === payload.sessionDate).length;
+  const shouldReplaceBars =
+    existingDayBarsCount === 0 || (payload.barsLhs.length > 0 && payload.barsLhs.length >= existingDayBarsCount * 0.5);
+  const nextBarsLhs = shouldReplaceBars
+    ? mergeBySessionDate(prevBarsLhs, payload.barsLhs, payload.sessionDate)
+    : prevBarsLhs;
   writeJsonGz(path.join(resultsDir, 'bars_lhs.json.gz'), nextBarsLhs);
 
   const prevAlerts = readJsonGz<Record<string, any>[]>(path.join(resultsDir, 'alerts.json.gz')) || [];
-  const nextAlerts = mergeBySessionDate(prevAlerts, payload.alerts, payload.sessionDate);
+  const existingDayAlertsCount = prevAlerts.filter((r) => String(r?.session_date || '') === payload.sessionDate).length;
+  const shouldReplaceAlerts =
+    existingDayAlertsCount === 0 || (payload.alerts.length > 0 && existingDayAlertsCount < 50);
+  const nextAlerts = shouldReplaceAlerts
+    ? mergeBySessionDate(prevAlerts, payload.alerts, payload.sessionDate)
+    : prevAlerts;
   writeJsonGz(path.join(resultsDir, 'alerts.json.gz'), nextAlerts);
 
   const curatedBase = path.join(dataDir, 'curated');
   const prefix = `LIVE_${payload.provider}_`;
   const sessionDates = fs.existsSync(curatedBase)
-    ? fs
-        .readdirSync(curatedBase, { withFileTypes: true })
-        .filter((d) => d.isDirectory() && d.name.startsWith(prefix))
-        .map((d) => d.name.slice(prefix.length))
-        .sort()
+    ? Array.from(
+        new Set(
+          fs
+            .readdirSync(curatedBase, { withFileTypes: true })
+            .filter((d) => d.isDirectory() && d.name.startsWith(prefix))
+            .map((d) => extractSessionDate(d.name)),
+        ),
+      ).sort()
     : [payload.sessionDate];
 
   const symbols = Array.from(
@@ -216,6 +237,8 @@ export async function flushLiveSessionArchive(
       prevSummary = {};
     }
   }
+  const prevSessions = Array.isArray(prevSummary.dataset?.sessions) ? prevSummary.dataset.sessions : [];
+  const hasNamedFolders = prevSessions.some((s: unknown) => typeof s === 'string' && s.startsWith('LIVE_'));
   const nextSummary = {
     ...prevSummary,
     mode: 'LIVE',
@@ -224,7 +247,8 @@ export async function flushLiveSessionArchive(
     updated_at: new Date().toISOString(),
     dataset: {
       ...(prevSummary.dataset || {}),
-      sessions: sessionDates,
+      dates: sessionDates,
+      sessions: hasNamedFolders ? prevSessions : sessionDates,
       symbols: symbols.length ? symbols : prevSummary.dataset?.symbols || [],
       n_sessions: sessionDates.length,
     },

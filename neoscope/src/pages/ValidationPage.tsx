@@ -23,7 +23,7 @@ export const ValidationPage: React.FC<ValidationPageProps> = ({ dataset = '', su
     failureCases: any | null;
     calibrationCurve: any[];
     calibrationCurveAll: any[];
-    liveBenchmark: { hasLiveSessions: boolean; providers: any[] } | null;
+    liveBenchmark: { hasLiveSessions: boolean; synthetic?: any; providers: any[] } | null;
   }>({
     fullPreds: [],
     resilience: [],
@@ -906,75 +906,133 @@ export const ValidationPage: React.FC<ValidationPageProps> = ({ dataset = '', su
         );
       })()}
 
-      {extra.liveBenchmark && (
-        <div className="card-panel" id="live-benchmark-card" style={{ marginTop: 18 }}>
-          <div className="narrative-head" style={{ marginBottom: 8 }}>
-            <span className="narrative-badge">
-              <Radio size={12} style={{ marginRight: 4, verticalAlign: '-1px' }} />
-              Chuẩn đối chiếu Synthetic vs Live
-            </span>
-            <h4 className="narrative-title">
-              Sẵn sàng kiểm chứng trên phiên LIVE thực tế (SSI FastConnect v3 / VPBankS NEO)
-            </h4>
-          </div>
-          <div className="table-wrap">
-            <table className="neo-table compact">
-              <thead>
-                <tr>
-                  <th>Nguồn dữ liệu</th>
-                  <th className="num">Số phiên curated</th>
-                  <th className="num">Số lệnh OOS</th>
-                  <th className="num">MAE full (bps)</th>
-                  <th className="num">LHS IC</th>
-                  <th>Trạng thái trung thực</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>
-                    <strong>SYNTHETIC (Kiểm chứng cơ chế)</strong>
-                  </td>
-                  <td className="num">{Number(summary?.dataset?.n_sessions ?? 10)}</td>
-                  <td className="num">{Number(summary?.orders?.n ?? 0).toLocaleString('en-US')}</td>
-                  <td className="num">
-                    {(() => {
-                      const fm = metrics.find((m) => m.model === 'full' && m.group === 'ALL');
-                      return fm ? Number(fm.mae_bps).toFixed(2) : '—';
-                    })()}
-                  </td>
-                  <td className="num">{Number(summary?.lhs_ic_overall ?? 0).toFixed(3)}</td>
-                  <td>
-                    <span className="resilience-group-pill large">Đã chạy 5-fold</span>
-                  </td>
-                </tr>
-                {(extra.liveBenchmark.providers || []).map((p: any) => (
-                  <tr key={p.id}>
-                    <td>
-                      <strong>{p.label}</strong>
-                    </td>
-                    <td className="num">{p.sessions}</td>
-                    <td className="num">{p.sessions > 0 ? p.nOrders.toLocaleString('en-US') : '—'}</td>
-                    <td className="num">{p.maeFullBps != null ? Number(p.maeFullBps).toFixed(2) : '—'}</td>
-                    <td className="num">{p.lhsIcOverall != null ? Number(p.lhsIcOverall).toFixed(3) : '—'}</td>
-                    <td>
-                      {p.sessions > 0 ? (
-                        <span className="resilience-group-pill large">Có dữ liệu Live thật</span>
-                      ) : (
-                        <span className="resilience-group-pill thin">
-                          0 phiên · sẵn sàng nạp từ pipeline ingest → analyze
-                        </span>
-                      )}
-                    </td>
+      {extra.liveBenchmark && (() => {
+        const synth = extra.liveBenchmark.synthetic || null;
+        const synthFullMetric = metrics.find((m) => m.model === 'full' && m.group === 'ALL');
+        const synthCovBeyond = cov.find((c) => c.group === 'ALL:beyond_book');
+        const synthObiQ1 = obi.find((o) => Number(o.quintile) === 1);
+        const synthObiQ5 = obi.find((o) => Number(o.quintile) === 5);
+        const synthObiSpread =
+          synth?.obiQ5MinusQ1Bps ??
+          (synthObiQ1 && synthObiQ5
+            ? Number(synthObiQ5.mean_ret_bps) - Number(synthObiQ1.mean_ret_bps)
+            : null);
+
+        const benchmarkRows = [
+          {
+            id: 'SYNTHETIC',
+            label: 'SYNTHETIC (Kiểm chứng cơ chế)',
+            sessions: synth?.sessions ?? Number(summary?.dataset?.n_sessions ?? 10),
+            hasFullValidation: true,
+            nOrders: synth?.nOrders ?? Number(summary?.orders?.n ?? 0),
+            maeFullBps: synth?.maeFullBps ?? (synthFullMetric ? Number(synthFullMetric.mae_bps) : null),
+            deltaMaeBeyondBookBps:
+              synth?.deltaMaeBeyondBookBps ??
+              summary?.bootstrap_full_vs_ladder_beyond_book?.delta_mae_bps ??
+              null,
+            pi90BeyondBookCovPct:
+              synth?.pi90BeyondBookCovPct ??
+              (synthCovBeyond?.coverage != null ? Number(synthCovBeyond.coverage) * 100 : null),
+            lhsIcOverall: synth?.lhsIcOverall ?? summary?.lhs_ic_overall ?? null,
+            obiQ5MinusQ1Bps: synthObiSpread,
+            statusLabel: '5-fold OOS (Synthetic)',
+            statusGood: true,
+          },
+          ...(extra.liveBenchmark.providers || []).map((p: any) => ({
+            ...p,
+            statusLabel: p.hasFullValidation
+              ? '4-fold OOS (Live thật)'
+              : p.sessions > 0
+                ? 'Đã có phiên · chờ đủ fold'
+                : '0 phiên · sẵn sàng nạp RAW',
+            statusGood: Boolean(p.hasFullValidation || p.sessions > 0),
+          })),
+        ];
+
+        return (
+          <div className="card-panel" id="live-benchmark-card" style={{ marginTop: 18 }}>
+            <div className="narrative-head" style={{ marginBottom: 8 }}>
+              <span className="narrative-badge">
+                <Radio size={12} style={{ marginRight: 4, verticalAlign: '-1px' }} />
+                Chuẩn đối chiếu Synthetic vs Live
+              </span>
+              <h4 className="narrative-title">
+                Đối chiếu kiểm chứng ngoài mẫu: SYNTHETIC vs Phiên LIVE thực tế (SSI FastConnect v3 / VPBankS NEO)
+              </h4>
+            </div>
+            <div className="table-wrap">
+              <table className="neo-table compact">
+                <thead>
+                  <tr>
+                    <th>Nguồn dữ liệu</th>
+                    <th className="num">Phiên</th>
+                    <th className="num">Lệnh OOS</th>
+                    <th className="num">MAE full</th>
+                    <th className="num">ΔMAE vượt sổ</th>
+                    <th className="num">PI90 vượt sổ</th>
+                    <th className="num">LHS IC</th>
+                    <th className="num">OBI Q5−Q1</th>
+                    <th>Trạng thái trung thực</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {benchmarkRows.map((row) => (
+                    <tr key={row.id}>
+                      <td>
+                        <strong>{row.label}</strong>
+                      </td>
+                      <td className="num">{row.sessions}</td>
+                      <td className="num">
+                        {row.sessions > 0 && row.nOrders > 0 ? Number(row.nOrders).toLocaleString('en-US') : '—'}
+                      </td>
+                      <td className="num">
+                        {row.maeFullBps != null ? `${Number(row.maeFullBps).toFixed(2)} bps` : '—'}
+                      </td>
+                      <td
+                        className="num"
+                        style={{
+                          color:
+                            row.deltaMaeBeyondBookBps == null
+                              ? '#787b86'
+                              : Number(row.deltaMaeBeyondBookBps) < 0
+                                ? '#4dd0c1'
+                                : '#ff8a80',
+                          fontWeight: 700,
+                        }}
+                      >
+                        {row.deltaMaeBeyondBookBps != null
+                          ? `${Number(row.deltaMaeBeyondBookBps) >= 0 ? '+' : ''}${Number(row.deltaMaeBeyondBookBps).toFixed(2)} bps`
+                          : '—'}
+                      </td>
+                      <td className="num">
+                        {row.pi90BeyondBookCovPct != null
+                          ? `${Number(row.pi90BeyondBookCovPct).toFixed(1)}%`
+                          : '—'}
+                      </td>
+                      <td className="num">
+                        {row.lhsIcOverall != null ? Number(row.lhsIcOverall).toFixed(3) : '—'}
+                      </td>
+                      <td className="num">
+                        {row.obiQ5MinusQ1Bps != null
+                          ? `${Number(row.obiQ5MinusQ1Bps) >= 0 ? '+' : ''}${Number(row.obiQ5MinusQ1Bps).toFixed(2)} bps`
+                          : '—'}
+                      </td>
+                      <td>
+                        <span className={`resilience-group-pill ${row.statusGood ? 'large' : 'thin'}`}>
+                          {row.statusLabel}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="small-caption" style={{ marginBottom: 0 }}>
+              NeoScope tuyệt đối không bịa số liệu thị trường thật. ΔMAE vượt sổ âm xác nhận mô hình full cải thiện rõ rệt trước bài toán thực thi ngoài sổ 3 mức; với tập LIVE SSI 6 phiên (4 fold OOS), CI bootstrap rộng là phản ánh trung thực của cỡ mẫu thực địa.
+            </div>
           </div>
-          <div className="small-caption" style={{ marginBottom: 0 }}>
-            NeoScope tuyệt đối không bịa số liệu thị trường thật. Khi có phiên curated trong <code>data/curated/LIVE_*</code>, bảng này tự động cập nhật chỉ số kiểm chứng thực tế.
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       <div className="card-panel" style={{ marginTop: 18 }}>
         <h4 style={{ margin: '0 0 8px 0', color: '#e8f0fc' }}>

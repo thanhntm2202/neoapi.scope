@@ -265,4 +265,115 @@ test('StreamingRawNormalizer avoids spurious DOM traps on non-book SSI channels 
   assert.deepEqual(quoteFrame.traps, []);
 });
 
+test('StreamingRawNormalizer rescales 1000x legacy SSI quote/ref prices and readRawStockRecords merges ssi_quote/ssi_trade/ssi_room', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const zlib = await import('node:zlib');
+
+  const norm = new StreamingRawNormalizer();
+  const frame = norm.processRecord({
+    seq: 10,
+    arrival_ts: '2026-11-19T09:20:00+07:00',
+    channel: 'stockInfo',
+    data: {
+      symbol: 'FPT',
+      event_ts: '2026/11/19 09:20:00',
+      refPrice: 47_500_000,
+      ceilingPrice: 50_800_000,
+      floorPrice: 44_200_000,
+      bidPrice1: 47_500_000,
+      bidVol1: 15_000,
+      bidPrice2: 47_450_000,
+      bidVol2: 3_000,
+      bidPrice3: 47_400_000,
+      bidVol3: 2_000,
+      askPrice1: 47_550_000,
+      askVol1: 10_000,
+      askPrice2: 47_600_000,
+      askVol2: 5_000,
+      askPrice3: 47_650_000,
+      askVol3: 4_000,
+      closePrice: 47_550,
+      totalTradingVolume: 500_000,
+    },
+  });
+  assert.ok(frame);
+  assert.equal(frame.normalized.mid, 47_525);
+  assert.equal(frame.normalized.refPrice, 47_500);
+  assert.equal(frame.normalized.lastPrice, 47_550);
+  assert.equal(frame.dom.bids[0].price, 47_500);
+  assert.equal(frame.dom.asks[2].price, 47_550);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'neoscope-ssi-raw-'));
+  try {
+    const writeGz = (name: string, lines: any[]) => {
+      const text = lines.map((l) => JSON.stringify(l)).join('\n') + '\n';
+      fs.writeFileSync(path.join(tmpDir, name), zlib.gzipSync(Buffer.from(text, 'utf-8')));
+    };
+    writeGz('ssi_quote.jsonl.gz', [
+      { _meta: true, mode: 'LIVE' },
+      {
+        seq: 1,
+        arrival_ts: '2026-11-27T09:15:01+07:00',
+        channel: 'ssi_quote',
+        data: {
+          type: 'quote',
+          trading_time: '2026/11/27 09:15:01',
+          symbol: 'DIG',
+          bid_prices: [9_440, 9_430, 9_420],
+          bid_volumes: [10_000, 15_000, 20_000],
+          ask_prices: [9_460, 9_470, 9_480],
+          ask_volumes: [12_000, 14_000, 16_000],
+        },
+      },
+    ]);
+    writeGz('ssi_trade.jsonl.gz', [
+      {
+        seq: 2,
+        arrival_ts: '2026-11-27T09:15:03+07:00',
+        channel: 'ssi_trade',
+        data: {
+          type: 'trade',
+          trading_time: '2026/11/27 09:15:03',
+          symbol: 'DIG',
+          price: 9_460,
+          quantity: 1_500,
+          side: 'B',
+          total_volume: 1_500,
+        },
+      },
+    ]);
+    writeGz('ssi_room.jsonl.gz', [
+      {
+        seq: 3,
+        arrival_ts: '2026-11-27T09:15:05+07:00',
+        channel: 'ssi_room',
+        data: {
+          type: 'room',
+          trading_time: '2026/11/27 09:15:05',
+          symbol: 'DIG',
+          total_room: 400_000_000,
+          current_room: 380_000_000,
+        },
+      },
+    ]);
+
+    const recs = await readRawStockRecords({
+      rawSessionDir: tmpDir,
+      symbol: 'DIG',
+      startPhase: 'LO_AM',
+      maxRecords: 10,
+    });
+    assert.equal(recs.length, 3);
+    const normMerged = new StreamingRawNormalizer();
+    const f3 = recs.map((r) => normMerged.processRecord(r)).filter(Boolean).pop()!;
+    assert.equal(f3.normalized.mid, 9_450);
+    assert.equal(f3.normalized.lastPrice, 9_460);
+    assert.equal(f3.normalized.foreignRemain, 380_000_000);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+
 

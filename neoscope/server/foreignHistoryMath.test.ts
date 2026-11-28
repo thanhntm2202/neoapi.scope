@@ -2,8 +2,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildForeignMultiSessionHistory,
+  computeSessionForeignNetBySymbol,
   probeForeignContractSemantics,
 } from './foreignHistoryMath.ts';
+
+test('computeSessionForeignNetBySymbol computes CONFIRMED explicit flow and DERIVED_ROOM flow identically', () => {
+  const res = computeSessionForeignNetBySymbol([
+    { symbol: 'HPG', ts_ms: 1000, mid: 28_000, d_f_net_val: 250_000_000, f_remain: 50_000_000 },
+    { symbol: 'HPG', ts_ms: 2000, mid: 28_100, d_f_net_val: -50_000_000, f_remain: 50_002_000 },
+    { symbol: 'DIG', ts_ms: 1000, mid: 10_000, d_f_net_val: null, f_remain: 10_000_000 },
+    { symbol: 'DIG', ts_ms: 2000, mid: 10_000, d_f_net_val: null, f_remain: 9_850_000 },
+    { symbol: 'FPT', ts_ms: 1000, mid: 46_000, d_f_net_val: null, f_remain: null },
+  ]);
+  assert.equal(res.get('HPG'), 200_000_000);
+  assert.equal(res.get('DIG'), 150_000 * 10_000);
+  assert.equal(res.has('FPT'), false);
+});
 
 test('buildForeignMultiSessionHistory computes 10-session room delta, streaks, and remain VND value', () => {
   const sessionsData = [

@@ -7,6 +7,97 @@ import { asyncBufferFromFile, parquetReadObjects } from 'hyparquet';
 import { compressors } from 'hyparquet-compressors';
 import type { AlertRow, BarRow, NeoScopeSettings, SnapRow } from './types.js';
 
+const LEGACY_SSI_PRICE_THRESHOLD = 1_000_000;
+const SNAP_PRICE_FIELDS = [
+  'mid',
+  'bid1',
+  'bid2',
+  'bid3',
+  'ask1',
+  'ask2',
+  'ask3',
+  'ref',
+  'ceiling',
+  'floor',
+  'microprice',
+  'last_price',
+] as const;
+
+export function normalizeLegacyVndSnap(row: Record<string, any>): Record<string, any> {
+  const needsScale =
+    (typeof row.bid1 === 'number' && row.bid1 >= LEGACY_SSI_PRICE_THRESHOLD) ||
+    (typeof row.ask1 === 'number' && row.ask1 >= LEGACY_SSI_PRICE_THRESHOLD) ||
+    (typeof row.mid === 'number' && row.mid >= LEGACY_SSI_PRICE_THRESHOLD) ||
+    (typeof row.ref === 'number' && row.ref >= LEGACY_SSI_PRICE_THRESHOLD);
+  if (!needsScale) return row;
+
+  const out: Record<string, any> = { ...row };
+  for (const field of SNAP_PRICE_FIELDS) {
+    const v = out[field];
+    if (typeof v === 'number' && Number.isFinite(v) && v >= LEGACY_SSI_PRICE_THRESHOLD) {
+      out[field] = v / 1000;
+    }
+  }
+
+  let bidDepth = 0;
+  let hasBidLevel = false;
+  for (const i of [1, 2, 3] as const) {
+    const p = out[`bid${i}`];
+    const v = out[`bidvol${i}`];
+    if (typeof p === 'number' && typeof v === 'number' && Number.isFinite(p) && Number.isFinite(v) && p > 0 && v > 0) {
+      bidDepth += p * v;
+      hasBidLevel = true;
+    }
+  }
+  if (hasBidLevel) {
+    out.depth_bid_vnd = bidDepth;
+  } else if (typeof out.depth_bid_vnd === 'number' && Number.isFinite(out.depth_bid_vnd)) {
+    out.depth_bid_vnd = out.depth_bid_vnd / 1000;
+  }
+
+  let askDepth = 0;
+  let hasAskLevel = false;
+  for (const i of [1, 2, 3] as const) {
+    const p = out[`ask${i}`];
+    const v = out[`askvol${i}`];
+    if (typeof p === 'number' && typeof v === 'number' && Number.isFinite(p) && Number.isFinite(v) && p > 0 && v > 0) {
+      askDepth += p * v;
+      hasAskLevel = true;
+    }
+  }
+  if (hasAskLevel) {
+    out.depth_ask_vnd = askDepth;
+  } else if (typeof out.depth_ask_vnd === 'number' && Number.isFinite(out.depth_ask_vnd)) {
+    out.depth_ask_vnd = out.depth_ask_vnd / 1000;
+  }
+
+  return out;
+}
+
+export function normalizeLegacyVndBar(row: Record<string, any>): Record<string, any> {
+  const needsScale =
+    (typeof row.mid_open === 'number' && row.mid_open >= LEGACY_SSI_PRICE_THRESHOLD) ||
+    (typeof row.mid_close === 'number' && row.mid_close >= LEGACY_SSI_PRICE_THRESHOLD) ||
+    (typeof row.mid_high === 'number' && row.mid_high >= LEGACY_SSI_PRICE_THRESHOLD) ||
+    (typeof row.mid_low === 'number' && row.mid_low >= LEGACY_SSI_PRICE_THRESHOLD);
+  if (!needsScale) return row;
+
+  const out: Record<string, any> = { ...row };
+  for (const field of ['mid_open', 'mid_close', 'mid_high', 'mid_low'] as const) {
+    const v = out[field];
+    if (typeof v === 'number' && Number.isFinite(v) && v >= LEGACY_SSI_PRICE_THRESHOLD) {
+      out[field] = v / 1000;
+    }
+  }
+  if (typeof out.depth_bid_vnd === 'number' && Number.isFinite(out.depth_bid_vnd)) {
+    out.depth_bid_vnd = out.depth_bid_vnd / 1000;
+  }
+  if (typeof out.depth_ask_vnd === 'number' && Number.isFinite(out.depth_ask_vnd)) {
+    out.depth_ask_vnd = out.depth_ask_vnd / 1000;
+  }
+  return out;
+}
+
 function resolveRepoRoot(): string {
   const cwd = process.cwd();
   if (fs.existsSync(path.join(cwd, 'config', 'settings.yaml')) && fs.existsSync(path.join(cwd, 'data'))) {
@@ -204,16 +295,62 @@ export function sessionDateOf(dirName: string): string {
   return parts[parts.length - 1];
 }
 
+export interface SessionDirEntry {
+  name: string;
+  date: string;
+  rawDir: string;
+  curatedDir: string;
+}
+
+export interface SessionCapability {
+  date: string;
+  name: string;
+  hasBookSnapshots: boolean;
+  hasRawReplay: boolean;
+  isMerged: boolean;
+  isRecovered: boolean;
+}
+
+function scoreSessionDir(entry: SessionDirEntry): number {
+  let score = 0;
+  if (entry.name.includes('_MERGED')) score += 1000;
+  if (fs.existsSync(path.join(entry.curatedDir, 'snapshots.parquet'))) score += 200;
+  if (fs.existsSync(path.join(entry.curatedDir, 'bars.parquet'))) score += 100;
+  if (fs.existsSync(path.join(entry.curatedDir, 'snapshots.json.gz'))) score += 50;
+  if (entry.name.includes('_RECOVERED')) score += 20;
+  if (/^LIVE_(SSI|NEO)_\d{4}-\d{2}-\d{2}$/.test(entry.name)) score -= 10;
+  return score;
+}
+
+export function dedupeSessionDirs(entries: SessionDirEntry[]): SessionDirEntry[] {
+  const bestByDate = new Map<string, SessionDirEntry>();
+  for (const entry of entries) {
+    const prev = bestByDate.get(entry.date);
+    if (!prev) {
+      bestByDate.set(entry.date, entry);
+      continue;
+    }
+    const prevScore = scoreSessionDir(prev);
+    const curScore = scoreSessionDir(entry);
+    if (curScore > prevScore || (curScore === prevScore && entry.name.localeCompare(prev.name) > 0)) {
+      bestByDate.set(entry.date, entry);
+    }
+  }
+  return Array.from(bestByDate.values()).sort(
+    (a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name),
+  );
+}
+
 export function listSessionDirs(
   datasetMode: string,
   dataRoot: string = path.join(REPO_ROOT, 'data'),
-): { name: string; date: string; rawDir: string; curatedDir: string }[] {
+): SessionDirEntry[] {
   const prefix = datasetMode === 'SYNTHETIC' ? 'SYNTH' : datasetMode;
   const curatedBase = path.join(dataRoot, 'curated');
   const rawBase = path.join(dataRoot, 'raw');
   if (!fs.existsSync(curatedBase)) return [];
 
-  return fs
+  const entries = fs
     .readdirSync(curatedBase, { withFileTypes: true })
     .filter((d) => d.isDirectory() && d.name.startsWith(`${prefix}_`))
     .map((d) => {
@@ -224,8 +361,16 @@ export function listSessionDirs(
         rawDir: path.join(rawBase, d.name),
         curatedDir: path.join(curatedBase, d.name),
       };
-    })
-    .sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
+    });
+
+  return dedupeSessionDirs(entries);
+}
+
+export function hasRawReplayFiles(rawDir: string): boolean {
+  return (
+    fs.existsSync(path.join(rawDir, 'stockInfo.jsonl.gz')) ||
+    fs.existsSync(path.join(rawDir, 'ssi_quote.jsonl.gz'))
+  );
 }
 
 export function listAvailableDatasets(): { id: string; label: string; sessions: number }[] {
@@ -342,10 +487,12 @@ class DataCache {
     if (this.snapsBySession.has(key)) return this.snapsBySession.get(key)!;
     const dir = listSessionDirs(settings.dataset_mode).find((d) => d.date === sessionDate);
     if (!dir) return [];
-    const rows = (await readTable(dir.curatedDir, 'snapshots', SNAP_COLS)) as SnapRow[];
-    for (const r of rows) {
-      r.ts_ms = r.ts ? new Date(r.ts).getTime() : 0;
-    }
+    const rawRows = await readTable(dir.curatedDir, 'snapshots', SNAP_COLS);
+    const rows = rawRows.map((r) => {
+      const norm = normalizeLegacyVndSnap(r) as SnapRow;
+      norm.ts_ms = norm.ts ? new Date(norm.ts).getTime() : 0;
+      return norm;
+    });
     rows.sort((a, b) => a.symbol.localeCompare(b.symbol) || a.ts_ms - b.ts_ms);
     this.snapsBySession.set(key, rows);
     return rows;
@@ -356,13 +503,43 @@ class DataCache {
     if (this.barsBySession.has(key)) return this.barsBySession.get(key)!;
     const dir = listSessionDirs(settings.dataset_mode).find((d) => d.date === sessionDate);
     if (!dir) return [];
-    const rows = (await readTable(dir.curatedDir, 'bars')) as BarRow[];
-    for (const r of rows) {
-      r.bar_ts_ms = r.bar_ts ? new Date(r.bar_ts).getTime() : 0;
-    }
+    const rawRows = await readTable(dir.curatedDir, 'bars');
+    const rows = rawRows.map((r) => {
+      const norm = normalizeLegacyVndBar(r) as BarRow;
+      norm.bar_ts_ms = norm.bar_ts ? new Date(norm.bar_ts).getTime() : 0;
+      return norm;
+    });
     rows.sort((a, b) => a.symbol.localeCompare(b.symbol) || a.bar_ts_ms - b.bar_ts_ms);
     this.barsBySession.set(key, rows);
     return rows;
+  }
+
+  getSessionCapabilities(settings: NeoScopeSettings): SessionCapability[] {
+    const dirs = listSessionDirs(settings.dataset_mode);
+    return dirs.map((d) => {
+      const cachedSnaps = this.snapsBySession.get(`${settings.dataset_mode}:${d.date}`);
+      const hasSnapFile =
+        fs.existsSync(path.join(d.curatedDir, 'snapshots.parquet')) ||
+        fs.existsSync(path.join(d.curatedDir, 'snapshots.json.gz'));
+      const hasBookSnapshots = cachedSnaps
+        ? cachedSnaps.some(
+            (s) =>
+              (s.session === 'LO_AM' || s.session === 'LO_PM') &&
+              s.mid !== null &&
+              Number.isFinite(s.mid) &&
+              s.bid1 !== null &&
+              s.ask1 !== null,
+          )
+        : hasSnapFile;
+      return {
+        date: d.date,
+        name: d.name,
+        hasBookSnapshots,
+        hasRawReplay: hasRawReplayFiles(d.rawDir),
+        isMerged: d.name.includes('_MERGED'),
+        isRecovered: d.name.includes('_RECOVERED'),
+      };
+    });
   }
 
   async getIndices(settings: NeoScopeSettings, sessionDate: string): Promise<Record<string, any>[]> {
