@@ -83,6 +83,11 @@ class StockNormalizer:
                 "cum_val": None,
                 "f_buy_val": None,
                 "f_sell_val": None,
+                "f_net_val": None,
+                "f_buy_vol": None,
+                "f_sell_vol": None,
+                "f_remain": None,
+                "last_valid_mid": None,
                 "last_ts": None,
             },
         )
@@ -219,7 +224,7 @@ class StockNormalizer:
         if fta:
             flags.append(QF.NULL_FIELD)
 
-        # --- dòng tiền ngoại (lũy kế) → delta ---
+        # --- dòng tiền ngoại (lũy kế hoặc suy diễn theo Δ room × mid cho nguồn SSI) ---
         fbv, _ = parse_num(payload.get("foreignBuyValue"))
         fsv, _ = parse_num(payload.get("foreignSellValue"))
         fnv, _ = parse_num(payload.get("foreignNetValue"))
@@ -228,12 +233,48 @@ class StockNormalizer:
         row["d_f_sell_val"], reset_fs = self._delta(fsv, st["f_sell_val"], flags)
         st["f_buy_val"] = self._advance(st["f_buy_val"], fbv, reset_fb)
         st["f_sell_val"] = self._advance(st["f_sell_val"], fsv, reset_fs)
+
         fbvol, _ = parse_num(payload.get("foreignBuyVolume"))
         fsvol, _ = parse_num(payload.get("foreignSellVolume"))
         row["f_buy_vol"], row["f_sell_vol"] = fbvol, fsvol
+        d_fbvol, reset_fbv = self._delta(fbvol, st["f_buy_vol"], flags)
+        d_fsvol, reset_fsv = self._delta(fsvol, st["f_sell_vol"], flags)
+        st["f_buy_vol"] = self._advance(st["f_buy_vol"], fbvol, reset_fbv)
+        st["f_sell_vol"] = self._advance(st["f_sell_vol"], fsvol, reset_fsv)
+
         frem, _ = parse_num(payload.get("foreignRemain"))
         froom, _ = parse_num(payload.get("foreignRoom"))
         row["f_remain"], row["f_room"] = frem, froom
+
+        b1_p, a1_p = row.get("bid1"), row.get("ask1")
+        cur_mid = (
+            (b1_p + a1_p) / 2.0
+            if (b1_p is not None and a1_p is not None and b1_p < a1_p)
+            else (row.get("last_price") or st["last_valid_mid"])
+        )
+        if cur_mid is not None and cur_mid > 0:
+            st["last_valid_mid"] = cur_mid
+
+        d_f_net_val: float | None = None
+        if row["d_f_buy_val"] is not None and row["d_f_sell_val"] is not None:
+            d_f_net_val = row["d_f_buy_val"] - row["d_f_sell_val"]
+        elif fnv is not None:
+            if st["f_net_val"] is not None and QF.COUNTER_RESET not in flags and QF.LATE_ARRIVAL not in flags:
+                d_f_net_val = fnv - st["f_net_val"]
+            st["f_net_val"] = fnv
+        elif d_fbvol is not None and d_fsvol is not None and cur_mid is not None:
+            d_f_net_val = (d_fbvol - d_fsvol) * cur_mid
+        elif (
+            frem is not None
+            and st["f_remain"] is not None
+            and cur_mid is not None
+            and QF.COUNTER_RESET not in flags
+            and QF.LATE_ARRIVAL not in flags
+        ):
+            d_f_net_val = -(frem - st["f_remain"]) * cur_mid
+        if frem is not None:
+            st["f_remain"] = frem
+        row["d_f_net_val"] = d_f_net_val
 
         # --- kiểm tra hợp lệ miền giá trị ---
         b1, a1 = row.get("bid1"), row.get("ask1")

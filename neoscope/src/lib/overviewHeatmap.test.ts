@@ -171,3 +171,34 @@ test('buildOverviewHeatmapMatrix aggregates 15m VN slots for flow, intensity, an
   // HPG spread ratio at 14:00 = 22 / median(10) = 2.2
   assert.deepEqual(anomalyMat.z[1], [1, 1, 2.2]);
 });
+
+test('overviewHeatmap falls back to d_vol * midLast when d_val is 0 and honors d_val_signed', () => {
+  const bars: HeatmapBarInput[] = [
+    {
+      symbol: 'HPG',
+      bar_ts: '2026-11-26T02:15:00.000Z',
+      d_val: 0,
+      d_vol: 100_000,
+      d_val_signed: -2_000_000_000,
+      ret_bps: 5,
+      spread_bps: 10,
+    },
+  ];
+  const cells = buildWatchlistHeatmapCells({
+    symbols: ['HPG'],
+    watchlist: [SAMPLE_WATCHLIST[0]],
+    barsLhs: bars,
+  });
+  // 100,000 * 28,000 = 2.8B
+  assert.ok(Math.abs(cells[0].turnoverB - 2.8) < 1e-9);
+  assert.ok(Math.abs(cells[0].signedFlowB - -2.0) < 1e-9);
+
+  const mat = buildOverviewHeatmapMatrix({
+    symbols: ['HPG'],
+    barsLhs: bars,
+    metric: 'flow',
+    watchlist: [SAMPLE_WATCHLIST[0]],
+  });
+  assert.deepEqual(mat.z[0], [2.8]);
+});
+

@@ -51,3 +51,44 @@ test('buildIntradayTapeViewModel builds mirrored Bid(+)/Ask(-) depth, lunch brea
   assert.equal(spreadTraces.length, 2);
   assert.equal(spreadTraces[0].yaxis, 'y2');
 });
+
+test('buildIntradayTapeViewModel falls back cleanly to last_price on REST-only frames without bid/ask book', () => {
+  const vm = buildIntradayTapeViewModel({
+    rows: [
+      {
+        ts: '2026-11-24T02:00:00.000Z',
+        ts_ms: Date.parse('2026-11-24T02:00:00.000Z'),
+        mid: null,
+        last_price: 46_500,
+        ref: 46_000,
+        spread_bps: null,
+        depth_bid_vnd: null,
+        depth_ask_vnd: null,
+      },
+      {
+        ts: '2026-11-24T02:01:00.000Z',
+        ts_ms: Date.parse('2026-11-24T02:01:00.000Z'),
+        mid: null,
+        last_price: 46_850,
+        ref: 46_000,
+        spread_bps: null,
+        depth_bid_vnd: null,
+        depth_ask_vnd: null,
+      },
+    ],
+    alertMarkers: [],
+    showTrades: false,
+    showAlertMarkers: true,
+    showSpreadPane: false,
+    showRefLine: true,
+  });
+
+  assert.equal(vm.summary.sessionOpenMid, 46_500);
+  assert.equal(vm.summary.sessionCloseMid, 46_850);
+  assert.equal(vm.summary.sessionHighMid, 46_850);
+  assert.equal(vm.summary.sessionLowMid, 46_500);
+  assert.ok(Math.abs((vm.summary.changePct ?? 0) - ((46_850 - 46_000) / 46_000) * 100) < 1e-6);
+  const lineTrace = vm.traces.find((t) => t.name === 'Giá khớp / OHLC (REST)');
+  assert.ok(lineTrace);
+  assert.deepEqual(lineTrace.y, [46_500, 46_850]);
+});

@@ -52,23 +52,43 @@ test('foreign room summary calculates remaining percentage, burn rate, time-to-c
   assert.equal(summary.exhaustionAlert.estHoursToZero, 3); // 15 / 5 = 3h
 });
 
-test('SSI never infers buy/sell flow from foreign net fields while separating CONFIRMED room audit', () => {
-  const summary = summarizeForeignFlow([
+test('SSI supports full CONFIRMED foreign flow and DERIVED_ROOM fallback when only f_remain is present', () => {
+  const ssiConfirmed = summarizeForeignFlow([
     {
       ts: '2026-11-23T09:00:00+07:00',
       f_remain: 800_000_000,
       f_room: 1_000_000_000,
       d_f_net_val: 50_000_000,
       d_val: 200_000_000,
+      mid: 30_000,
     },
   ], 'SSI');
-  assert.equal(summary.flowSeries.length, 0);
-  assert.equal(summary.netFlowWindow, 0);
-  assert.equal(summary.buyFlowCount, 0);
-  assert.equal(summary.sellFlowCount, 0);
-  assert.equal(summary.netParticipationPct, null);
-  assert.equal(summary.contractAudit.roomState, 'CONFIRMED');
-  assert.equal(summary.contractAudit.flowState, 'LOCKED_SSI');
+  assert.equal(ssiConfirmed.flowSeries.length, 1);
+  assert.equal(ssiConfirmed.netFlowWindow, 50_000_000);
+  assert.equal(ssiConfirmed.buyFlowCount, 1);
+  assert.equal(ssiConfirmed.netParticipationPct, 25);
+  assert.equal(ssiConfirmed.contractAudit.roomState, 'CONFIRMED');
+  assert.equal(ssiConfirmed.contractAudit.flowState, 'CONFIRMED');
+
+  const ssiRoomFallback = summarizeForeignFlow([
+    {
+      ts: '2026-11-23T09:00:00+07:00',
+      f_remain: 10_000_000,
+      f_room: 100_000_000,
+      mid: 30_000,
+      d_val: 100_000_000,
+    },
+    {
+      ts: '2026-11-23T09:05:00+07:00',
+      f_remain: 9_900_000,
+      f_room: 100_000_000,
+      mid: 30_200,
+      d_val: 200_000_000,
+    },
+  ], 'SSI');
+  assert.equal(ssiRoomFallback.contractAudit.flowState, 'DERIVED_ROOM');
+  assert.equal(ssiRoomFallback.netFlowWindow, 100_000 * 30_200);
+  assert.equal(ssiRoomFallback.buyFlowCount, 1);
 });
 
 test('confirmed NEO flow computes cumulative series, turnover participation, and impulse stats', () => {

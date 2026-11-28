@@ -256,4 +256,43 @@ test('evaluateAlertThresholdLab detects synthetic spread burst and yields PR & z
   assert.equal(lab.overallRecall, 1);
   assert.equal(lab.sweep.length, 5);
   assert.equal(lab.protocolSpec.schema_version, 'neoscope.alert_protocol.v1');
+
+  const safeLab = evaluateAlertThresholdLab(
+    [
+      { session: '2026-11-14', snaps: trainSnaps },
+      { session: '2026-11-16', snaps: testSnaps },
+    ],
+    truthEvents,
+    { zThreshold: Number.NaN, pctThreshold: Number.NaN, persistenceN: Number.NaN },
+  );
+  assert.equal(safeLab.params.zThreshold, 3.0);
+  assert.equal(safeLab.params.pctThreshold, 0.99);
+  assert.equal(safeLab.params.persistenceN, 3);
+  assert.equal(safeLab.totalAlerts, 1);
 });
+
+test('computePortfolioStress clamps extreme stress book prices above zero', () => {
+  const extremeSnap = makeSnap({
+    symbol: 'FPT',
+    ts: '2026-11-16T02:30:00Z',
+    mid: 500,
+    bid1: 200,
+    bid2: 100,
+    bid3: 50,
+    bidvol1: 1000,
+    bidvol2: 1000,
+    bidvol3: 1000,
+    spread_bps: 12000,
+  });
+  const res = computePortfolioStress({
+    holdings: [{ symbol: 'FPT', weightPct: 100 }],
+    totalVnd: 100_000_000,
+    side: -1,
+    snaps: [extremeSnap],
+    barsLhs: [],
+    settings: MOCK_SETTINGS,
+  });
+  assert.ok(Number.isFinite(res.stressedImpactBps));
+  assert.ok(res.stressedImpactBps > 0);
+});
+

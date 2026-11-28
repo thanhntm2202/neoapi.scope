@@ -40,6 +40,9 @@ import {
   WatchlistSortKey,
 } from '../lib/tradingview';
 import { buildIntradayTapeViewModel } from '../lib/intradayTape';
+import { buildLhs5mChartModel, type LhsNowSample } from '../lib/lhsHistory';
+import { buildRawFrameViewModel } from '../lib/rawFrameDisplay';
+import { LhsNowMiniChart } from '../components/LhsNowMiniChart';
 import type { ClientRealtimeState } from '../hooks/useRealtimeStream';
 
 interface OverviewPageProps {
@@ -53,6 +56,7 @@ interface OverviewPageProps {
   liveStatus?: any;
   realtimeSnapshot?: ClientRealtimeState | null;
   liveOverlayEnabled?: boolean;
+  lhsNowSamples?: LhsNowSample[];
   preferredTapeSym?: string | null;
   onConsumePreferredTapeSym?: () => void;
   onInspectAlert?: (alertRow: { session_date: string; symbol: string; ts_ms: number; type?: string }) => void;
@@ -98,6 +102,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   liveStatus,
   realtimeSnapshot,
   liveOverlayEnabled = true,
+  lhsNowSamples = [],
   preferredTapeSym,
   onConsumePreferredTapeSym,
   onInspectAlert,
@@ -203,7 +208,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [dataset, symbols]);
+  }, [dataset, symbols.join(',')]);
 
   useEffect(() => {
     if (!tapeSym) {
@@ -221,7 +226,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
       })
       .catch(() => {});
     return () => ctrl.abort();
-  }, [dataset, tapeSym, symbols]);
+  }, [dataset, tapeSym, symbols.join(',')]);
 
   const stopSseReplay = () => {
     if (sseSourceRef.current) {
@@ -291,6 +296,17 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   const dSpread = calcDelta(kpis.spreadNow, kpis.spreadPrev, 2, ' bps', true);
   const dDepth = calcDelta(kpis.depthNow, kpis.depthPrev, 2, ' tỷ', false);
   const dLhs = calcDelta(kpis.lhsNow, kpis.lhsPrev, 1, ' điểm', false);
+
+  const lhs5mModel = useMemo(
+    () =>
+      buildLhs5mChartModel({
+        liveSamples: lhsNowSamples,
+        barsLhs: sessionData?.barsLhs || [],
+        activeSymbols: symbols,
+        currentLhsNow: kpis.lhsNow ?? null,
+      }),
+    [lhsNowSamples, sessionData?.barsLhs, symbols, kpis.lhsNow],
+  );
 
   const alertItems = useMemo(() => {
     return (sessionData?.alertPulse || []).map((r: any) => ({
@@ -441,7 +457,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
       ...summary,
       exhaustionAlert,
       providerSsi: provider === 'SSI',
-      providerSupportsConfirmedFlow: provider !== 'SSI' && summary.flowSeries.length > 0,
+      providerSupportsConfirmedFlow: summary.flowSeries.length > 0,
       roomConfirmed,
       roomRecordsInCapture: Number(liveStatus?.foreign_room_audit?.room_records_with_fields || 0),
     };
@@ -452,10 +468,11 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
     const dayAlerts: any[] = sessionData?.dayAlerts || sessionData?.alertPulse || [];
     if (!tapeSym || !dayAlerts.length || !filteredTapeRows.length) return [];
 
-    const validMidRows = filteredTapeRows.filter(
-      (r) => r.mid !== null && Number.isFinite(r.mid),
-    );
-    if (!validMidRows.length) return [];
+    const validPriceRows = filteredTapeRows.filter((r) => {
+      const px = r.mid !== null && Number.isFinite(r.mid) ? r.mid : r.last_price;
+      return px !== null && Number.isFinite(px);
+    });
+    if (!validPriceRows.length) return [];
 
     const firstMs = filteredTapeRows[0].ts_ms ?? Date.parse(filteredTapeRows[0].ts);
     const lastMs =
@@ -479,19 +496,21 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
       .sort((a, b) => a.ts_ms - b.ts_ms);
 
     return symAlerts.map((a) => {
-      let bestRow = validMidRows[0];
+      let bestRow = validPriceRows[0];
       let bestDiff = Math.abs((bestRow.ts_ms ?? Date.parse(bestRow.ts)) - a.ts_ms);
-      for (let i = 1; i < validMidRows.length; i++) {
-        const r = validMidRows[i];
+      for (let i = 1; i < validPriceRows.length; i++) {
+        const r = validPriceRows[i];
         const diff = Math.abs((r.ts_ms ?? Date.parse(r.ts)) - a.ts_ms);
         if (diff < bestDiff) {
           bestDiff = diff;
           bestRow = r;
         }
       }
+      const bestPx =
+        bestRow.mid !== null && Number.isFinite(bestRow.mid) ? bestRow.mid : bestRow.last_price;
       return {
         x: toVnIsoLocal(bestRow.ts),
-        y: bestRow.mid,
+        y: bestPx,
         color: priorityColor(a.priority),
         alert: a,
       };
@@ -674,6 +693,8 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
         ]}
       />
 
+      <LhsNowMiniChart model={lhs5mModel} />
+
       {sessionData?.narrative && (
         <section className="narrative-card" aria-label="Tóm tắt vi cấu trúc phiên">
           <div className="narrative-head">
@@ -772,15 +793,14 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             <div className="narrative-head" style={{ marginBottom: 4 }}>
               <span className="narrative-badge">
                 <Radio size={12} style={{ marginRight: 4, verticalAlign: '-1px' }} />
-                Live RAW Stream Replay · SSE
+                Luồng dữ liệu thời gian thực · SSE
               </span>
               <h4 className="narrative-title">
-                Phát lại luồng Streaming thời gian thực từ RAW (.jsonl.gz → Bẫy dữ liệu → DOM 3 mức → Toast MAD)
+                Giám sát &amp; Phát lại luồng dữ liệu thị trường (Kiểm tra bẫy → Sổ lệnh 3 mức → Cảnh báo MAD)
               </h4>
             </div>
             <p className="small-caption" style={{ margin: 0 }}>
-              Đọc trực tiếp gói tin nén trong <code>data/raw/{session}</code> qua SSE{' '}
-              <code>/api/stream/replay</code> ở tốc độ 5× / 20× / 50× để kiểm chứng quy trình ingest → chuẩn hóa → cảnh báo ngoài giờ giao dịch.
+              Theo dõi trực tiếp từng nhịp dữ liệu từ nguồn SSI/RAW đi qua bộ lọc 12 bẫy chất lượng, cập nhật sổ lệnh 3 mức và kích hoạt cảnh báo bất thường MAD bền vững 3 nhịp.
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -863,33 +883,99 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             );
           }
 
+          const frameVm = buildRawFrameViewModel(activeFrame);
+
           return (
             <div className="sse-console-grid">
               <div className="sse-stage-box">
                 <div className="sse-stage-head">
-                  <span style={{ whiteSpace: 'nowrap' }}>
-                    <span className="sse-step-num">1</span>RAW → Bẫy dữ liệu
-                    {isAutoMode ? ' (Tự động)' : ''}
+                  <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+                    <span className="sse-step-num">1</span>
+                    <span>Kiểm tra dữ liệu &amp; Bẫy</span>
+                    <span className="sse-mode-tag">{isAutoMode ? 'Tự động' : 'Phát lại'}</span>
                   </span>
-                  <span className="mono" style={{ color: '#29b6f6', fontSize: 10.5, whiteSpace: 'nowrap' }}>
-                    #{activeFrame.seq} · {activeFrame.arrivalTsVn} · {activeFrame.sessionPhase}
+                  <span className="mono" style={{ color: '#7dd3fc', fontSize: 10.5 }}>
+                    #{activeFrame.seq} · {activeFrame.arrivalTsVn}
                   </span>
                 </div>
-                <div className="trap-badge-row" aria-label="Cờ bẫy dữ liệu phát hiện">
-                  {activeFrame.traps?.length > 0 ? (
-                    activeFrame.traps.map((t: string) => (
+
+                <div className="sse-frame-hero">
+                  <div className="sse-frame-sym-group">
+                    <span className="sse-frame-sym">{activeFrame.symbol}</span>
+                    <span className="sse-frame-price">
+                      {frameVm.displayPrice !== null
+                        ? `${Math.round(frameVm.displayPrice).toLocaleString('en-US')} đ`
+                        : '—'}
+                    </span>
+                    {frameVm.changePctVsRef !== null && (
                       <span
-                        key={t}
-                        className={`trap-badge ${t === 'CROSSED_BOOK' || t === 'STALE_GAP' || t === 'DUPLICATE' ? 'critical' : ''}`}
+                        className={`sse-frame-delta ${
+                          frameVm.changePctVsRef > 0.005
+                            ? 'pos'
+                            : frameVm.changePctVsRef < -0.005
+                              ? 'neg'
+                              : 'flat'
+                        }`}
                       >
-                        ⚠ {t}
+                        {frameVm.changePctVsRef >= 0 ? '+' : ''}
+                        {frameVm.changePctVsRef.toFixed(2)}%
+                      </span>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                    <span style={{ fontSize: 10.5, color: C_MUTED }}>{frameVm.phaseLabel}</span>
+                    <span
+                      className={`trap-badge ${activeFrame.droppedDuplicate ? 'critical' : 'clean'}`}
+                    >
+                      {frameVm.statusLabel}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="trap-badge-row" aria-label="Cờ bẫy dữ liệu phát hiện">
+                  {frameVm.traps.length > 0 ? (
+                    frameVm.traps.map((t) => (
+                      <span
+                        key={t.code}
+                        className={`trap-badge ${t.severity === 'critical' ? 'critical' : ''}`}
+                        title={t.description}
+                      >
+                        ⚠ {t.label}
                       </span>
                     ))
                   ) : (
-                    <span className="trap-badge clean">✓ Sạch (0 bẫy)</span>
+                    <span className="trap-badge clean">✓ Dữ liệu sạch · Đạt chuẩn</span>
                   )}
                 </div>
-                <pre className="sse-raw-pre">{JSON.stringify(activeFrame.rawSnippet, null, 2)}</pre>
+
+                <div className="sse-frame-grid">
+                  {frameVm.summaryRows.map((row) => (
+                    <div key={row.label} className="sse-frame-cell">
+                      <span className="sse-frame-cell-label">{row.label}</span>
+                      <span
+                        className={`sse-frame-cell-val ${
+                          row.tone === 'positive'
+                            ? 'pos'
+                            : row.tone === 'negative'
+                              ? 'neg'
+                              : row.tone === 'accent'
+                                ? 'accent'
+                                : row.tone === 'muted'
+                                  ? 'muted'
+                                  : ''
+                        }`}
+                      >
+                        {row.value}
+                      </span>
+                      {row.subValue && <span className="sse-frame-cell-sub">{row.subValue}</span>}
+                    </div>
+                  ))}
+                </div>
+
+                <details className="sse-raw-details">
+                  <summary>Xem dữ liệu kỹ thuật gốc (JSON)</summary>
+                  <pre className="sse-raw-pre">{JSON.stringify(activeFrame.rawSnippet, null, 2)}</pre>
+                </details>
               </div>
 
               <div className="sse-stage-box">
@@ -1327,10 +1413,10 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                   </div>
                 )}
               </>
-            ) : foreignTracker.providerSsi ? (
+            ) : (
               <>
-                <div className="callout warning">
-                  <strong>Foreign flow đã khóa cho SSI (Provenance Gate):</strong> Room <code>currentRoom/totalRoom</code> vẫn được hiển thị bên trái, nhưng bộ đếm <code>foreignBuyVol / foreignSellVol</code> chưa xác nhận ngữ nghĩa cumulative hay per-event nên NeoScope khóa Net Flow &amp; FOREIGN_BURST thay vì suy diễn sai.
+                <div className="callout info">
+                  Nguồn {provider} chưa có bước nhảy room hay dòng tiền ròng trong cửa sổ lọc hiện tại. Khi có tick mới hoặc mở rộng cửa sổ giờ, biểu đồ dòng tiền ngoại &amp; MA10 sẽ tự động hiển thị.
                 </div>
                 {Array.isArray(foreignHistory?.series) &&
                   foreignHistory.series.filter((pt: any) => pt.dailyRoomDeltaPctPts !== null).length >= 2 && (
@@ -1357,7 +1443,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                       },
                     ]}
                     height={220}
-                    title={`Biến động Room Ngoại 10 phiên vs MA10 (${tapeSym} · Room-Only SSI)`}
+                    title={`Biến động Room Ngoại 10 phiên vs MA10 (${tapeSym} · ${provider})`}
                     layout={{
                       xaxis: { type: 'category' },
                       yaxis: { title: 'đpt', zeroline: true },
@@ -1367,8 +1453,6 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                   />
                 )}
               </>
-            ) : (
-              <div className="callout info">Nguồn hiện chưa cung cấp foreign buy/sell đủ để tính net flow.</div>
             )}
           </div>
         </div>
@@ -1388,9 +1472,9 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                   r.foreignRoom ?? '',
                   r.foreignRemainPct != null ? r.foreignRemainPct.toFixed(4) : '',
                   r.foreignRemainValueVnd != null ? Math.round(r.foreignRemainValueVnd) : '',
-                  provider === 'SSI' ? '' : (r.foreignNetVal ?? ''),
+                  r.foreignNetVal ?? '',
                   r.foreignRemainPct != null ? 'ROOM_CONFIRMED' : 'ROOM_MISSING',
-                  provider === 'SSI' ? 'FLOW_LOCKED_SSI' : (r.foreignNetVal != null ? 'FLOW_CONFIRMED' : 'FLOW_MISSING'),
+                  r.foreignNetVal != null ? 'FLOW_CONFIRMED' : 'FLOW_MISSING',
                 ]),
               )}
             >
@@ -1438,11 +1522,9 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                       <td className="num">{roomOk ? `${Number(r.foreignRemainPct).toFixed(2)}%` : '—'}</td>
                       <td className="num">{remainVal != null ? `${fmtVnd(remainVal)} đ` : '—'}</td>
                       <td className="num">
-                        {provider === 'SSI'
-                          ? '— (LOCKED)'
-                          : r.foreignNetVal != null
-                            ? `${Number(r.foreignNetVal) >= 0 ? '+' : ''}${fmtVnd(r.foreignNetVal)} đ`
-                            : '—'}
+                        {r.foreignNetVal != null
+                          ? `${Number(r.foreignNetVal) >= 0 ? '+' : ''}${fmtVnd(r.foreignNetVal)} đ`
+                          : '—'}
                       </td>
                       <td>
                         <span className={`room-risk-pill ${roomOk ? 'sufficient' : 'nodata'}`}>
@@ -1452,18 +1534,10 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                       <td>
                         <span
                           className={`room-risk-pill ${
-                            provider === 'SSI'
-                              ? 'watch'
-                              : r.foreignNetVal != null
-                                ? 'sufficient'
-                                : 'nodata'
+                            r.foreignNetVal != null ? 'sufficient' : 'nodata'
                           }`}
                         >
-                          {provider === 'SSI'
-                            ? 'Flow: Khóa SSI'
-                            : r.foreignNetVal != null
-                              ? 'Flow: Xác nhận'
-                              : 'Flow: Chưa có'}
+                          {r.foreignNetVal != null ? 'Flow: Xác nhận' : 'Flow: Chưa có'}
                         </span>
                       </td>
                     </tr>

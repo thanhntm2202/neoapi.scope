@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import zlib from 'zlib';
 import * as yaml from 'js-yaml';
 import { asyncBufferFromFile, parquetReadObjects } from 'hyparquet';
 import { compressors } from 'hyparquet-compressors';
@@ -78,6 +79,51 @@ export async function readParquet(filePath: string, columns?: string[]): Promise
     }
   }
   throw lastError;
+}
+
+export async function readTable(
+  baseDir: string,
+  stem: string,
+  columns?: string[],
+): Promise<Record<string, any>[]> {
+  const parquetPath = path.join(baseDir, `${stem}.parquet`);
+  if (fs.existsSync(parquetPath)) {
+    return readParquet(parquetPath, columns);
+  }
+  const jsonGzPath = path.join(baseDir, `${stem}.json.gz`);
+  if (fs.existsSync(jsonGzPath)) {
+    try {
+      const parsed = JSON.parse(zlib.gunzipSync(fs.readFileSync(jsonGzPath)).toString('utf-8'));
+      return Array.isArray(parsed) ? parsed.map(normalizeRow) : [];
+    } catch {
+      return [];
+    }
+  }
+  const jsonlGzPath = path.join(baseDir, `${stem}.jsonl.gz`);
+  if (fs.existsSync(jsonlGzPath)) {
+    try {
+      const text = zlib.gunzipSync(fs.readFileSync(jsonlGzPath)).toString('utf-8');
+      const rows: Record<string, any>[] = [];
+      for (const line of text.split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        const parsed = JSON.parse(line);
+        if (parsed && !parsed._meta) rows.push(normalizeRow(parsed));
+      }
+      return rows;
+    } catch {
+      return [];
+    }
+  }
+  const jsonPath = path.join(baseDir, `${stem}.json`);
+  if (fs.existsSync(jsonPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(jsonPath, 'utf-8'));
+      return Array.isArray(parsed) ? parsed.map(normalizeRow) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
 }
 
 export function loadSettings(datasetOverride?: string): NeoScopeSettings {
@@ -158,10 +204,13 @@ export function sessionDateOf(dirName: string): string {
   return parts[parts.length - 1];
 }
 
-export function listSessionDirs(datasetMode: string): { name: string; date: string; rawDir: string; curatedDir: string }[] {
+export function listSessionDirs(
+  datasetMode: string,
+  dataRoot: string = path.join(REPO_ROOT, 'data'),
+): { name: string; date: string; rawDir: string; curatedDir: string }[] {
   const prefix = datasetMode === 'SYNTHETIC' ? 'SYNTH' : datasetMode;
-  const curatedBase = path.join(REPO_ROOT, 'data', 'curated');
-  const rawBase = path.join(REPO_ROOT, 'data', 'raw');
+  const curatedBase = path.join(dataRoot, 'curated');
+  const rawBase = path.join(dataRoot, 'raw');
   if (!fs.existsSync(curatedBase)) return [];
 
   return fs
@@ -274,8 +323,7 @@ class DataCache {
     const base = settings.mode === 'LIVE'
       ? path.join(REPO_ROOT, 'data', 'results', settings.provider)
       : path.join(REPO_ROOT, 'data', 'results');
-    const p = path.join(base, `${name}.parquet`);
-    const rows = await readParquet(p);
+    const rows = await readTable(base, name);
     if (name === 'alerts') {
       for (const r of rows) {
         r.ts_ms = r.ts ? new Date(r.ts).getTime() : 0;
@@ -294,7 +342,7 @@ class DataCache {
     if (this.snapsBySession.has(key)) return this.snapsBySession.get(key)!;
     const dir = listSessionDirs(settings.dataset_mode).find((d) => d.date === sessionDate);
     if (!dir) return [];
-    const rows = (await readParquet(path.join(dir.curatedDir, 'snapshots.parquet'), SNAP_COLS)) as SnapRow[];
+    const rows = (await readTable(dir.curatedDir, 'snapshots', SNAP_COLS)) as SnapRow[];
     for (const r of rows) {
       r.ts_ms = r.ts ? new Date(r.ts).getTime() : 0;
     }
@@ -308,7 +356,7 @@ class DataCache {
     if (this.barsBySession.has(key)) return this.barsBySession.get(key)!;
     const dir = listSessionDirs(settings.dataset_mode).find((d) => d.date === sessionDate);
     if (!dir) return [];
-    const rows = (await readParquet(path.join(dir.curatedDir, 'bars.parquet'))) as BarRow[];
+    const rows = (await readTable(dir.curatedDir, 'bars')) as BarRow[];
     for (const r of rows) {
       r.bar_ts_ms = r.bar_ts ? new Date(r.bar_ts).getTime() : 0;
     }
@@ -322,7 +370,7 @@ class DataCache {
     if (this.indicesBySession.has(key)) return this.indicesBySession.get(key)!;
     const dir = listSessionDirs(settings.dataset_mode).find((d) => d.date === sessionDate);
     if (!dir) return [];
-    const rows = await readParquet(path.join(dir.curatedDir, 'indices.parquet'));
+    const rows = await readTable(dir.curatedDir, 'indices');
     rows.sort((a, b) => new Date(a.ts).getTime() - new Date(b.ts).getTime());
     this.indicesBySession.set(key, rows);
     return rows;
@@ -336,8 +384,8 @@ class DataCache {
     const quality: Record<string, any>[] = [];
     const quality_meta: Record<string, any>[] = [];
     for (const d of dirs) {
-      const q = await readParquet(path.join(d.curatedDir, 'quality.parquet'));
-      const m = await readParquet(path.join(d.curatedDir, 'quality_meta.parquet'));
+      const q = await readTable(d.curatedDir, 'quality');
+      const m = await readTable(d.curatedDir, 'quality_meta');
       quality.push(...q);
       quality_meta.push(...m);
     }

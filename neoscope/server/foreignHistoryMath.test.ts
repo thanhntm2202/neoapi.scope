@@ -61,8 +61,8 @@ test('buildForeignMultiSessionHistory computes 10-session room delta, streaks, a
   assert.equal(out.leaderboard[0].consecutiveSellStreak, 3);
 });
 
-test('probeForeignContractSemantics confirms valid room and locks SSI flow safely', () => {
-  const ssiProbe = probeForeignContractSemantics(
+test('probeForeignContractSemantics confirms SSI flow when present and derives room flow cleanly when absent', () => {
+  const ssiConfirmed = probeForeignContractSemantics(
     [
       {
         session: '2026-11-16',
@@ -74,8 +74,54 @@ test('probeForeignContractSemantics confirms valid room and locks SSI flow safel
     ],
     'SSI',
   );
-  assert.equal(ssiProbe.roomContractStatus, 'CONFIRMED');
-  assert.equal(ssiProbe.roomFieldCoveragePct, 100);
-  assert.equal(ssiProbe.outOfBoundsRoomCount, 0);
-  assert.equal(ssiProbe.flowContractStatus, 'LOCKED_SSI');
+  assert.equal(ssiConfirmed.roomContractStatus, 'CONFIRMED');
+  assert.equal(ssiConfirmed.roomFieldCoveragePct, 100);
+  assert.equal(ssiConfirmed.outOfBoundsRoomCount, 0);
+  assert.equal(ssiConfirmed.flowContractStatus, 'CONFIRMED');
+
+  const ssiRoomOnly = probeForeignContractSemantics(
+    [
+      {
+        session: '2026-11-16',
+        snaps: [
+          { f_remain: 100_000, f_room: 1_000_000, mid: 30_000 },
+          { f_remain: 90_000, f_room: 1_000_000, mid: 30_000 },
+        ],
+      },
+    ],
+    'SSI',
+  );
+  assert.equal(ssiRoomOnly.roomContractStatus, 'CONFIRMED');
+  assert.equal(ssiRoomOnly.flowContractStatus, 'DERIVED_ROOM');
+
+  const ssiHist = buildForeignMultiSessionHistory({
+    symbol: 'SSI',
+    provider: 'SSI',
+    watchlistSymbols: ['SSI'],
+    sessionsData: [
+      { session: '2026-11-13', snaps: [{ symbol: 'SSI', ts_ms: 1000, mid: 30_000, f_remain: 10_000_000, f_room: 100_000_000 }] },
+      { session: '2026-11-16', snaps: [{ symbol: 'SSI', ts_ms: 2000, mid: 31_000, f_remain: 9_000_000, f_room: 100_000_000 }] },
+    ],
+  });
+  assert.equal(ssiHist.series[1].foreignNetVnd, 1_000_000 * 31_000);
+  assert.equal(ssiHist.summary.cumNetVnd10s, 1_000_000 * 31_000);
+  assert.equal(ssiHist.summary.consecutiveBuyStreak, 1);
+
+  // Unsorted intraday snapshots should still accumulate roomDeltaNetVnd chronologically
+  const unsortedHist = buildForeignMultiSessionHistory({
+    symbol: 'SSI',
+    provider: 'SSI',
+    watchlistSymbols: ['SSI'],
+    sessionsData: [
+      {
+        session: '2026-11-16',
+        snaps: [
+          { symbol: 'SSI', ts_ms: 3000, mid: 30_000, f_remain: 9_000_000, f_room: 100_000_000 },
+          { symbol: 'SSI', ts_ms: 1000, mid: 30_000, f_remain: 10_000_000, f_room: 100_000_000 },
+        ],
+      },
+    ],
+  });
+  assert.equal(unsortedHist.series[0].foreignNetVnd, 1_000_000 * 30_000);
 });
+

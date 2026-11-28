@@ -90,6 +90,15 @@ export function loadSettings(datasetOverride?: string): NeoScopeSettings {
   parsed.mode = mode;
   parsed.provider = provider;
 
+  const ssiApiCfg = ((parsed as Record<string, any>).ssi_api || {}) as Record<string, any>;
+  if (process.env.SSI_BASE_URL?.trim()) {
+    ssiApiCfg.api_url = process.env.SSI_BASE_URL.trim();
+  }
+  if (process.env.SSI_STREAM_URL?.trim()) {
+    ssiApiCfg.streaming_url = process.env.SSI_STREAM_URL.trim();
+  }
+  (parsed as Record<string, any>).ssi_api = ssiApiCfg;
+
   const canonical = JSON.stringify(sortKeys(parsed));
   const configHash = crypto.createHash('sha256').update(canonical).digest('hex').slice(0, 16);
 

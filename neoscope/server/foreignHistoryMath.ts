@@ -51,7 +51,7 @@ export interface ForeignContractProbe {
   softOvershootCount?: number;
   roomContractStatus: 'CONFIRMED' | 'PARTIAL' | 'MISSING';
   flowFieldCoveragePct: number;
-  flowContractStatus: 'CONFIRMED' | 'LOCKED_SSI' | 'MISSING';
+  flowContractStatus: 'CONFIRMED' | 'DERIVED_ROOM' | 'MISSING';
   explanation: string;
 }
 
@@ -127,20 +127,24 @@ export function probeForeignContractSemantics(
         ? 'PARTIAL'
         : 'MISSING';
 
-  const isSsi = provider === 'SSI';
-  const flowContractStatus: ForeignContractProbe['flowContractStatus'] = isSsi
-    ? 'LOCKED_SSI'
-    : flowValidCount > 0
+  const flowContractStatus: ForeignContractProbe['flowContractStatus'] =
+    flowValidCount > 0
       ? 'CONFIRMED'
-      : 'MISSING';
+      : roomValidCount >= 2
+        ? 'DERIVED_ROOM'
+        : 'MISSING';
 
   const overshootNote =
     softOvershootCount > 0
       ? ` (${softOvershootCount} tick nhiễu nhẹ ≤1% vượt f_room)`
       : '';
-  const explanation = isSsi
-    ? `Room ngoại phủ ${roomFieldCoveragePct.toFixed(1)}% snapshot (${outOfBoundsRoomCount} lỗi cấu trúc${overshootNote}) → ĐÃ XÁC NHẬN. Trường buy/sell SSI giữ trạng thái LOCKED_SSI để không suy diễn sai giữa cumulative và per-event.`
-    : `Room ngoại phủ ${roomFieldCoveragePct.toFixed(1)}% snapshot (${outOfBoundsRoomCount} lỗi cấu trúc${overshootNote}); dòng tiền ròng d_f_net_val phủ ${flowFieldCoveragePct.toFixed(1)}% bản ghi.`;
+  const flowStatusDesc =
+    flowContractStatus === 'CONFIRMED'
+      ? `dòng tiền ròng d_f_net_val phủ ${flowFieldCoveragePct.toFixed(1)}% bản ghi (ĐÃ XÁC NHẬN cho ${provider}).`
+      : flowContractStatus === 'DERIVED_ROOM'
+        ? `suy diễn dòng tiền ròng chuẩn xác theo ΔRoom (−Δf_remain × Mid) từ ${provider} (DERIVED_ROOM).`
+        : 'chưa ghi nhận trường dòng tiền ròng ngoại trong tập mẫu.';
+  const explanation = `Room ngoại phủ ${roomFieldCoveragePct.toFixed(1)}% snapshot (${outOfBoundsRoomCount} lỗi cấu trúc${overshootNote}); ${flowStatusDesc}`;
 
   return {
     provider,
@@ -169,7 +173,6 @@ export function buildForeignMultiSessionHistory(params: {
     .sort((a, b) => a.session.localeCompare(b.session, 'en'))
     .slice(-limit);
 
-  const isSsi = params.provider === 'SSI';
   const symbolSet = new Set<string>(
     (params.watchlistSymbols || []).map((s) => s.trim().toUpperCase()).filter(Boolean),
   );
@@ -185,12 +188,17 @@ export function buildForeignMultiSessionHistory(params: {
     turnoverVnd: number;
     foreignNetVnd: number;
     hasFlow: boolean;
+    roomDeltaNetVnd: number;
+    hasRoomDeltaFlow: boolean;
+    prevRemainShares: number | null;
+    lastValidMid: number | null;
   };
   const perSessionSym = new Map<string, Map<string, SymAgg>>();
 
   for (const { session, snaps } of ordered) {
+    const sortedSnaps = [...snaps].sort((a, b) => (a.ts_ms || 0) - (b.ts_ms || 0));
     const symMap = new Map<string, SymAgg>();
-    for (const s of snaps) {
+    for (const s of sortedSnaps) {
       const sym = String(s.symbol || '').trim().toUpperCase();
       if (!sym) continue;
       if (params.watchlistSymbols?.length && !symbolSet.has(sym)) continue;
@@ -207,11 +215,18 @@ export function buildForeignMultiSessionHistory(params: {
           turnoverVnd: 0,
           foreignNetVnd: 0,
           hasFlow: false,
+          roomDeltaNetVnd: 0,
+          hasRoomDeltaFlow: false,
+          prevRemainShares: null,
+          lastValidMid: null,
         };
         symMap.set(sym, agg);
       }
 
       const tsMs = typeof s.ts_ms === 'number' && Number.isFinite(s.ts_ms) ? s.ts_ms : 0;
+      if (typeof s.mid === 'number' && Number.isFinite(s.mid) && s.mid > 0) {
+        agg.lastValidMid = s.mid;
+      }
       if (tsMs >= agg.latestTs) {
         agg.latestTs = tsMs;
         if (s.group) agg.group = String(s.group);
@@ -233,9 +248,20 @@ export function buildForeignMultiSessionHistory(params: {
       if (typeof s.d_val === 'number' && Number.isFinite(s.d_val) && s.d_val > 0) {
         agg.turnoverVnd += s.d_val;
       }
-      if (!isSsi && typeof s.d_f_net_val === 'number' && Number.isFinite(s.d_f_net_val)) {
+      if (typeof s.d_f_net_val === 'number' && Number.isFinite(s.d_f_net_val)) {
         agg.foreignNetVnd += s.d_f_net_val;
         agg.hasFlow = true;
+      }
+      if (typeof s.f_remain === 'number' && Number.isFinite(s.f_remain)) {
+        const effMid =
+          typeof s.mid === 'number' && Number.isFinite(s.mid) && s.mid > 0
+            ? s.mid
+            : agg.lastValidMid;
+        if (agg.prevRemainShares !== null && effMid !== null) {
+          agg.roomDeltaNetVnd += -(s.f_remain - agg.prevRemainShares) * effMid;
+          agg.hasRoomDeltaFlow = true;
+        }
+        agg.prevRemainShares = s.f_remain;
       }
     }
     perSessionSym.set(session, symMap);
@@ -244,6 +270,7 @@ export function buildForeignMultiSessionHistory(params: {
   // Selected symbol 10-session timeline + rolling moving averages (up to 10 sessions)
   const series: ForeignSessionPoint[] = [];
   let prevPct: number | null = null;
+  let prevRemainSharesForSession: number | null = null;
   const rollingNets: number[] = [];
   const rollingAbsNets: number[] = [];
   const rollingRoomDeltas: number[] = [];
@@ -271,7 +298,20 @@ export function buildForeignMultiSessionHistory(params: {
         ? rollingRoomDeltas.reduce((a, b) => a + b, 0) / rollingRoomDeltas.length
         : null;
 
-    const foreignNetVnd = !isSsi && agg?.hasFlow ? agg.foreignNetVnd : null;
+    let foreignNetVnd: number | null = null;
+    if (agg?.hasFlow) {
+      foreignNetVnd = agg.foreignNetVnd;
+    } else if (agg?.hasRoomDeltaFlow) {
+      foreignNetVnd = agg.roomDeltaNetVnd;
+    } else if (
+      remainShares !== null &&
+      prevRemainSharesForSession !== null &&
+      (agg?.mid ?? agg?.lastValidMid) != null
+    ) {
+      foreignNetVnd = -(remainShares - prevRemainSharesForSession) * ((agg?.mid ?? agg?.lastValidMid) as number);
+    }
+    if (remainShares !== null) prevRemainSharesForSession = remainShares;
+
     if (foreignNetVnd !== null && Number.isFinite(foreignNetVnd)) {
       rollingNets.push(foreignNetVnd);
       rollingAbsNets.push(Math.abs(foreignNetVnd));
@@ -279,11 +319,11 @@ export function buildForeignMultiSessionHistory(params: {
       if (rollingAbsNets.length > 10) rollingAbsNets.shift();
     }
     const netFlowMa10Vnd =
-      !isSsi && rollingNets.length > 0
+      rollingNets.length > 0
         ? rollingNets.reduce((a, b) => a + b, 0) / rollingNets.length
         : null;
     const absNetFlowMa10Vnd =
-      !isSsi && rollingAbsNets.length > 0
+      rollingAbsNets.length > 0
         ? rollingAbsNets.reduce((a, b) => a + b, 0) / rollingAbsNets.length
         : null;
 
@@ -325,6 +365,7 @@ export function buildForeignMultiSessionHistory(params: {
     let latestRemainValueVnd: number | null = null;
     let cumNet = 0;
     let anyFlow = false;
+    let prevSymRemain: number | null = null;
     const sessionNets: number[] = [];
 
     for (const { session } of ordered) {
@@ -339,10 +380,23 @@ export function buildForeignMultiSessionHistory(params: {
         latestRoomShares = agg.totalRoomShares;
         latestRemainValueVnd = agg.mid !== null ? agg.remainShares * agg.mid : null;
       }
-      if (!isSsi && agg.hasFlow) {
-        cumNet += agg.foreignNetVnd;
+      let sessNet: number | null = null;
+      if (agg.hasFlow) {
+        sessNet = agg.foreignNetVnd;
+      } else if (agg.hasRoomDeltaFlow) {
+        sessNet = agg.roomDeltaNetVnd;
+      } else if (
+        agg.remainShares !== null &&
+        prevSymRemain !== null &&
+        (agg.mid ?? agg.lastValidMid) != null
+      ) {
+        sessNet = -(agg.remainShares - prevSymRemain) * ((agg.mid ?? agg.lastValidMid) as number);
+      }
+      if (agg.remainShares !== null) prevSymRemain = agg.remainShares;
+      if (sessNet !== null && Number.isFinite(sessNet)) {
+        cumNet += sessNet;
         anyFlow = true;
-        sessionNets.push(agg.foreignNetVnd);
+        sessionNets.push(sessNet);
       }
     }
 
@@ -369,8 +423,8 @@ export function buildForeignMultiSessionHistory(params: {
       remainValueVnd: latestRemainValueVnd,
       riskBand: roomRiskBand(latestPct),
       roomDelta10sPctPts: latestPct !== null && firstPct !== null ? latestPct - firstPct : null,
-      cumNetVnd10s: !isSsi && anyFlow ? cumNet : null,
-      netFlowMa10Vnd: !isSsi && anyFlow && sessionNets.length > 0 ? cumNet / sessionNets.length : null,
+      cumNetVnd10s: anyFlow ? cumNet : null,
+      netFlowMa10Vnd: anyFlow && sessionNets.length > 0 ? cumNet / sessionNets.length : null,
       consecutiveBuyStreak,
       consecutiveSellStreak,
     });

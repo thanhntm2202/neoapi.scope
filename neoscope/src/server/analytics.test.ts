@@ -381,3 +381,38 @@ test('buildTopFailureCases sorts OOS errors descending, flags outside-PI tails, 
   assert.equal(summary.cases[1].orderId, 'O3');
 });
 
+test('expectedIsBps preserves total weight = 1.0 when liquidity profile is missing on partial visible fill', () => {
+  const lad = ladderWalk(1, 10_000, [130_100, 130_200, 130_300], [2_000, 2_000, 2_000], 130_000);
+  assert.equal(lad.filled_vis, 6_000);
+  assert.equal(lad.qty_res, 4_000);
+
+  const est = expectedIsBps({
+    side: 1,
+    qty: 10_000,
+    ladder: lad,
+    hs_bps: 7.69,
+    obi_now: 0.4,
+    kappa_bps_per_s: 0.05,
+    v_rate_shares_per_s: null,
+    sigma_bps_per_s: 1.5,
+    rho: 0.15,
+    horizon_s: 180,
+    y_risk: 1.0,
+    pi_z: 1.6449,
+  });
+
+  assert.ok(est.flags.includes('NO_LIQUIDITY_PROFILE'));
+  assert.ok(Math.abs(est.w_vis - 0.6) < 1e-9);
+  assert.equal(est.w_res, 0);
+  assert.ok(Math.abs(est.w_unf - 0.4) < 1e-9);
+  assert.ok(Math.abs(est.w_vis + est.w_res + est.w_unf - 1.0) < 1e-9);
+});
+
+test('ladderWalk ignores zero or negative dirty prices', () => {
+  const res = ladderWalk(1, 2_000, [0, -100, 130_200], [1_000, 1_000, 2_000], 130_000);
+  assert.equal(res.ok, true);
+  assert.equal(res.vwap_vis, 130_200);
+  assert.equal(res.fills.length, 1);
+});
+
+

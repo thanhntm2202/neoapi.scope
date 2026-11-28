@@ -18,6 +18,7 @@ import signal
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import websockets
 from loguru import logger
@@ -35,17 +36,36 @@ class NeoMarketWS:
         self.cfg = settings
         self.tokens = TokenManager(settings)
         self._capture_date = datetime.now(VN_TZ).date()
+        self._session_parent = Path(session_dir).parent
         self._stop_detail = ""
-        self.writer = RawWriter(session_dir, "LIVE", meta={
-            "provider": "VPBankS NEO API",
-            "source": "NEO market-data stream",
-            "session_date": datetime.now(VN_TZ).strftime("%Y-%m-%d"),
-            "config_hash": settings.config_hash,
-        })
+        self.writer = self._build_writer(Path(session_dir), self._capture_date.strftime("%Y-%m-%d"))
         self.status_path = settings.data_path("live_status_neo.json")
         self._stop = asyncio.Event()
         self._last_msg_mono: float = 0.0
         self._msg_count = 0
+
+    def _build_writer(self, session_dir: Path, session_date: str) -> RawWriter:
+        return RawWriter(session_dir, "LIVE", meta={
+            "provider": "VPBankS NEO API",
+            "source": "NEO market-data stream",
+            "session_date": session_date,
+            "config_hash": self.cfg.config_hash,
+        })
+
+    def _rotate_session_if_needed(self) -> None:
+        now_vn = datetime.now(VN_TZ)
+        today = now_vn.date()
+        if today == self._capture_date:
+            return
+        prev_date = self._capture_date.strftime("%Y-%m-%d")
+        self.writer.close()
+        new_date = today.strftime("%Y-%m-%d")
+        new_dir = self._session_parent / f"LIVE_NEO_{now_vn.strftime('%Y-%m-%d_%H%M%S')}_{uuid4().hex[:8]}"
+        self._capture_date = today
+        self._msg_count = 0
+        self.writer = self._build_writer(new_dir, new_date)
+        logger.info("NEO WS chuyển ngày VN tự động: {} -> {} ({})", prev_date, new_date, new_dir.name)
+        self._write_status("connected", f"Chuyển ngày VN tự động: {prev_date} -> {new_date}")
 
     def _subscriptions(self) -> list[dict[str, Any]]:
         wl = self.cfg.watchlist()
@@ -92,19 +112,13 @@ class NeoMarketWS:
                 try:
                     raw = await asyncio.wait_for(ws.recv(), timeout=5.0)
                 except asyncio.TimeoutError:
-                    if datetime.now(VN_TZ).date() != self._capture_date:
-                        self._stop_detail = "Capture stopped at Vietnam calendar-day boundary; restart for the next date."
-                        self._stop.set()
-                        break
+                    self._rotate_session_if_needed()
                     in_session = session_of_time(datetime.now(VN_TZ).time()) in CONTINUOUS
                     if in_session and loop.time() - self._last_msg_mono > watchdog_s:
                         raise ConnectionError(f"Watchdog: không có thông điệp >{watchdog_s:.0f}s trong phiên")
                     continue
                 self._last_msg_mono = loop.time()
-                if datetime.now(VN_TZ).date() != self._capture_date:
-                    self._stop_detail = "Capture stopped at Vietnam calendar-day boundary; restart for the next date."
-                    self._stop.set()
-                    break
+                self._rotate_session_if_needed()
                 msg = json.loads(raw)
                 # phòng thủ: một số phiên bản server bọc payload trong {"channel":..., "data":{...}}
                 payload = msg.get("data") if isinstance(msg.get("data"), dict) else msg

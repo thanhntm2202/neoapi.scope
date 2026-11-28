@@ -69,7 +69,11 @@ def process_session(settings: Settings, session_dir: Path, force: bool = False) 
     snaps["session_date"] = date_str
     snaps["group"] = snaps["symbol"].map(settings.group_of)
     snaps = snaps.sort_values(["ts", "seq"]).reset_index(drop=True)
-    snaps["d_f_net_val"] = snaps["d_f_buy_val"] - snaps["d_f_sell_val"]
+    explicit_net = snaps["d_f_buy_val"] - snaps["d_f_sell_val"]
+    if "d_f_net_val" in snaps.columns:
+        snaps["d_f_net_val"] = explicit_net.combine_first(snaps["d_f_net_val"])
+    else:
+        snaps["d_f_net_val"] = explicit_net
     snaps = add_microstructure_cols(snaps)
     snaps["bucket"] = snaps["ts"].dt.time.map(lambda t: bucket_of_time(t, int(settings.alerts.bucket_min)))
 
@@ -122,12 +126,16 @@ def build_bars(snaps: pd.DataFrame, settings: Settings) -> pd.DataFrame:
         d_val=("d_val", "sum"),
         d_f_buy_val=("d_f_buy_val", "sum"),
         d_f_sell_val=("d_f_sell_val", "sum"),
+        d_f_net_val=("d_f_net_val", lambda s: s.sum(min_count=1)),
         n_snap=("mid", "size"),
         n_flags=("n_flags", "sum"),
         session_date=("session_date", "first"),
         group=("group", "first"),
     ).reset_index()
-    bars["d_f_net_val"] = bars["d_f_buy_val"] - bars["d_f_sell_val"]
+    bars["d_f_net_val"] = (bars["d_f_buy_val"] - bars["d_f_sell_val"]).where(
+        bars["d_f_buy_val"].notna() & bars["d_f_sell_val"].notna() & ((bars["d_f_buy_val"] != 0) | (bars["d_f_sell_val"] != 0)),
+        bars["d_f_net_val"],
+    )
     bars = bars.sort_values(["symbol", "bar_ts"]).reset_index(drop=True)
 
     # lợi nhuận phút (bps); loại nhịp bắc qua nghỉ trưa/khoảng trống lớn

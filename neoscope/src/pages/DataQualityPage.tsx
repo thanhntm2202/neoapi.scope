@@ -280,8 +280,8 @@ export const DataQualityPage: React.FC<DataQualityPageProps> = ({
             <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
               <strong>
                 {providerProbe.ok
-                  ? `Kết nối thành công · ${providerProbe.provider}`
-                  : `SSI Chẩn đoán an toàn · bước ${providerProbe.stage}`}
+                  ? `Kết nối thành công · ${providerProbe.provider || 'SSI'}`
+                  : `SSI Chẩn đoán an toàn · bước ${providerProbe.stage || 'CHECK'}`}
               </strong>
               <span className="mono" style={{ fontSize: 12 }}>
                 HTTP {providerProbe.statusCode ?? 'N/A'} · {providerProbe.latencyMs} ms ·{' '}
@@ -691,10 +691,10 @@ export const DataQualityPage: React.FC<DataQualityPageProps> = ({
                   <td>Giá trị giao dịch xấp xỉ từ avg × volume</td>
                 </tr>
                 <tr>
-                  <td>ngoại mua/bán</td>
-                  <td>cumulative/per-event chưa xác nhận cho SSI</td>
-                  <td>không đưa vào flow analytics SSI</td>
-                  <td>Room <code>foreignRemain/foreignRoom</code> được hiển thị; buy/sell giữ null cho tới khi có xác nhận hợp đồng</td>
+                  <td><code>foreignBuy / foreignSell / currentRoom</code></td>
+                  <td>trường ngoại &amp; room SSI</td>
+                  <td>delta đơn điệu / <code>−ΔRoom × Mid</code></td>
+                  <td>Mở khóa toàn bộ Foreign Net Flow, MA10 &amp; <code>FOREIGN_BURST</code> cho nguồn thay thế chính SSI</td>
                 </tr>
                 <tr>
                   <td><code>indexsummary.data</code></td>
@@ -814,8 +814,8 @@ export const DataQualityPage: React.FC<DataQualityPageProps> = ({
               <tr>
                 <td><strong>Định mức ngoại &amp; Dòng vốn</strong></td>
                 <td>Room ngoại + dòng tiền ròng khi được payload hỗ trợ</td>
-                <td><code>currentRoom / totalRoom</code> (Room-Only; counter buy/sell giữ null)</td>
-                <td><code>foreignRemainPct</code> cảnh báo &lt;20%/10%/5%; cấm suy diễn buy/sell nếu chưa xác nhận</td>
+                <td><code>foreignBuy/Sell/Net</code> + <code>currentRoom/totalRoom</code> (mở khóa toàn bộ cho SSI)</td>
+                <td><code>foreignRemainPct</code> cảnh báo &lt;20%/10%/5%; tự động fallback <code>−Δf_remain × Mid</code> (<code>DERIVED_ROOM</code>) khi thiếu counter</td>
               </tr>
               <tr>
                 <td><strong>Giới hạn tần suất (Rate Limit)</strong></td>
@@ -867,7 +867,10 @@ export const DataQualityPage: React.FC<DataQualityPageProps> = ({
                 </span>
                 <span
                   className={`probe-cred-pill ${
-                    auditEvidence.foreignContractProbe.flowContractStatus === 'CONFIRMED' ? 'ok' : 'miss'
+                    auditEvidence.foreignContractProbe.flowContractStatus === 'CONFIRMED' ||
+                    auditEvidence.foreignContractProbe.flowContractStatus === 'DERIVED_ROOM'
+                      ? 'ok'
+                      : 'miss'
                   }`}
                 >
                   Flow: {auditEvidence.foreignContractProbe.flowContractStatus}

@@ -68,6 +68,7 @@ export interface RawReplayFrame {
     lastPrice: number | null;
     dVol: number | null;
     cumVol: number | null;
+    tradeSide?: 'B' | 'S' | 'U' | null;
     totalTradingValue: number | null;
     foreignRemain: number | null;
     foreignRoom: number | null;
@@ -98,7 +99,14 @@ function toVnHms(iso: string): string {
     minute: '2-digit',
     second: '2-digit',
     hour12: false,
+    hourCycle: 'h23',
   }).format(d);
+}
+
+function toVnDate(iso: string): string | null {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return new Date(d.getTime() + 7 * 3600 * 1000).toISOString().slice(0, 10);
 }
 
 function sessionPhaseOf(iso: string): string {
@@ -156,8 +164,15 @@ function computeMadZ(series: number[], current: number): { z: number; med: numbe
 
 interface SymState {
   hashes: string[];
+  lastVnDate: string | null;
   cumVol: number | null;
   cumForeignNetVal: number | null;
+  cumFBuyVal: number | null;
+  cumFSellVal: number | null;
+  cumFBuyVol: number | null;
+  cumFSellVol: number | null;
+  prevForeignRemain: number | null;
+  lastValidMid: number | null;
   lastTsMs: number | null;
   spreadHist: number[];
   depthHist: number[];
@@ -204,8 +219,15 @@ export class StreamingRawNormalizer {
     if (!st) {
       st = {
         hashes: [],
+        lastVnDate: null,
         cumVol: null,
         cumForeignNetVal: null,
+        cumFBuyVal: null,
+        cumFSellVal: null,
+        cumFBuyVol: null,
+        cumFSellVol: null,
+        prevForeignRemain: null,
+        lastValidMid: null,
         lastTsMs: null,
         spreadHist: [],
         depthHist: [],
@@ -225,8 +247,15 @@ export class StreamingRawNormalizer {
   /** Reset monotonic cycle cursors when looping a session stream cleanly. */
   resetCycleState(): void {
     for (const st of this.states.values()) {
+      st.lastVnDate = null;
       st.cumVol = null;
       st.cumForeignNetVal = null;
+      st.cumFBuyVal = null;
+      st.cumFSellVal = null;
+      st.cumFBuyVol = null;
+      st.cumFSellVol = null;
+      st.prevForeignRemain = null;
+      st.lastValidMid = null;
       st.lastTsMs = null;
       st.hashes = [];
       st.persistSpread = 0;
@@ -284,6 +313,7 @@ export class StreamingRawNormalizer {
           lastPrice: null,
           dVol: null,
           cumVol: st.cumVol,
+          tradeSide: null,
           totalTradingValue: null,
           foreignRemain: null,
           foreignRoom: null,
@@ -316,6 +346,27 @@ export class StreamingRawNormalizer {
     st.hashes.push(h);
     if (st.hashes.length > this.dedupWindow) st.hashes.shift();
 
+    const vnDate = toVnDate(tsIso);
+    let isOlderTradingDay = false;
+    if (vnDate) {
+      if (st.lastVnDate !== null && vnDate > st.lastVnDate) {
+        st.cumVol = null;
+        st.cumForeignNetVal = null;
+        st.cumFBuyVal = null;
+        st.cumFSellVal = null;
+        st.cumFBuyVol = null;
+        st.cumFSellVol = null;
+        st.prevForeignRemain = null;
+        st.lastValidMid = null;
+        st.lastAlertTsByType = {};
+        st.lastVnDate = vnDate;
+      } else if (st.lastVnDate !== null && vnDate < st.lastVnDate) {
+        isOlderTradingDay = true;
+      } else {
+        st.lastVnDate = vnDate;
+      }
+    }
+
     // 2. Out-of-order & stale gap
     if (rec._out_of_order) flags.add('OUT_OF_ORDER');
     if (Number.isFinite(tsMs)) {
@@ -324,10 +375,14 @@ export class StreamingRawNormalizer {
           flags.add('OUT_OF_ORDER');
         } else {
           const prevPhase = sessionPhaseOf(new Date(st.lastTsMs).toISOString());
+          const chLower = String(rec.channel || '').toLowerCase();
+          const isMinuteRestChannel =
+            chLower === 'ssi:rest:ohlc' || chLower === 'ssi:rest_ohlc' || chLower === 'ssi:rest:summary';
+          const effectiveStaleGapS = isMinuteRestChannel ? Math.max(this.staleGapS, 90) : this.staleGapS;
           if (
             (sessionPhase === 'LO_AM' || sessionPhase === 'LO_PM') &&
             prevPhase === sessionPhase &&
-            (tsMs - st.lastTsMs) / 1000 > this.staleGapS
+            (tsMs - st.lastTsMs) / 1000 > effectiveStaleGapS
           ) {
             flags.add('STALE_GAP');
           }
@@ -336,37 +391,69 @@ export class StreamingRawNormalizer {
       st.lastTsMs = st.lastTsMs !== null ? Math.max(st.lastTsMs, tsMs) : tsMs;
     }
 
-    // 3. Parse ref / floor / ceiling + 3-level order book
+    // 3. Parse ref / floor / ceiling + 3-level order book (channel-aware DOM expectations)
+    const NON_BOOK_CHANNELS = new Set([
+      'ssi:rest:ohlc',
+      'ssi:rest_ohlc',
+      'ssi:rest:summary',
+      'ssi:ws:trade',
+      'ssi:ws:room',
+      'ssi:room',
+    ]);
+    const hasAnyBookKey = [1, 2, 3].some(
+      (idx) => payload[`bidPrice${idx}`] !== undefined || payload[`askPrice${idx}`] !== undefined,
+    );
+    const isSsiChannel = Boolean(rec.channel && rec.channel.startsWith('ssi:'));
+    const expectsBook = !rec.channel || !NON_BOOK_CHANNELS.has(rec.channel) || hasAnyBookKey;
+
     const refParsed = parseNum(payload.refPrice);
     const ceilParsed = parseNum(payload.ceilingPrice);
     const floorParsed = parseNum(payload.floorPrice);
-    if (ceilParsed.flag) flags.add(ceilParsed.flag);
-    if (floorParsed.flag) flags.add(floorParsed.flag);
+    if (ceilParsed.flag && (!isSsiChannel || 'ceilingPrice' in payload)) flags.add(ceilParsed.flag);
+    if (floorParsed.flag && (!isSsiChannel || 'floorPrice' in payload)) flags.add(floorParsed.flag);
 
     const bids: StreamDomLevel[] = [];
     const asks: StreamDomLevel[] = [];
     for (const i of [1, 2, 3] as const) {
-      const bp = parsePrice(payload[`bidPrice${i}`]);
+      const rawBp = payload[`bidPrice${i}`];
+      const rawAp = payload[`askPrice${i}`];
+      const bp = parsePrice(rawBp);
       const bv = parseNum(payload[`bidVol${i}`]);
-      const ap = parsePrice(payload[`askPrice${i}`]);
+      const ap = parsePrice(rawAp);
       const av = parseNum(payload[`askVol${i}`]);
-      if (bp.flag) flags.add(bp.flag);
-      if (ap.flag) flags.add(ap.flag);
-      if (i > 1 && (bp.value === null || bv.value === null) && bp.flag !== 'ATO_ATC') flags.add('MISSING_LEVEL');
-      if (i > 1 && (ap.value === null || av.value === null) && ap.flag !== 'ATO_ATC') flags.add('MISSING_LEVEL');
+      if (expectsBook) {
+        if (bp.flag) flags.add(bp.flag);
+        if (ap.flag) flags.add(ap.flag);
+        if (i > 1 && (bp.value === null || bv.value === null) && bp.flag !== 'ATO_ATC') flags.add('MISSING_LEVEL');
+        if (i > 1 && (ap.value === null || av.value === null) && ap.flag !== 'ATO_ATC') flags.add('MISSING_LEVEL');
+      } else {
+        if (bp.flag === 'PARSE_FAIL' || bp.flag === 'ATO_ATC') flags.add(bp.flag);
+        if (ap.flag === 'PARSE_FAIL' || ap.flag === 'ATO_ATC') flags.add(ap.flag);
+      }
       bids.push({ level: i, price: bp.value, vol: bv.value });
       asks.push({ level: i, price: ap.value, vol: av.value });
     }
 
     const tbq = parseNum(payload.totalBidQTTY);
     const taq = parseNum(payload.totalAskQTTY);
-    if (tbq.flag) flags.add(tbq.flag);
-    if (taq.flag) flags.add(taq.flag);
+    if (tbq.flag && ((!isSsiChannel && expectsBook) || ('totalBidQTTY' in payload && tbq.flag === 'PARSE_FAIL') || ('totalBidQTTY' in payload && !isSsiChannel))) {
+      flags.add(tbq.flag);
+    }
+    if (taq.flag && ((!isSsiChannel && expectsBook) || ('totalAskQTTY' in payload && taq.flag === 'PARSE_FAIL') || ('totalAskQTTY' in payload && !isSsiChannel))) {
+      flags.add(taq.flag);
+    }
 
-    // 4. Monotonic cumulative volume delta -> LATE_ARRIVAL / COUNTER_RESET
+    // 4. Monotonic cumulative volume delta -> LATE_ARRIVAL / COUNTER_RESET (+ direct WS trade quantity fallback)
+    const rawSide = payload.tradeSide ?? payload.side;
+    const normSide = typeof rawSide === 'string' ? rawSide.trim().toUpperCase() : '';
+    const tradeSide: 'B' | 'S' | 'U' | null =
+      normSide === 'B' || normSide === 'S' || normSide === 'U' ? normSide : null;
+    const directLastVol = parseNum(payload.lastVol ?? payload.matchVol ?? payload.quantity).value;
     const cumVolParsed = parseNum(payload.totalTradingVolume);
     let dVol: number | null = null;
-    if (cumVolParsed.value !== null && st.cumVol !== null) {
+    if (isOlderTradingDay) {
+      flags.add('LATE_ARRIVAL');
+    } else if (cumVolParsed.value !== null && st.cumVol !== null) {
       if (cumVolParsed.value < st.cumVol) {
         if (cumVolParsed.value === 0) {
           flags.add('COUNTER_RESET');
@@ -380,12 +467,21 @@ export class StreamingRawNormalizer {
       }
     } else if (cumVolParsed.value !== null) {
       st.cumVol = cumVolParsed.value;
+      if (directLastVol !== null && directLastVol > 0) {
+        dVol = directLastVol;
+      }
+    } else if (directLastVol !== null && directLastVol > 0) {
+      dVol = directLastVol;
+      if (st.cumVol !== null) {
+        st.cumVol += directLastVol;
+      }
     }
 
     // 5. Crossed book / beyond band / no book
     const b1 = bids[0].price;
     const a1 = asks[0].price;
-    if (b1 === null && a1 === null) flags.add('NO_BOOK');
+    const closePxParsed = parseNum(payload.closePrice);
+    if (expectsBook && b1 === null && a1 === null) flags.add('NO_BOOK');
     if (b1 !== null && a1 !== null) {
       if (b1 >= a1 && (sessionPhase === 'LO_AM' || sessionPhase === 'LO_PM')) {
         flags.add('CROSSED_BOOK');
@@ -397,6 +493,14 @@ export class StreamingRawNormalizer {
       ) {
         flags.add('BEYOND_BAND');
       }
+    } else if (
+      closePxParsed.value !== null &&
+      closePxParsed.value > 0 &&
+      floorParsed.value !== null &&
+      ceilParsed.value !== null &&
+      (closePxParsed.value < floorParsed.value || closePxParsed.value > ceilParsed.value)
+    ) {
+      flags.add('BEYOND_BAND');
     }
 
     // 6. Microstructure indicators
@@ -421,22 +525,77 @@ export class StreamingRawNormalizer {
     const obi = sumBidVol + sumAskVol > 0 ? (sumBidVol - sumAskVol) / (sumBidVol + sumAskVol) : null;
     const lastPrice = parseNum(payload.closePrice).value;
     const totalTradingValue = parseNum(payload.totalTradingValue).value;
-    const foreignRemain = parseNum(payload.foreignRemain ?? payload.currentRoom).value;
-    const foreignRoom = parseNum(payload.foreignRoom ?? payload.totalRoom).value;
+    const foreignRemain = parseNum(payload.foreignRemain ?? payload.currentRoom ?? payload.cr).value;
+    const foreignRoom = parseNum(payload.foreignRoom ?? payload.totalRoom ?? payload.tr).value;
     const foreignRemainPct =
       foreignRemain !== null && foreignRoom !== null && foreignRoom > 0
         ? (foreignRemain / foreignRoom) * 100
         : null;
 
+    const effMid =
+      mid !== null && Number.isFinite(mid) && mid > 0
+        ? mid
+        : lastPrice !== null && Number.isFinite(lastPrice) && lastPrice > 0
+          ? lastPrice
+          : st.lastValidMid;
+    if (effMid !== null && Number.isFinite(effMid) && effMid > 0) {
+      st.lastValidMid = effMid;
+    }
+
+    const advanceMonotonic = (cur: number | null, prev: number | null): { delta: number | null; next: number | null } => {
+      if (cur === null) return { delta: null, next: prev };
+      if (prev === null) return { delta: null, next: cur };
+      if (cur < prev) {
+        if (cur === 0) return { delta: null, next: 0 };
+        return { delta: null, next: prev };
+      }
+      return { delta: cur - prev, next: Math.max(prev, cur) };
+    };
+
+    const rawFBuyVal = parseNum(payload.foreignBuyValue ?? payload.fbv ?? payload.fBuyVal).value;
+    const rawFSellVal = parseNum(payload.foreignSellValue ?? payload.fsv ?? payload.fSellVal).value;
+    const rawCumFNet = parseNum(payload.foreignNetValue ?? payload.fnv ?? payload.fNetVal).value;
+    const rawFBuyVol = parseNum(payload.foreignBuyVolume ?? payload.foreignBuyVol ?? payload.fbq ?? payload.fBuyVol).value;
+    const rawFSellVol = parseNum(payload.foreignSellVolume ?? payload.foreignSellVol ?? payload.fsq ?? payload.fSellVol).value;
+
     let dForeignNetVal: number | null = null;
-    const rawCumFNet = parseNum(payload.foreignNetValue).value;
-    if (rawCumFNet !== null) {
+    if (rawFBuyVal !== null && rawFSellVal !== null) {
+      const bStep = advanceMonotonic(rawFBuyVal, st.cumFBuyVal);
+      const sStep = advanceMonotonic(rawFSellVal, st.cumFSellVal);
+      st.cumFBuyVal = bStep.next;
+      st.cumFSellVal = sStep.next;
+      if (bStep.delta !== null && sStep.delta !== null) {
+        dForeignNetVal = bStep.delta - sStep.delta;
+      } else if (st.cumFBuyVal === rawFBuyVal && st.cumFSellVal === rawFSellVal && rawFBuyVal === bStep.next) {
+        // First tick with explicit cumulative/net foreign values when starting fresh
+        dForeignNetVal = rawFBuyVal - rawFSellVal;
+      }
+    } else if (rawCumFNet !== null) {
       if (st.cumForeignNetVal !== null) {
         dForeignNetVal = rawCumFNet - st.cumForeignNetVal;
       } else {
         dForeignNetVal = rawCumFNet;
       }
       st.cumForeignNetVal = rawCumFNet;
+    } else if (rawFBuyVol !== null && rawFSellVol !== null && effMid !== null) {
+      const bvStep = advanceMonotonic(rawFBuyVol, st.cumFBuyVol);
+      const svStep = advanceMonotonic(rawFSellVol, st.cumFSellVol);
+      st.cumFBuyVol = bvStep.next;
+      st.cumFSellVol = svStep.next;
+      if (bvStep.delta !== null && svStep.delta !== null) {
+        dForeignNetVal = (bvStep.delta - svStep.delta) * effMid;
+      }
+    } else if (
+      foreignRemain !== null &&
+      st.prevForeignRemain !== null &&
+      effMid !== null &&
+      !flags.has('COUNTER_RESET') &&
+      !flags.has('LATE_ARRIVAL')
+    ) {
+      dForeignNetVal = -(foreignRemain - st.prevForeignRemain) * effMid;
+    }
+    if (foreignRemain !== null) {
+      st.prevForeignRemain = foreignRemain;
     }
 
     const allVols = [...bids, ...asks]
@@ -582,6 +741,7 @@ export class StreamingRawNormalizer {
         lastPrice,
         dVol,
         cumVol: st.cumVol,
+        tradeSide,
         totalTradingValue,
         foreignRemain,
         foreignRoom,

@@ -9,10 +9,15 @@ import {
   Database,
   LayoutDashboard,
   Menu,
+  Pause,
+  Play,
+  Radio,
   RefreshCw,
+  RotateCcw,
   Search,
   X,
 } from 'lucide-react';
+import { useRealtimeStream, type ClientRealtimeState } from './hooks/useRealtimeStream';
 import {
   HeroBanner,
   NeoFooter,
@@ -33,6 +38,14 @@ import {
   SymbolSignal,
 } from './lib/symbolFilter';
 import { filterSymbolsByQuery } from './lib/tradingview';
+import { appendLhsNowSample, type LhsNowSample } from './lib/lhsHistory';
+import {
+  computeOfflineReconnectDelayMs,
+  isLiveStatusOffline,
+  MANUAL_REFRESH_RECONNECT_COOLDOWN_MS,
+  mergeLiveStatusWithRealtime,
+  shouldAttemptSsiReconnect,
+} from './lib/liveReconnect';
 import { AlertsPage } from './pages/AlertsPage';
 import { DataQualityPage } from './pages/DataQualityPage';
 import { ExecutionPage } from './pages/ExecutionPage';
@@ -96,8 +109,20 @@ export function App() {
   const [sessionLoading, setSessionLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshDone, setRefreshDone] = useState(false);
+  const [manualSessionTick, setManualSessionTick] = useState(0);
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [liveStatus, setLiveStatus] = useState<any>(null);
+  const [liveOverlayEnabled, setLiveOverlayEnabled] = useState<boolean>(true);
+  const {
+    realtime,
+    connected: rtConnected,
+    connecting: rtConnecting,
+    error: rtError,
+    controlBusy: rtBusy,
+    sendControl: sendRtControl,
+  } = useRealtimeStream(true);
+  const [lhsNowSamples, setLhsNowSamples] = useState<LhsNowSample[]>([]);
+  const prevLhsSliceKeyRef = useRef<string>('');
 
   const [focusedAlert, setFocusedAlert] = useState<{
     session_date: string;
@@ -112,11 +137,31 @@ export function App() {
   const [providerProbe, setProviderProbe] = useState<any>(null);
   const [neoProbe, setNeoProbe] = useState<any>(null);
   const [probeLoading, setProbeLoading] = useState(false);
+  const [ssiReconnecting, setSsiReconnecting] = useState(false);
+  const [offlineRetryAttempt, setOfflineRetryAttempt] = useState(0);
   const [glossaryOpen, setGlossaryOpen] = useState(false);
   const [chaosBanner, setChaosBanner] = useState<{
     msg: string;
     severity: 'warning' | 'info' | 'error';
   } | null>(null);
+
+  const realtimeRef = useRef<ClientRealtimeState | null>(null);
+  const liveStatusRef = useRef<any>(null);
+  const providerStatusRef = useRef<any>(null);
+  const lastSsiReconnectAttemptMsRef = useRef<number>(0);
+  const ssiReconnectingRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    realtimeRef.current = realtime;
+  }, [realtime]);
+
+  useEffect(() => {
+    liveStatusRef.current = liveStatus;
+  }, [liveStatus]);
+
+  useEffect(() => {
+    providerStatusRef.current = providerStatus;
+  }, [providerStatus]);
 
   // TradingView Quick Symbol Palette (/ or Cmd/Ctrl+K)
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -166,10 +211,25 @@ export function App() {
     if (boot?.settings?.mode === 'LIVE') setAutoRefresh(true);
   }, [boot?.settings?.mode]);
 
+  const bootLoaded = Boolean(boot);
+  const bootDatasetMode = boot?.settings?.dataset_mode || '';
+  const bootFreshness = boot?.freshness || '';
+  const symbolsKey = useMemo(() => symbols.join(','), [symbols]);
+
+  const prevRealtimeDateRef = useRef<string>('');
   useEffect(() => {
-    if (!boot) return;
+    const curDate = realtime?.sessionDate || '';
+    if (!curDate || !bootLoaded) return;
+    if (prevRealtimeDateRef.current && prevRealtimeDateRef.current !== curDate) {
+      void loadBootstrap(dataset);
+    }
+    prevRealtimeDateRef.current = curDate;
+  }, [realtime?.sessionDate, bootLoaded, dataset, loadBootstrap]);
+
+  useEffect(() => {
+    if (!bootLoaded) return;
     let cancelled = false;
-    const ds = boot?.settings?.dataset_mode || dataset || '';
+    const ds = bootDatasetMode || dataset || '';
     const qs = ds ? `?dataset=${encodeURIComponent(ds)}` : '';
     fetch(`/api/provider/status${qs}`)
       .then((r) => (r.ok ? r.json() : null))
@@ -180,7 +240,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [boot, dataset]);
+  }, [bootLoaded, bootDatasetMode, dataset]);
 
   const handleRunProviderProbe = useCallback(
     async (target: 'SSI' | 'NEO' | 'BOTH' = 'BOTH') => {
@@ -206,15 +266,15 @@ export function App() {
   );
 
   useEffect(() => {
-    if (!session || !boot) {
-      if (boot && !session) setSessionData(null);
+    if (!session || !bootLoaded) {
+      if (bootLoaded && !session) setSessionData(null);
       return;
     }
     let cancelled = false;
     setSessionLoading(true);
     const params = new URLSearchParams();
     if (dataset) params.set('dataset', dataset);
-    params.set('symbols', symbols.join(','));
+    params.set('symbols', symbolsKey);
     const qs = params.toString() ? `?${params.toString()}` : '';
     fetch(`/api/session/${encodeURIComponent(session)}${qs}`)
       .then((r) => r.json())
@@ -233,7 +293,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [session, symbols, boot, dataset]);
+  }, [session, symbolsKey, bootLoaded, bootFreshness, dataset, manualSessionTick]);
 
   // Global TradingView keyboard shortcuts: / or Cmd/Ctrl+K opens symbol jump; 1..7 switches tab
   useEffect(() => {
@@ -299,18 +359,159 @@ export function App() {
     }
   }, [paletteOpen, paletteIdx]);
 
-  const handleRefresh = useCallback(async () => {
+  const triggerSsiReconnect = useCallback(async (): Promise<boolean> => {
+    if (ssiReconnectingRef.current) return false;
+    ssiReconnectingRef.current = true;
+    setSsiReconnecting(true);
+    lastSsiReconnectAttemptMsRef.current = Date.now();
+    try {
+      const qs = dataset ? `?dataset=${encodeURIComponent(dataset)}` : '';
+      const ctrlRes = await fetch('/api/realtime/control', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'probe_live' }),
+      });
+      const ctrlJson = ctrlRes.ok ? await ctrlRes.json().catch(() => null) : null;
+      if (ctrlJson?.liveStatus !== undefined) {
+        setLiveStatus(ctrlJson.liveStatus || null);
+      } else {
+        const statusRes = await fetch(`/api/live-status${qs}`).catch(() => null);
+        if (statusRes && statusRes.ok) {
+          const statusJson = await statusRes.json().catch(() => null);
+          if (statusJson && 'liveStatus' in statusJson) {
+            setLiveStatus(statusJson.liveStatus || null);
+          }
+        }
+      }
+      const pRes = await fetch(`/api/provider/status${qs}`).catch(() => null);
+      if (pRes && pRes.ok) {
+        const pJson = await pRes.json().catch(() => null);
+        if (pJson) setProviderStatus(pJson);
+      }
+      return Boolean(ctrlJson?.ok && ctrlJson?.apiConnected);
+    } catch {
+      return false;
+    } finally {
+      ssiReconnectingRef.current = false;
+      setSsiReconnecting(false);
+    }
+  }, [dataset]);
+
+  const handleRefresh = useCallback(async (isManual = true) => {
     setRefreshing(true);
     setRefreshDone(false);
     try {
+      const qs = dataset ? `?dataset=${encodeURIComponent(dataset)}` : '';
       await fetch('/api/refresh', { method: 'POST' });
+
+      const statusRes = await fetch(`/api/live-status${qs}`).catch(() => null);
+      const statusJson =
+        statusRes && statusRes.ok ? await statusRes.json().catch(() => null) : null;
+      const latestLiveStatus = statusJson ? (statusJson.liveStatus ?? null) : liveStatusRef.current;
+      if (statusJson && 'liveStatus' in statusJson) {
+        setLiveStatus(latestLiveStatus);
+      }
+
+      const offlineNow = isLiveStatusOffline({
+        liveStatus: latestLiveStatus,
+        realtime: realtimeRef.current,
+        providerStatus: providerStatusRef.current,
+      });
+
+      if (
+        shouldAttemptSsiReconnect({
+          isOffline: offlineNow,
+          providerStatus: providerStatusRef.current,
+          liveStatus: latestLiveStatus,
+          nowMs: Date.now(),
+          lastAttemptMs: lastSsiReconnectAttemptMsRef.current,
+          cooldownMs: MANUAL_REFRESH_RECONNECT_COOLDOWN_MS,
+          inFlight: ssiReconnectingRef.current,
+        })
+      ) {
+        await triggerSsiReconnect();
+      }
+
       await loadBootstrap(dataset);
+      if (isManual) {
+        setManualSessionTick((t) => t + 1);
+      }
       setRefreshDone(true);
       window.setTimeout(() => setRefreshDone(false), 1400);
     } finally {
       setRefreshing(false);
     }
-  }, [dataset, loadBootstrap]);
+  }, [dataset, loadBootstrap, triggerSsiReconnect]);
+
+  // Đồng bộ liveStatus theo telemetry thực tế từ SSE khi không dùng file recorder rời
+  useEffect(() => {
+    if (!realtime) return;
+    setLiveStatus((prev: any) => {
+      const next = mergeLiveStatusWithRealtime(prev, realtime, providerStatus);
+      if (!next && !prev) return prev;
+      if (
+        prev &&
+        next &&
+        prev.state === next.state &&
+        prev.api_connected === next.api_connected &&
+        prev.messages === next.messages &&
+        prev.source_mode === next.source_mode
+      ) {
+        return prev;
+      }
+      return next;
+    });
+  }, [
+    realtime?.apiConnected,
+    realtime?.sourceMode,
+    realtime?.stats?.rawCount,
+    realtime?.provider,
+    realtime?.sessionDate,
+    providerStatus,
+  ]);
+
+  const liveIsOffline = useMemo(
+    () => isLiveStatusOffline({ liveStatus, realtime, providerStatus }),
+    [liveStatus, realtime, providerStatus],
+  );
+
+  // Tự động kích hoạt lại kết nối SSI API nếu phát hiện trạng thái 'offline' sau một khoảng thời gian
+  useEffect(() => {
+    if (!liveIsOffline) {
+      if (offlineRetryAttempt !== 0) setOfflineRetryAttempt(0);
+      return;
+    }
+
+    let cancelled = false;
+    const delayMs = computeOfflineReconnectDelayMs(offlineRetryAttempt);
+    const timer = window.setTimeout(async () => {
+      if (cancelled) return;
+      const canAttempt = shouldAttemptSsiReconnect({
+        isOffline: true,
+        providerStatus: providerStatusRef.current,
+        liveStatus: liveStatusRef.current,
+        nowMs: Date.now(),
+        lastAttemptMs: lastSsiReconnectAttemptMsRef.current,
+        cooldownMs: MANUAL_REFRESH_RECONNECT_COOLDOWN_MS,
+        inFlight: ssiReconnectingRef.current,
+      });
+      if (!canAttempt) return;
+
+      const recovered = await triggerSsiReconnect();
+      if (cancelled) return;
+      if (recovered) {
+        setOfflineRetryAttempt(0);
+        await handleRefresh(false);
+      } else {
+        setOfflineRetryAttempt((prev) => prev + 1);
+      }
+    }, delayMs);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [liveIsOffline, offlineRetryAttempt, triggerSsiReconnect, handleRefresh]);
 
   // LIVE: đồng bộ RAW → curated → phân tích rồi làm mới dashboard mỗi 5 giây
   useEffect(() => {
@@ -327,7 +528,7 @@ export function App() {
       } catch {
         // ignore transient polling error
       }
-      await handleRefresh();
+      await handleRefresh(false);
     }, 5000);
     return () => window.clearInterval(timer);
   }, [autoRefresh, boot?.settings?.mode, dataset, handleRefresh]);
@@ -361,19 +562,39 @@ export function App() {
   const largeSet = useMemo(() => new Set<string>(largeList), [largeList]);
   const allSymsList: string[] = useMemo(() => boot?.allSymbols || [], [boot]);
 
+  const isLiveOverride = Boolean(
+    liveOverlayEnabled &&
+      realtime?.apiConnected &&
+      (realtime.sourceMode === 'LIVE_SSI_API' || realtime.sourceMode === 'LIVE_NEO_API'),
+  );
+  const effectiveProvider = isLiveOverride && realtime ? realtime.provider : provider;
+  const effectiveSessionLabel =
+    isLiveOverride && realtime?.sessionDate ? realtime.sessionDate : session || '—';
+
+  const activeSymbolSignals = useMemo(() => {
+    if (
+      liveOverlayEnabled &&
+      realtime?.symbolSignals?.length &&
+      (realtime.provider === provider || isLiveOverride)
+    ) {
+      return realtime.symbolSignals;
+    }
+    return symbolSignals;
+  }, [liveOverlayEnabled, realtime?.symbolSignals, realtime?.provider, provider, isLiveOverride, symbolSignals]);
+
   const signalBySymbol = useMemo(() => {
     const m = new Map<string, SymbolSignal>();
-    for (const s of symbolSignals) m.set(s.symbol, s);
+    for (const s of activeSymbolSignals) m.set(s.symbol, s);
     return m;
-  }, [symbolSignals]);
+  }, [activeSymbolSignals]);
 
   const activeSignalRange = useMemo(() => {
-    if (signalMode === 'high_vol') return getSignalRange(symbolSignals, 'volatilityBps');
+    if (signalMode === 'high_vol') return getSignalRange(activeSymbolSignals, 'volatilityBps');
     if (signalMode === 'high_lhs' || signalMode === 'low_lhs') {
-      return getSignalRange(symbolSignals, 'lhsLast');
+      return getSignalRange(activeSymbolSignals, 'lhsLast');
     }
     return null;
-  }, [signalMode, symbolSignals]);
+  }, [signalMode, activeSymbolSignals]);
 
   const sliderBounds = useMemo(
     () => getSliderBounds(signalMode, activeSignalRange),
@@ -384,7 +605,7 @@ export function App() {
     if (signalMode === 'none' || !activeSignalRange) return null;
     const metric = signalMode === 'high_vol' ? 'volatilityBps' : 'lhsLast';
     const { min, max } = sliderBounds;
-    const points = symbolSignals
+    const points = activeSymbolSignals
       .map((s) => {
         const val = s[metric];
         if (typeof val !== 'number' || !Number.isFinite(val)) return null;
@@ -406,16 +627,16 @@ export function App() {
       snappedMedian: snapThresholdToStep(activeSignalRange.median, sliderBounds),
       points,
     };
-  }, [signalMode, activeSignalRange, sliderBounds, symbolSignals]);
+  }, [signalMode, activeSignalRange, sliderBounds, activeSymbolSignals]);
 
   // Keep active symbols synced when a Volatility or LHS signal filter is active
   useEffect(() => {
-    if (signalMode === 'none' || !allSymsList.length || !symbolSignals.length) return;
-    const next = filterSymbolsBySignal(allSymsList, symbolSignals, signalMode, signalThreshold);
+    if (signalMode === 'none' || !allSymsList.length || !activeSymbolSignals.length) return;
+    const next = filterSymbolsBySignal(allSymsList, activeSymbolSignals, signalMode, signalThreshold);
     setSymbols((prev) =>
       prev.length === next.length && prev.every((s, idx) => s === next[idx]) ? prev : next,
     );
-  }, [signalMode, signalThreshold, symbolSignals, allSymsList]);
+  }, [signalMode, signalThreshold, activeSymbolSignals, allSymsList]);
 
   const handleSelectSignalMode = (nextMode: SignalFilterMode) => {
     setSignalMode(nextMode);
@@ -425,7 +646,7 @@ export function App() {
       }
       return;
     }
-    const defThreshold = defaultThresholdForMode(nextMode, symbolSignals);
+    const defThreshold = defaultThresholdForMode(nextMode, activeSymbolSignals);
     setSignalThreshold(defThreshold);
   };
 
@@ -451,14 +672,164 @@ export function App() {
     }
   };
 
+  const effectiveSessionData = useMemo(() => {
+    const canOverlay = Boolean(
+      liveOverlayEnabled && realtime && (realtime.provider === provider || isLiveOverride),
+    );
+    if (!sessionData && !canOverlay) return null;
+    if (!canOverlay || !realtime || !realtime.watchlist.length) {
+      return sessionData;
+    }
+
+    const symSet = new Set(symbols.length ? symbols : allSymsList);
+    const liveWl = realtime.watchlist.filter((w) => symSet.has(w.symbol));
+    const medOf = (vals: number[]) => {
+      const s = [...vals].filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
+      if (!s.length) return null;
+      const m = Math.floor(s.length / 2);
+      return s.length % 2 === 0 ? (s[m - 1] + s[m]) / 2 : s[m];
+    };
+    const liveSpreads = liveWl
+      .map((w) => w.spreadBps)
+      .filter((v): v is number => v !== null && Number.isFinite(v));
+    const liveDepths = liveWl
+      .map((w) => w.depthBidB)
+      .filter((v): v is number => v !== null && Number.isFinite(v));
+    const liveLhs = liveWl
+      .map((w) => w.lhsSeries[w.lhsSeries.length - 1])
+      .filter((v): v is number => v !== null && Number.isFinite(v));
+    const liveAlertsFiltered = realtime.recentAlerts.filter((a) => symSet.has(a.symbol));
+    const liveRareCount = liveAlertsFiltered.filter(
+      (a) => a.priority === 'P1' || a.priority === 'P2',
+    ).length;
+
+    const baseAlerts = isLiveOverride ? [] : sessionData?.dayAlerts || [];
+    const mergedAlerts = [...liveAlertsFiltered, ...baseAlerts];
+    const mergedPulse =
+      liveAlertsFiltered.length > 0
+        ? liveAlertsFiltered.slice(0, 6)
+        : isLiveOverride
+          ? []
+          : sessionData?.alertPulse || [];
+
+    const liveBars = realtime.barsLhs.length > 0 ? realtime.barsLhs : isLiveOverride ? [] : sessionData?.barsLhs || [];
+    const liveSpreadNow =
+      medOf(liveSpreads) ??
+      realtime.kpis.spreadNow ??
+      (isLiveOverride ? null : sessionData?.kpis?.spreadNow ?? null);
+    const liveDepthNow =
+      medOf(liveDepths) ??
+      realtime.kpis.depthNow ??
+      (isLiveOverride ? null : sessionData?.kpis?.depthNow ?? null);
+    const liveLhsNow =
+      medOf(liveLhs) ??
+      realtime.kpis.lhsNow ??
+      (isLiveOverride ? null : sessionData?.kpis?.lhsNow ?? null);
+
+    let liveNarrative = sessionData?.narrative;
+    if (isLiveOverride) {
+      const scored = liveWl
+        .map((w) => ({
+          symbol: w.symbol,
+          lhs: w.lhsSeries[w.lhsSeries.length - 1],
+          midLast: w.midLast,
+          foreignRemainPct: w.foreignRemainPct,
+          foreignNetVal: w.foreignNetVal,
+        }))
+        .filter((x) => x.lhs !== null && Number.isFinite(x.lhs))
+        .sort((a, b) => Number(b.lhs) - Number(a.lhs));
+      const leader = scored[0];
+      const laggard = scored[scored.length - 1];
+      const foreignSumVnd = liveWl.reduce(
+        (acc, w) => acc + (w.foreignNetVal !== null && Number.isFinite(w.foreignNetVal) ? w.foreignNetVal : 0),
+        0,
+      );
+      const foreignDir = foreignSumVnd >= 0 ? 'mua ròng' : 'bán ròng';
+      const fmtB = `${(Math.abs(foreignSumVnd) / 1e9).toFixed(2)} tỷ đ`;
+      liveNarrative = {
+        headline: `Tổng hợp thời gian thực SSI · Phiên ${realtime.sessionDate}`,
+        bullets: [
+          `Đang theo dõi ${liveWl.length}/${allSymsList.length} mã trực tiếp qua SSI FastConnect v3 (REST poll 30s + WebSocket).`,
+          leader && laggard
+            ? `Phân hạng LHS hiện tại: dẫn đầu là ${leader.symbol} (${Number(leader.lhs).toFixed(1)}/100), thấp nhất là ${laggard.symbol} (${Number(laggard.lhs).toFixed(1)}/100).`
+            : 'Đang tích lũy thêm bar 1 phút để phân hạng LHS chéo toàn rổ.',
+          liveSpreadNow !== null && liveDepthNow !== null
+            ? `Sổ lệnh 3 mức đang mở: spread trung vị ${liveSpreadNow.toFixed(2)} bps, độ sâu bid ${liveDepthNow.toFixed(2)} tỷ đ.`
+            : 'Ngoài giờ khớp lệnh / chưa có luồng chào giá L1–L3 trên WS: Spread và Độ sâu giữ trung thực bằng rỗng (—), không bịa sổ lệnh.',
+          `Dòng tiền khối ngoại ghi nhận tổng ${foreignDir} ${fmtB} trên các mã đang theo dõi.`,
+        ],
+        caveat: `Nguồn trực tiếp ${realtime.provider} FastConnect API v3 (tự động đồng bộ nền mỗi 30 giây).`,
+      };
+    }
+
+    return {
+      ...(isLiveOverride ? {} : sessionData || {}),
+      session: isLiveOverride ? realtime.sessionDate : sessionData?.session || realtime.sessionDate,
+      narrative: liveNarrative,
+      indices: isLiveOverride ? (realtime.indices || []) : (sessionData?.indices || []),
+      kpis: {
+        ...(isLiveOverride ? {} : sessionData?.kpis || {}),
+        symbolCount: liveWl.length,
+        spreadNow: liveSpreadNow,
+        spreadPrev: isLiveOverride ? null : sessionData?.kpis?.spreadPrev ?? null,
+        depthNow: liveDepthNow,
+        depthPrev: isLiveOverride ? null : sessionData?.kpis?.depthPrev ?? null,
+        lhsNow: liveLhsNow,
+        lhsPrev: isLiveOverride ? null : sessionData?.kpis?.lhsPrev ?? null,
+        alertCount: liveAlertsFiltered.length,
+        rareCount: liveRareCount,
+      },
+      alertPulse: mergedPulse,
+      dayAlerts: mergedAlerts,
+      barsLhs: liveBars,
+      watchlist: liveWl,
+      availableTapeSymbols: liveWl.map((w) => w.symbol).sort(),
+      symbolSignals: realtime.symbolSignals.length ? realtime.symbolSignals : symbolSignals,
+    };
+  }, [sessionData, liveOverlayEnabled, realtime, provider, isLiveOverride, symbols, allSymsList, symbolSignals]);
+
+  const lhsSliceKey = useMemo(
+    () => `${dataset}:${effectiveProvider}:${[...symbols].sort().join(',')}`,
+    [dataset, effectiveProvider, symbols],
+  );
+  const latestLhsNow = effectiveSessionData?.kpis?.lhsNow ?? null;
+  const latestRealtimeSeq = realtime?.seq ?? 0;
+
+  useEffect(() => {
+    const keyChanged = prevLhsSliceKeyRef.current !== lhsSliceKey;
+    prevLhsSliceKeyRef.current = lhsSliceKey;
+    const nowMs = Date.now();
+    if (keyChanged) {
+      setLhsNowSamples(
+        latestLhsNow !== null && Number.isFinite(latestLhsNow)
+          ? appendLhsNowSample([], latestLhsNow, nowMs)
+          : [],
+      );
+      return;
+    }
+    if (latestLhsNow !== null && Number.isFinite(latestLhsNow)) {
+      setLhsNowSamples((prev) => appendLhsNowSample(prev, latestLhsNow, nowMs));
+    }
+  }, [latestLhsNow, latestRealtimeSeq, lhsSliceKey]);
+
   const paletteItems = useMemo(
-    () => filterSymbolsByQuery(allSymsList, sessionData?.watchlist || [], paletteQuery),
-    [allSymsList, sessionData?.watchlist, paletteQuery],
+    () => filterSymbolsByQuery(allSymsList, effectiveSessionData?.watchlist || [], paletteQuery),
+    [allSymsList, effectiveSessionData?.watchlist, paletteQuery],
   );
 
   const pills: PillItem[] = useMemo(() => {
     const items: PillItem[] = [];
-    if (mode === 'SYNTHETIC') {
+    if (realtime) {
+      const isActivelyStreaming = rtConnected && realtime.running;
+      items.push({
+        label: isActivelyStreaming
+          ? `SSE LIVE · ${realtime.speed}× · ${realtime.stats.rawCount.toLocaleString('en-US')} gói`
+          : `SSE TẠM DỪNG · ${realtime.stats.rawCount.toLocaleString('en-US')} gói`,
+        color: isActivelyStreaming ? 'green' : 'amber',
+        tip: realtime.apiNote || 'Luồng giám sát thời gian thực tự động do server điều phối',
+        isLiveStream: true,
+      });
+    } else if (mode === 'SYNTHETIC') {
       items.push({
         label: 'DỮ LIỆU MÔ PHỎNG · SYNTHETIC',
         color: 'amber',
@@ -478,23 +849,30 @@ export function App() {
         isLiveStream: true,
       });
     }
+    if (isLiveOverride && realtime) {
+      items.push({
+        label: `LIVE ${realtime.provider} API · TỰ ĐỘNG 24/7`,
+        color: 'green',
+        tip: realtime.apiNote || 'Dữ liệu thị trường thật lấy tự động từ SSI FastConnect API v3',
+      });
+    }
     items.push({
-      label: `Nguồn · ${provider}`,
+      label: `Nguồn · ${effectiveProvider}`,
       color: 'blue',
       tip: 'SSI FastConnect API v3 là nguồn cốt lõi; NEO là dự phòng',
     });
     items.push({
-      label: `Phiên · ${session || '—'}`,
+      label: `Phiên · ${effectiveSessionLabel}`,
       color: 'gray',
       tip: 'Phiên giao dịch đang phân tích',
     });
     items.push({
-      label: `Cập nhật · ${boot?.freshness || '—'}`,
+      label: `Cập nhật · ${realtime?.latestEventTsVn && liveOverlayEnabled ? realtime.latestEventTsVn.slice(11, 19) : boot?.freshness || '—'}`,
       color: 'gray',
       tip: 'Thời điểm sự kiện gần nhất trong dữ liệu (UTC+7)',
     });
     return items;
-  }, [mode, provider, session, boot?.freshness, liveStatus]);
+  }, [realtime, rtConnected, liveOverlayEnabled, mode, isLiveOverride, effectiveProvider, effectiveSessionLabel, boot?.freshness, liveStatus]);
 
   if (bootErr) {
     return (
@@ -916,6 +1294,15 @@ export function App() {
                     Messages: <strong>{(liveStatus.messages ?? 0).toLocaleString('en-US')}</strong> ·
                     Queue: {liveStatus.queue_depth ?? 0} · Lỗi: {liveStatus.callback_errors ?? 0}
                   </div>
+                  {(ssiReconnecting || liveIsOffline) && (
+                    <div style={{ marginTop: 4, color: '#fbbf24', fontSize: 11 }}>
+                      {ssiReconnecting
+                        ? 'Đang tự động kích hoạt lại kết nối SSI API…'
+                        : `Phát hiện offline · tự kích hoạt lại SSI sau ${Math.round(
+                            computeOfflineReconnectDelayMs(offlineRetryAttempt) / 1000,
+                          )}s`}
+                    </div>
+                  )}
                 </div>
               )}
               {providerStatus && (
@@ -964,7 +1351,7 @@ export function App() {
           <button
             type="button"
             className="btn btn-full"
-            onClick={handleRefresh}
+            onClick={() => handleRefresh(true)}
             disabled={refreshing}
           >
             <RefreshCw size={14} className={refreshing ? 'spin-icon' : ''} />
@@ -977,19 +1364,29 @@ export function App() {
         {page === 'overview' ? (
           <>
             <HeroBanner
-              brand={`NEOSCOPE · NGUỒN ${provider} FASTCONNECT API v3`}
+              brand={`NEOSCOPE · NGUỒN ${effectiveProvider} FASTCONNECT API v3`}
               title="Phòng phân tích thanh khoản & vi cấu trúc thị trường Việt Nam"
               subtitle="Công cụ nghiên cứu cho nhà đầu tư, môi giới và chuyên viên phân tích: đo sức khỏe thanh khoản (LHS), ước tính chi phí thực thi lệnh giả định theo Implementation Shortfall, và truy nguyên cảnh báo bất thường bằng ngưỡng thống kê. Dữ liệu SSI FastConnect API v3 — chỉ đọc, không đặt lệnh thật, không phải khuyến nghị đầu tư."
             />
             <PillRow items={pills} />
-            {mode === 'SYNTHETIC' && (
-              <div className="callout warning">
+            {isLiveOverride && realtime ? (
+              <div className="callout info">
                 <span>
-                  <strong>DỮ LIỆU MÔ PHỎNG</strong> · Kết quả chỉ kiểm chứng cơ chế trên bộ sinh
-                  synthetic, không đại diện cho thị trường thật. Seed và phiên bản generator có
-                  trong manifest.
+                  <strong>DỮ LIỆU THỊ TRƯỜNG THẬT ({realtime.provider})</strong> ·{' '}
+                  {realtime.apiNote} Các tab lịch sử nhiều phiên &amp; Walk-Forward vẫn giữ bộ
+                  chuẩn <code>SYNTHETIC</code> cho đến khi có dữ liệu Parquet lưu trên đĩa.
                 </span>
               </div>
+            ) : (
+              mode === 'SYNTHETIC' && (
+                <div className="callout warning">
+                  <span>
+                    <strong>DỮ LIỆU MÔ PHỎNG</strong> · Kết quả chỉ kiểm chứng cơ chế trên bộ sinh
+                    synthetic, không đại diện cho thị trường thật. Seed và phiên bản generator có
+                    trong manifest.
+                  </span>
+                </div>
+              )
             )}
           </>
         ) : (
@@ -1014,6 +1411,156 @@ export function App() {
           </div>
         )}
 
+        <section
+          id="rt-surveillance-bar"
+          className={`rt-surveillance-bar ${!realtime?.running || !rtConnected ? 'paused' : ''}`}
+          aria-label="Thanh điều phối luồng giám sát thời gian thực"
+        >
+          <div className="rt-surveillance-left">
+            <span className={`rt-status-pill ${!realtime?.running || !rtConnected ? 'paused' : ''}`}>
+              <span
+                className={`live-dot ${rtConnected && realtime?.running ? 'green' : 'amber'}`}
+                aria-hidden="true"
+              />
+              {realtime?.apiConnected && realtime?.sourceMode !== 'AUTO_RAW_STREAM'
+                ? realtime.sourceMode
+                : rtConnecting && !realtime
+                  ? 'ĐANG KẾT NỐI SSE…'
+                  : realtime?.running
+                    ? 'AUTO-LIVE ENGINE'
+                    : 'ĐÃ TẠM DỪNG'}
+            </span>
+            <div className="rt-metrics-strip">
+              <span>
+                Sự kiện: <strong id="rt-event-time">{realtime?.latestEventTsVn?.slice(11, 19) || '—'}</strong>
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                Nhịp: <strong>{realtime ? `${realtime.tickRateMsgPerSec.toFixed(1)} msg/s` : '—'}</strong>
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                Gói xử lý:{' '}
+                <strong id="rt-raw-count">
+                  {realtime ? realtime.stats.rawCount.toLocaleString('en-US') : '0'}
+                </strong>
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                Bẫy bắt được:{' '}
+                <strong style={{ color: '#fbbf24' }}>
+                  {realtime ? realtime.stats.trapCount.toLocaleString('en-US') : '0'}
+                </strong>
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                Cảnh báo MAD:{' '}
+                <strong style={{ color: '#ff8a80' }}>
+                  {realtime ? realtime.stats.alertCount.toLocaleString('en-US') : '0'}
+                </strong>
+              </span>
+            </div>
+          </div>
+
+          <div className="rt-controls-right">
+            <div className="tv-seg-group" role="group" aria-label="Chế độ nguồn hiển thị Dashboard">
+              <button
+                type="button"
+                id="rt-mode-live-btn"
+                className={`tv-seg-btn ${liveOverlayEnabled ? 'active' : ''}`}
+                aria-pressed={liveOverlayEnabled}
+                onClick={() => setLiveOverlayEnabled(true)}
+              >
+                <Radio size={11} style={{ marginRight: 4, verticalAlign: '-1px' }} />
+                Thời gian thực
+              </button>
+              <button
+                type="button"
+                id="rt-mode-hist-btn"
+                className={`tv-seg-btn ${!liveOverlayEnabled ? 'active' : ''}`}
+                aria-pressed={!liveOverlayEnabled}
+                onClick={() => setLiveOverlayEnabled(false)}
+              >
+                Lịch sử phiên
+              </button>
+            </div>
+            <div className="tv-seg-group" role="group" aria-label="Tốc độ đẩy dữ liệu realtime">
+              {([1, 5, 20] as const).map((spd) => (
+                <button
+                  key={spd}
+                  type="button"
+                  className={`tv-seg-btn ${realtime?.speed === spd ? 'active' : ''}`}
+                  disabled={rtBusy}
+                  onClick={() => sendRtControl('set_speed', spd)}
+                >
+                  {spd}×
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              id="rt-toggle-play-btn"
+              className="tv-tool-btn"
+              disabled={rtBusy || !realtime}
+              onClick={() => sendRtControl(realtime?.running ? 'pause' : 'resume')}
+              title={realtime?.running ? 'Tạm dừng luồng đẩy từ server' : 'Tiếp tục đẩy realtime từ server'}
+            >
+              {realtime?.running ? <Pause size={12} /> : <Play size={12} />}
+              {realtime?.running ? 'Tạm dừng' : 'Chạy tiếp'}
+            </button>
+            <button
+              type="button"
+              id="rt-reset-btn"
+              className="tv-tool-btn"
+              disabled={rtBusy || !realtime}
+              onClick={() => sendRtControl('reset')}
+              title="Khởi động lại chu kỳ stream"
+            >
+              <RotateCcw size={12} />
+            </button>
+            {realtime?.sourceMode === 'LIVE_SSI_API' || realtime?.sourceMode === 'LIVE_NEO_API' ? (
+              <button
+                type="button"
+                id="rt-use-raw-btn"
+                className="tv-tool-btn"
+                disabled={rtBusy}
+                onClick={() => {
+                  setLiveOverlayEnabled(true);
+                  void sendRtControl('use_raw_stream');
+                }}
+                title="Ngoài giờ HOSE (09:00–15:00), chuyển sang phát lại luồng RAW liên tục để quan sát dữ liệu chạy"
+              >
+                Chạy thử luồng RAW
+              </button>
+            ) : providerStatus?.readyForLiveRest ? (
+              <button
+                type="button"
+                id="rt-use-live-btn"
+                className="tv-tool-btn"
+                disabled={rtBusy}
+                onClick={() => {
+                  setLiveOverlayEnabled(true);
+                  void sendRtControl('probe_live');
+                }}
+                title="Kết nối lại luồng trực tiếp SSI FastConnect v3"
+              >
+                Kết nối Live SSI
+              </button>
+            ) : null}
+          </div>
+          {(realtime?.sourceMode === 'LIVE_SSI_API' || realtime?.sourceMode === 'LIVE_NEO_API') &&
+            realtime.tickRateMsgPerSec === 0 && (
+              <div className="small-caption" style={{ width: '100%', color: '#94a3b8', margin: 0 }}>
+                SSI đang kết nối bình thường nhưng ngoài giờ khớp lệnh HOSE (09:00–15:00 UTC+7) nên chưa có tick mới từ sàn — bấm <strong>Chạy thử luồng RAW</strong> nếu muốn xem dữ liệu chạy liên tục.
+              </div>
+            )}
+          {rtError && (
+            <div className="small-caption" style={{ width: '100%', color: '#fbbf24', margin: 0 }}>
+              {rtError}
+            </div>
+          )}
+        </section>
+
         {sessionLoading && <div className="skeleton-bar" aria-label="Đang tải dữ liệu phiên" />}
 
         <div key={page} className="page-transition">
@@ -1021,12 +1568,15 @@ export function App() {
             <OverviewPage
               dataset={datasetMode}
               session={session}
-              sessionData={sessionData}
+              sessionData={effectiveSessionData}
               sessionLoading={sessionLoading}
               symbols={symbols}
               summary={boot.summary}
-              provider={provider}
+              provider={effectiveProvider}
               liveStatus={liveStatus}
+              realtimeSnapshot={realtime as ClientRealtimeState | null}
+              liveOverlayEnabled={liveOverlayEnabled}
+              lhsNowSamples={lhsNowSamples}
               preferredTapeSym={preferredTapeSym}
               onConsumePreferredTapeSym={() => setPreferredTapeSym(null)}
               onInspectAlert={(a) => {
@@ -1049,11 +1599,13 @@ export function App() {
             <LiquidityPage
               dataset={datasetMode}
               session={session}
-              provider={provider}
+              provider={effectiveProvider}
               settings={settings}
-              sessionData={sessionData}
+              sessionData={effectiveSessionData}
               symbols={symbols}
               results={boot.results}
+              realtimeSnapshot={realtime as ClientRealtimeState | null}
+              liveOverlayEnabled={liveOverlayEnabled}
               preferredSym={preferredSym}
               onConsumePreferredSym={() => setPreferredSym(null)}
             />
@@ -1064,7 +1616,9 @@ export function App() {
               session={session}
               symbols={symbols}
               settings={settings}
-              sessionAlerts={sessionData?.dayAlerts || []}
+              sessionAlerts={effectiveSessionData?.dayAlerts || []}
+              realtimeSnapshot={realtime as ClientRealtimeState | null}
+              liveOverlayEnabled={liveOverlayEnabled}
               preferredSym={preferredSym}
               onConsumePreferredSym={() => setPreferredSym(null)}
               preferredTsMs={preferredExecTsMs}
@@ -1078,6 +1632,8 @@ export function App() {
               symbols={symbols}
               results={boot.results}
               mode={mode}
+              realtimeSnapshot={realtime as ClientRealtimeState | null}
+              liveOverlayEnabled={liveOverlayEnabled}
               focusedAlert={focusedAlert}
               onConsumeFocusedAlert={() => setFocusedAlert(null)}
               onSimulateAtAlert={(sym, tsMs) => {
@@ -1100,7 +1656,7 @@ export function App() {
               flagDescriptions={boot.flag_descriptions || {}}
               manifests={boot.manifests || []}
               sessions={boot.sessions || []}
-              provider={provider}
+              provider={effectiveProvider}
               providerStatus={providerStatus}
               providerProbe={providerProbe}
               neoProbe={neoProbe}
@@ -1114,7 +1670,7 @@ export function App() {
           {page === 'methodology' && <MethodologyPage />}
         </div>
 
-        <NeoFooter provider={provider} mode={mode} configHash={chash} />
+        <NeoFooter provider={effectiveProvider} mode={mode} configHash={chash} />
       </main>
 
       {paletteOpen && (

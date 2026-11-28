@@ -108,3 +108,161 @@ test('readRawStockRecords reads and decodes real synthetic stockInfo.jsonl.gz se
   assert.equal(frames.length, recs.length);
   assert.equal(frames[0]!.symbol, 'HPG');
 });
+
+test('StreamingRawNormalizer resets cumVol across VN trading-day rollover and supports direct lastVol + tradeSide', () => {
+  const norm = new StreamingRawNormalizer();
+
+  // Yesterday's closing snapshot
+  const day1 = norm.processRecord({
+    seq: 1,
+    arrival_ts: '2026-11-25T07:45:00.000Z', // 14:45 VN on 2026-11-25
+    data: {
+      symbol: 'HCM',
+      event_ts: '2026-11-25T07:45:00.000Z',
+      closePrice: 22_250,
+      totalTradingVolume: 18_500_000,
+    },
+  });
+  assert.ok(day1);
+  assert.equal(day1.normalized.cumVol, 18_500_000);
+
+  // Today's first WS trade has lower daily totalVolume than yesterday AND carries direct lastVol + tradeSide
+  const day2First = norm.processRecord({
+    seq: 2,
+    arrival_ts: '2026-11-26T02:16:00.000Z', // 09:16 VN on 2026-11-26
+    data: {
+      symbol: 'HCM',
+      event_ts: '2026-11-26T02:16:00.000Z',
+      closePrice: 22_300,
+      lastVol: 12_500,
+      tradeSide: 'B',
+      totalTradingVolume: 85_000,
+    },
+  });
+  assert.ok(day2First);
+  assert.equal(day2First.traps.includes('LATE_ARRIVAL'), false);
+  assert.equal(day2First.normalized.dVol, 12_500);
+  assert.equal(day2First.normalized.cumVol, 85_000);
+  assert.equal(day2First.normalized.tradeSide, 'B');
+
+  // Interval/trade message omitting totalVolume should still accumulate via lastVol
+  const day2Interval = norm.processRecord({
+    seq: 3,
+    arrival_ts: '2026-11-26T02:16:15.000Z',
+    data: {
+      symbol: 'HCM',
+      event_ts: '2026-11-26T02:16:15.000Z',
+      closePrice: 22_250,
+      lastVol: 5_000,
+      tradeSide: 'S',
+    },
+  });
+  assert.ok(day2Interval);
+  assert.equal(day2Interval.normalized.dVol, 5_000);
+  assert.equal(day2Interval.normalized.cumVol, 90_000);
+  assert.equal(day2Interval.normalized.tradeSide, 'S');
+
+  // Outdated prior-day tick after today should flag LATE_ARRIVAL without clobbering today's cumVol
+  const staleDay1 = norm.processRecord({
+    seq: 4,
+    arrival_ts: '2026-11-25T07:44:00.000Z',
+    data: {
+      symbol: 'HCM',
+      event_ts: '2026-11-25T07:44:00.000Z',
+      closePrice: 22_200,
+      totalTradingVolume: 18_400_000,
+    },
+  });
+  assert.ok(staleDay1);
+  assert.equal(staleDay1.traps.includes('LATE_ARRIVAL'), true);
+  assert.equal(staleDay1.normalized.cumVol, 90_000);
+});
+
+test('StreamingRawNormalizer avoids spurious DOM traps on non-book SSI channels and catches BEYOND_BAND', () => {
+  const norm = new StreamingRawNormalizer();
+  const tradeFrame = norm.processRecord({
+    seq: 1,
+    arrival_ts: '2026-11-26T02:20:00.000Z',
+    channel: 'ssi:ws:trade',
+    data: {
+      symbol: 'FPT',
+      event_ts: '2026-11-26T02:20:00.000Z',
+      refPrice: 130_000,
+      floorPrice: 120_900,
+      ceilingPrice: 139_100,
+      closePrice: 130_500,
+      lastVol: 1_200,
+      tradeSide: 'B',
+      totalTradingVolume: 120_000,
+    },
+  });
+  assert.ok(tradeFrame);
+  assert.deepEqual(tradeFrame.traps, []);
+  assert.equal(tradeFrame.stats.trapCount, 0);
+  assert.equal(tradeFrame.normalized.mid, null);
+  assert.equal(tradeFrame.normalized.spreadBps, null);
+
+  const summaryFrame = norm.processRecord({
+    seq: 2,
+    arrival_ts: '2026-11-26T02:20:05.000Z',
+    channel: 'ssi:rest:summary',
+    data: {
+      symbol: 'FPT',
+      event_ts: '2026-11-26T02:20:05.000Z',
+      closePrice: 130_500,
+      foreignRemain: 1_000_000,
+      foreignRoom: 10_000_000,
+    },
+  });
+  assert.ok(summaryFrame);
+  assert.deepEqual(summaryFrame.traps, []);
+  assert.equal(summaryFrame.stats.trapCount, 0);
+
+  // Real anomaly on non-book trade: beyond floor/ceiling band
+  const beyondBandTrade = norm.processRecord({
+    seq: 3,
+    arrival_ts: '2026-11-26T02:20:10.000Z',
+    channel: 'ssi:ws:trade',
+    data: {
+      symbol: 'FPT',
+      event_ts: '2026-11-26T02:20:10.000Z',
+      floorPrice: 120_900,
+      ceilingPrice: 139_100,
+      closePrice: 145_000,
+      lastVol: 100,
+      totalTradingVolume: 120_100,
+    },
+  });
+  assert.ok(beyondBandTrade);
+  assert.ok(beyondBandTrade.traps.includes('BEYOND_BAND'));
+
+  // Valid 3-level SSI WS quote omitting totalBidQTTY should have zero traps
+  const quoteFrame = norm.processRecord({
+    seq: 4,
+    arrival_ts: '2026-11-26T02:20:12.000Z',
+    channel: 'ssi:ws:quote',
+    data: {
+      symbol: 'FPT',
+      event_ts: '2026-11-26T02:20:12.000Z',
+      refPrice: 130_000,
+      floorPrice: 120_900,
+      ceilingPrice: 139_100,
+      bidPrice1: 130_400,
+      bidVol1: 5000,
+      bidPrice2: 130_300,
+      bidVol2: 6000,
+      bidPrice3: 130_200,
+      bidVol3: 7000,
+      askPrice1: 130_500,
+      askVol1: 4000,
+      askPrice2: 130_600,
+      askVol2: 5000,
+      askPrice3: 130_700,
+      askVol3: 6000,
+    },
+  });
+  assert.ok(quoteFrame);
+  assert.deepEqual(quoteFrame.traps, []);
+});
+
+

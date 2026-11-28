@@ -54,7 +54,6 @@ export const ForeignNetFlowPanel: React.FC<ForeignNetFlowPanelProps> = ({
 }) => {
   const [chartMode, setChartMode] = useState<'intraday' | 'history10'>('intraday');
 
-  const isSsiLive = provider === 'SSI';
   const histSeries: any[] = foreignHistory?.series || [];
   const histSummary = foreignHistory?.summary || null;
 
@@ -102,8 +101,8 @@ export const ForeignNetFlowPanel: React.FC<ForeignNetFlowPanelProps> = ({
       ? histSummary.netFlowMa10Vnd / 1e9
       : null;
 
-  const hasIntradayFlow = !isSsiLive && chartPoints.intradayPoints.some((p) => p.cumNetBillions !== null);
-  const hasHistoryFlow = !isSsiLive && chartPoints.historyPoints.some((p) => p.sessionNetBillions !== null);
+  const hasIntradayFlow = chartPoints.intradayPoints.some((p) => p.cumNetBillions !== null);
+  const hasHistoryFlow = chartPoints.historyPoints.some((p) => p.sessionNetBillions !== null);
   const effectiveMode =
     chartMode === 'intraday' && chartPoints.intradayPoints.length > 0
       ? 'intraday'
@@ -300,17 +299,18 @@ export const ForeignNetFlowPanel: React.FC<ForeignNetFlowPanelProps> = ({
             <strong
               className="mono"
               style={{
-                color: isSsiLive
-                  ? C_MUTED
-                  : flowSummary.netFlowWindow >= 0
-                    ? C_GOOD
-                    : C_BAD,
+                color:
+                  flowSummary.flowSeries.length === 0
+                    ? C_MUTED
+                    : flowSummary.netFlowWindow >= 0
+                      ? C_GOOD
+                      : C_BAD,
               }}
             >
-              {isSsiLive
-                ? 'Khóa SSI'
-                : `${flowSummary.netFlowWindow >= 0 ? '+' : ''}${fmtVnd(flowSummary.netFlowWindow)} đ`}{' '}
-              {!isSsiLive && histSummary?.netFlowMa10Vnd != null && (
+              {flowSummary.flowSeries.length > 0
+                ? `${flowSummary.netFlowWindow >= 0 ? '+' : ''}${fmtVnd(flowSummary.netFlowWindow)} đ`
+                : '—'}{' '}
+              {histSummary?.netFlowMa10Vnd != null && (
                 <span style={{ color: C_MUTED, fontWeight: 500, fontSize: 11 }}>
                   / {histSummary.netFlowMa10Vnd >= 0 ? '+' : ''}{fmtVnd(histSummary.netFlowMa10Vnd)}
                 </span>
@@ -320,12 +320,11 @@ export const ForeignNetFlowPanel: React.FC<ForeignNetFlowPanelProps> = ({
         </div>
       </div>
 
-      {isSsiLive && (
-        <div className="callout warning" style={{ marginBottom: 12 }}>
+      {flowSummary.contractAudit.flowState === 'DERIVED_ROOM' && (
+        <div className="callout info" style={{ marginBottom: 12 }}>
           <ShieldAlert size={16} style={{ flexShrink: 0 }} />
           <span>
-            <strong>Provenance Gate (SSI FastConnect v3):</strong> Biểu đồ hiển thị quỹ đạo{' '}
-            <code>% Room còn lại</code> (<code>currentRoom/totalRoom</code>) đối chiếu trung bình 10 phiên. Trường mua/bán ròng ngoại vẫn giữ trạng thái khóa <code>LOCKED_SSI</code> cho tới khi xác nhận counter semantics.
+            <strong>Nguồn {provider} (Room-Delta Fallback):</strong> Bản ghi hiện tại chỉ mang <code>currentRoom/totalRoom</code> nên dòng tiền ngoại được suy diễn trực tiếp theo biến động room (<code>−Δf_remain × Mid</code>) và đối chiếu đường MA10.
           </span>
         </div>
       )}
@@ -615,16 +614,14 @@ export const ForeignNetFlowPanel: React.FC<ForeignNetFlowPanelProps> = ({
         <span>
           Chuỗi 10 phiên:{' '}
           <strong className="mono">
-            {isSsiLive
-              ? 'Room-Only SSI'
-              : (histSummary?.consecutiveBuyStreak ?? 0) > 0
-                ? `+${histSummary.consecutiveBuyStreak} phiên mua ròng`
-                : (histSummary?.consecutiveSellStreak ?? 0) > 0
-                  ? `${histSummary.consecutiveSellStreak} phiên bán ròng`
-                  : 'Cân bằng'}
+            {(histSummary?.consecutiveBuyStreak ?? 0) > 0
+              ? `+${histSummary.consecutiveBuyStreak} phiên mua ròng`
+              : (histSummary?.consecutiveSellStreak ?? 0) > 0
+                ? `${histSummary.consecutiveSellStreak} phiên bán ròng`
+                : 'Cân bằng'}
           </strong>
         </span>
-        {!isSsiLive && (
+        {flowSummary.flowSeries.length > 0 && (
           <>
             <span aria-hidden="true">·</span>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>

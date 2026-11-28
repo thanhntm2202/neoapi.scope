@@ -20,6 +20,7 @@ from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from loguru import logger
 
@@ -109,15 +110,9 @@ class SsiMarketWS:
     def __init__(self, settings: Settings, session_dir: Path):
         self.cfg = settings
         self._capture_date = datetime.now(VN_TZ).date()
+        self._session_parent = Path(session_dir).parent
         self._stop_detail = ""
-        self.writer = RawWriter(session_dir, "LIVE", meta={
-            "provider": "SSI FastConnect API v3",
-            "source": "SSI FastConnect market-data stream",
-            "session_date": datetime.now(VN_TZ).strftime("%Y-%m-%d"),
-            "config_hash": settings.config_hash,
-            "canonical_price_unit": "VND",
-            "ssi_quote_price_conversion": "SSI quote book prices × 1000 to VND; SDK-decoded provider-shaped messages retained, not wire bytes",
-        })
+        self.writer = self._build_writer(Path(session_dir), self._capture_date.strftime("%Y-%m-%d"))
         self.status_path = settings.data_path("live_status_ssi.json")
         self._stop = threading.Event()
         self._msg_count = 0
@@ -135,6 +130,36 @@ class SsiMarketWS:
         self._status_lock = threading.Lock()
         self._callback_errors = 0
         self._subscription_audit: dict[str, Any] | None = None
+
+    def _build_writer(self, session_dir: Path, session_date: str) -> RawWriter:
+        return RawWriter(session_dir, "LIVE", meta={
+            "provider": "SSI FastConnect API v3",
+            "source": "SSI FastConnect market-data stream",
+            "session_date": session_date,
+            "config_hash": self.cfg.config_hash,
+            "canonical_price_unit": "VND",
+            "ssi_quote_price_conversion": "SSI quote book prices × 1000 to VND; SDK-decoded provider-shaped messages retained, not wire bytes",
+        })
+
+    def _rotate_session_if_needed(self) -> None:
+        now_vn = datetime.now(VN_TZ)
+        today = now_vn.date()
+        if today == self._capture_date:
+            return
+        prev_date = self._capture_date.strftime("%Y-%m-%d")
+        self.writer.close()
+        new_date = today.strftime("%Y-%m-%d")
+        new_dir = self._session_parent / f"LIVE_SSI_{now_vn.strftime('%Y-%m-%d_%H%M%S')}_{uuid4().hex[:8]}"
+        self._capture_date = today
+        with self._status_lock:
+            self._msg_count = 0
+            self._topic_counts.clear()
+            self._room_records_with_fields = 0
+            self._room_symbols_seen.clear()
+            self._state.clear()
+        self.writer = self._build_writer(new_dir, new_date)
+        logger.info("SSI stream rolled over across midnight VN: {} -> {} ({})", prev_date, new_date, new_dir.name)
+        self._write_status("connected", f"Rolled over across midnight VN: {prev_date} -> {new_date}")
 
     def _write_status(self, state: str, detail: str = "") -> None:
         with self._status_lock:
@@ -241,12 +266,28 @@ class SsiMarketWS:
             ),
             "foreignRoom": _num(_pick(room, "tr", "totalRoom", "total_room")),
             "foreignRemain": _num(_pick(room, "cr", "currentRoom", "current_room")),
-            # SSI documents these fields but not whether they are per-event or
-            # session-cumulative. Preserve their source values in RAW only until verified.
-            "foreignBuyVolume": None,
-            "foreignBuyValue": None,
-            "foreignSellVolume": None,
-            "foreignSellValue": None,
+            # SSI FastConnect v3 acts as full primary/replacement data source: extract all foreign flow fields
+            # from room/trade payloads cleanly (normalize.py applies monotonic delta + room-delta fallback).
+            "foreignBuyVolume": _num(
+                _pick(room, "fbq", "foreignBuyVol", "foreignBuyVolume", "fBuyVol")
+                or _pick(trade, "fbq", "foreignBuyVol", "foreignBuyVolume", "fBuyVol")
+            ),
+            "foreignBuyValue": _num(
+                _pick(room, "fbv", "foreignBuyValue", "fBuyVal")
+                or _pick(trade, "fbv", "foreignBuyValue", "fBuyVal")
+            ),
+            "foreignSellVolume": _num(
+                _pick(room, "fsq", "foreignSellVol", "foreignSellVolume", "fSellVol")
+                or _pick(trade, "fsq", "foreignSellVol", "foreignSellVolume", "fSellVol")
+            ),
+            "foreignSellValue": _num(
+                _pick(room, "fsv", "foreignSellValue", "fSellVal")
+                or _pick(trade, "fsv", "foreignSellValue", "fSellVal")
+            ),
+            "foreignNetValue": _num(
+                _pick(room, "fnv", "foreignNetValue", "fNetVal")
+                or _pick(trade, "fnv", "foreignNetValue", "fNetVal")
+            ),
         }
         for side, levels in (("bid", bid), ("ask", ask)):
             for i in range(1, 4):
@@ -308,6 +349,9 @@ class SsiMarketWS:
             logger.error("SSI callback failed; capture stopping ({})", type(exc).__name__)
 
     def _persist_message(self, topic: str, data: dict[str, Any]) -> None:
+        self._rotate_session_if_needed()
+        if topic == "_rotate":
+            return
         self.writer.write(topic, data)
         with self._status_lock:
             self._topic_counts[topic] = self._topic_counts.get(topic, 0) + 1
@@ -454,9 +498,10 @@ class SsiMarketWS:
                     while not self._stop.is_set():
                         ws.wait(timeout_ms=5000)
                         if datetime.now(VN_TZ).date() != self._capture_date:
-                            self._stop_detail = "Capture stopped at Vietnam calendar-day boundary; restart for the next date."
-                            self._stop.set()
-                            break
+                            try:
+                                self._ingest_queue.put_nowait(("_rotate", {}))
+                            except queue.Full:
+                                pass
                         if self._connection_failure or self._processing_failure:
                             raise ConnectionError(
                                 "SSI stream stopped because capture could not remain complete: "

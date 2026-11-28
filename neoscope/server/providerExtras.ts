@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { NeoScopeSettings } from './config.ts';
-import { TokenBucketLimiter } from './ssiFastConnect.ts';
+import { authenticateSsiToken, TokenBucketLimiter } from './ssiFastConnect.ts';
 
 export interface NeoConnectionTestResult {
   ok: boolean;
@@ -289,21 +289,13 @@ export async function fetchSsiRestContext(
 
   const baseUrl = String(ssiCfg.api_url || 'https://api.ssi.com.vn').replace(/\/+$/, '');
   const restCfg = (ssiCfg.rest || {}) as Record<string, any>;
-  const authPath = String(restCfg.auth_path || 'api/v3/Market/AccessToken').replace(/^\/+/, '');
-  const secPath = String(restCfg.securities_path || 'api/v3/Market/Securities').replace(/^\/+/, '');
-  const ohlcPath = String(restCfg.ohlc_path || 'api/v3/Market/DailyOHLCHistory').replace(/^\/+/, '');
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Number(ssiCfg.timeout_ms || 12000));
 
   try {
-    const authRes = await fetchImpl(`${baseUrl}/${authPath}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ apiKey, apiSecret }),
-      signal: controller.signal,
-    });
-    if (!authRes.ok) {
+    const authOutcome = await authenticateSsiToken(settings, fetchImpl, controller.signal);
+    if (!authOutcome.ok || !authOutcome.accessToken) {
       return {
         ok: false,
         source: 'SAFE_FALLBACK',
@@ -319,43 +311,35 @@ export async function fetchSsiRestContext(
           catalogCount: null,
         },
         ohlcRows: [],
-        message: `SSI AccessToken trả HTTP ${authRes.status}. Kiểm tra khóa SSI hoặc quyền Market Data.`,
+        message: authOutcome.message,
       };
     }
 
-    const authJson = (await authRes.json()) as Record<string, any>;
-    const token = authJson?.data?.accessToken || authJson?.accessToken || authJson?.data?.access_token;
-    if (!token) {
-      return {
-        ok: false,
-        source: 'SAFE_FALLBACK',
-        symbol,
-        market,
-        checkedAtVn,
-        latencyMs: Date.now() - t0,
-        rateLimitRps,
-        watchlistCheck: {
-          symbolKnownInWatchlist: group !== 'external',
-          group,
-          ssiListedMatched: null,
-          catalogCount: null,
-        },
-        ohlcRows: [],
-        message: 'Phản hồi SSI AccessToken không có trường accessToken.',
-      };
-    }
+    const token = authOutcome.accessToken;
+    const effBaseUrl = (authOutcome.baseUrl || baseUrl).replace(/\/+$/, '');
+    const isV2 = authOutcome.apiVersion === 'v2';
+    const secPath = isV2
+      ? 'api/v2/Market/Securities'
+      : String(restCfg.securities_path || 'api/v3/data/securitiesByBoard').replace(/^\/+/, '');
+    const ohlcPath = isV2
+      ? 'api/v2/Market/DailyOhlc'
+      : String(restCfg.ohlc_path || 'api/v3/data/ohlc').replace(/^\/+/, '');
 
     const headers = { Authorization: `Bearer ${String(token)}`, Accept: 'application/json' };
     let ssiListedMatched: boolean | null = null;
     let catalogCount: number | null = null;
     if (sharedRestLimiter.tryConsume(1)) {
-      const secUrl = `${baseUrl}/${secPath}?pageIndex=1&pageSize=1000&market=${encodeURIComponent(market)}`;
+      const secUrl = isV2
+        ? `${effBaseUrl}/${secPath}?pageIndex=1&pageSize=1000&market=${encodeURIComponent(market)}`
+        : `${effBaseUrl}/${secPath}?board=${encodeURIComponent(market)}`;
       const secRes = await fetchImpl(secUrl, { headers, signal: controller.signal });
       if (secRes.ok) {
-        const secJson = (await secRes.json()) as Record<string, any>;
-        const items = Array.isArray(secJson?.data)
-          ? secJson.data
-          : secJson?.data?.items || secJson?.data?.rows || [];
+        const secJson = (await secRes.json()) as any;
+        const items = Array.isArray(secJson)
+          ? secJson
+          : Array.isArray(secJson?.data)
+            ? secJson.data
+            : secJson?.data?.items || secJson?.data?.rows || [];
         if (Array.isArray(items)) {
           catalogCount = items.length;
           ssiListedMatched = items.some(
@@ -367,28 +351,42 @@ export async function fetchSsiRestContext(
 
     const ohlcRows: SsiRestContextResult['ohlcRows'] = [];
     if (sharedRestLimiter.tryConsume(1)) {
-      const q = new URLSearchParams({
-        symbol,
-        market,
-        fromDate: formatDdMmYyyy(fromDate),
-        toDate: formatDdMmYyyy(toDate),
-        pageIndex: '1',
-        pageSize: '30',
-        ascending: 'true',
-      });
-      const ohlcRes = await fetchImpl(`${baseUrl}/${ohlcPath}?${q.toString()}`, {
+      const fromSlash = fromDate.replace(/-/g, '/');
+      const toSlash = toDate.replace(/-/g, '/');
+      const q = isV2
+        ? new URLSearchParams({
+            symbol,
+            market,
+            fromDate: formatDdMmYyyy(fromDate),
+            toDate: formatDdMmYyyy(toDate),
+            pageIndex: '1',
+            pageSize: '30',
+            ascending: 'true',
+          })
+        : new URLSearchParams({
+            symbol,
+            from: `${fromSlash} 00:00:00`,
+            to: `${toSlash} 23:59:59`,
+            timeFrame: '1d',
+            pageIndex: '1',
+            pageSize: '30',
+          });
+      const ohlcRes = await fetchImpl(`${effBaseUrl}/${ohlcPath}?${q.toString()}`, {
         headers,
         signal: controller.signal,
       });
       if (ohlcRes.ok) {
-        const ohlcJson = (await ohlcRes.json()) as Record<string, any>;
-        const items = Array.isArray(ohlcJson?.data)
-          ? ohlcJson.data
-          : ohlcJson?.data?.items || ohlcJson?.data?.rows || [];
+        const ohlcJson = (await ohlcRes.json()) as any;
+        const items = Array.isArray(ohlcJson)
+          ? ohlcJson
+          : Array.isArray(ohlcJson?.data)
+            ? ohlcJson.data
+            : ohlcJson?.data?.items || ohlcJson?.data?.rows || [];
         if (Array.isArray(items)) {
-          for (const it of items.slice(-10)) {
+          const slice = isV2 ? items.slice(-10) : [...items].slice(0, 10).reverse();
+          for (const it of slice) {
             ohlcRows.push({
-              tradingDate: String(it.TradingDate || it.trading_date || it.Date || ''),
+              tradingDate: String(it.TradingDate || it.tradingDate || it.trading_date || it.Date || ''),
               open: Number.isFinite(Number(it.Open ?? it.open)) ? Number(it.Open ?? it.open) : null,
               high: Number.isFinite(Number(it.High ?? it.high)) ? Number(it.High ?? it.high) : null,
               low: Number.isFinite(Number(it.Low ?? it.low)) ? Number(it.Low ?? it.low) : null,
@@ -416,7 +414,7 @@ export async function fetchSsiRestContext(
         catalogCount,
       },
       ohlcRows,
-      message: `Đã lấy ngữ cảnh REST SSI FastConnect v3 cho ${symbol} (${market}) trong ${latencyMs} ms — ${ohlcRows.length} phiên OHLC gần nhất.`,
+      message: `Đã lấy ngữ cảnh REST SSI FastConnect ${authOutcome.apiVersion} cho ${symbol} (${market}) trong ${latencyMs} ms — ${ohlcRows.length} phiên OHLC gần nhất.`,
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

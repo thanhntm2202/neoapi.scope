@@ -2,12 +2,17 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Download, Layers } from 'lucide-react';
 import { PlotlyChart } from './PlotlyChart';
 import { C_BAD, C_GOOD, C_MUTED, C_TEXT, downloadCsv, fmtNum } from '../lib/format';
+import { buildPriceTierLiquidityHeatmap } from '../../server/priceTierHeatmapMath';
+import type { RealtimeTickRow } from '../../server/realtimeEngine';
+import type { SnapRow } from '../server/types';
 
 interface PriceTierHeatmapPanelProps {
   dataset: string;
   session: string;
   symbols: string[];
   preferredSymbol?: string;
+  liveTicksBySymbol?: Record<string, RealtimeTickRow[]>;
+  liveOverlayEnabled?: boolean;
 }
 
 type TierMetricMode = 'total' | 'net' | 'trade';
@@ -17,11 +22,13 @@ export const PriceTierHeatmapPanel: React.FC<PriceTierHeatmapPanelProps> = ({
   session,
   symbols,
   preferredSymbol,
+  liveTicksBySymbol,
+  liveOverlayEnabled = false,
 }) => {
   const [sym, setSym] = useState<string>(preferredSymbol || symbols[0] || '');
   const [bins, setBins] = useState<number>(16);
   const [metric, setMetric] = useState<TierMetricMode>('total');
-  const [data, setData] = useState<any>(null);
+  const [diskData, setDiskData] = useState<any>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [err, setErr] = useState<string>('');
 
@@ -37,9 +44,83 @@ export const PriceTierHeatmapPanel: React.FC<PriceTierHeatmapPanelProps> = ({
     }
   }, [symbols, sym]);
 
+  const liveResult = useMemo(() => {
+    if (!liveOverlayEnabled || !sym || !liveTicksBySymbol) return null;
+    const rawTicks = liveTicksBySymbol[sym] || [];
+    if (!rawTicks.length) return null;
+    const snaps: SnapRow[] = [];
+    for (const t of rawTicks) {
+      const hasBook =
+        (t.bid1 !== null && t.bid1 > 0 && t.bidvol1 !== null && t.bidvol1 > 0) ||
+        (t.ask1 !== null && t.ask1 > 0 && t.askvol1 !== null && t.askvol1 > 0);
+      const hasTrade =
+        t.last_price !== null && t.last_price > 0 && t.d_vol !== null && t.d_vol > 0;
+      if (!hasBook && !hasTrade) continue;
+      snaps.push({
+        ts: t.ts,
+        ts_ms: t.ts_ms,
+        seq: t.seq,
+        symbol: t.symbol,
+        session_date: session || t.ts.slice(0, 10),
+        session: t.session || 'LIVE',
+        group: 'large',
+        bucket: 0,
+        mid: t.mid,
+        spread_bps: t.spread_bps,
+        depth_bid_vnd: t.depth_bid_vnd,
+        depth_ask_vnd: t.depth_ask_vnd,
+        obi: t.obi,
+        microprice: t.microprice,
+        hhi_bid: null,
+        hhi_ask: null,
+        d_vol: t.d_vol,
+        d_val: t.d_val,
+        d_f_net_val: t.d_f_net_val,
+        bid1: t.bid1,
+        bid2: t.bid2,
+        bid3: t.bid3,
+        ask1: t.ask1,
+        ask2: t.ask2,
+        ask3: t.ask3,
+        bidvol1: t.bidvol1,
+        bidvol2: t.bidvol2,
+        bidvol3: t.bidvol3,
+        askvol1: t.askvol1,
+        askvol2: t.askvol2,
+        askvol3: t.askvol3,
+        last_price: t.last_price,
+        cum_vol: t.cum_vol,
+        cum_val: null,
+        f_remain: t.f_remain,
+        f_room: t.f_room,
+        flags: null,
+        n_flags: 0,
+        ref: t.ref,
+        ceiling: null,
+        floor: null,
+      });
+    }
+    if (!snaps.length) return null;
+    const computed = buildPriceTierLiquidityHeatmap({
+      symbol: sym,
+      session: session || 'LIVE',
+      snaps,
+      bins,
+    });
+    const hasQuantities =
+      computed.snapCount > 0 &&
+      computed.tiers.some((tier) => tier.avgTotalQty > 0 || tier.tradeQty > 0);
+    return hasQuantities ? computed : null;
+  }, [liveOverlayEnabled, sym, liveTicksBySymbol, session, bins]);
+
   useEffect(() => {
     if (!session || !sym) {
-      setData(null);
+      setDiskData(null);
+      return;
+    }
+    if (liveResult) {
+      setLoading(false);
+      setErr('');
       return;
     }
     let cancelled = false;
@@ -58,7 +139,7 @@ export const PriceTierHeatmapPanel: React.FC<PriceTierHeatmapPanelProps> = ({
         return d;
       })
       .then((d) => {
-        if (!cancelled) setData(d);
+        if (!cancelled) setDiskData(d);
       })
       .catch((e) => {
         if (!cancelled) setErr(e?.message || 'Lỗi tải dữ liệu');
@@ -69,19 +150,27 @@ export const PriceTierHeatmapPanel: React.FC<PriceTierHeatmapPanelProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [dataset, session, sym, bins]);
+  }, [dataset, session, sym, bins, liveResult]);
+
+  const data = liveResult || diskData;
+  const hasBookData = Boolean(data?.tiers?.some((t: any) => t.avgTotalQty > 0));
+  const hasTradeData = Boolean(data?.tiers?.some((t: any) => t.tradeQty > 0));
+  const effectiveMetric: TierMetricMode = !hasBookData && hasTradeData ? 'trade' : metric;
+  const displaySession = liveResult
+    ? (liveTicksBySymbol?.[sym]?.[liveTicksBySymbol[sym].length - 1]?.ts.slice(0, 10) || session)
+    : session;
 
   const heatmapPlot = useMemo(() => {
     if (!data || !data.xSlots?.length || !data.yTierLabels?.length) return [];
     const zMatrix =
-      metric === 'total'
+      effectiveMetric === 'total'
         ? data.zTotalQty
-        : metric === 'net'
+        : effectiveMetric === 'net'
           ? data.zNetBidAskQty
           : data.zTradeQty;
 
     const colorscale =
-      metric === 'total'
+      effectiveMetric === 'total'
         ? [
             [0, '#161b26'],
             [0.25, '#1e3a8a'],
@@ -89,7 +178,7 @@ export const PriceTierHeatmapPanel: React.FC<PriceTierHeatmapPanelProps> = ({
             [0.8, '#26a69a'],
             [1, '#fbbf24'],
           ]
-        : metric === 'net'
+        : effectiveMetric === 'net'
           ? [
               [0, '#ef5350'],
               [0.35, '#991b1b'],
@@ -106,7 +195,7 @@ export const PriceTierHeatmapPanel: React.FC<PriceTierHeatmapPanelProps> = ({
 
     let zmin: number | undefined = undefined;
     let zmax: number | undefined = undefined;
-    if (metric === 'net') {
+    if (effectiveMetric === 'net') {
       let maxAbs = 0;
       for (const row of zMatrix as (number | null)[][]) {
         for (const v of row) {
@@ -120,9 +209,9 @@ export const PriceTierHeatmapPanel: React.FC<PriceTierHeatmapPanelProps> = ({
     }
 
     const metricLabel =
-      metric === 'total'
+      effectiveMetric === 'total'
         ? 'Tổng KL chờ (Bid+Ask)'
-        : metric === 'net'
+        : effectiveMetric === 'net'
           ? 'Chênh lệch ròng (Bid−Ask)'
           : 'KL khớp (CP)';
 
@@ -146,11 +235,24 @@ export const PriceTierHeatmapPanel: React.FC<PriceTierHeatmapPanelProps> = ({
         },
       },
     ];
-  }, [data, metric]);
+  }, [data, effectiveMetric]);
 
   const profilePlot = useMemo(() => {
     const tiers: any[] = data?.tiers || [];
     if (!tiers.length) return [];
+    if (!hasBookData && hasTradeData) {
+      return [
+        {
+          type: 'bar',
+          orientation: 'h',
+          name: 'Khối lượng khớp (CP)',
+          y: tiers.map((t) => t.label),
+          x: tiers.map((t) => Math.round(t.tradeQty)),
+          marker: { color: '#29b6f6', opacity: 0.85 },
+          hovertemplate: '%{y}<br>KL khớp: %{x:,.0f} CP<extra></extra>',
+        },
+      ];
+    }
     return [
       {
         type: 'bar',
@@ -172,7 +274,7 @@ export const PriceTierHeatmapPanel: React.FC<PriceTierHeatmapPanelProps> = ({
         customdata: tiers.map((t) => Math.round(t.avgAskQty)),
       },
     ];
-  }, [data]);
+  }, [data, hasBookData, hasTradeData]);
 
   const heatmapShapes = useMemo(() => {
     if (!data?.supportZone && !data?.resistanceZone) return [];
@@ -209,7 +311,13 @@ export const PriceTierHeatmapPanel: React.FC<PriceTierHeatmapPanelProps> = ({
       <div className="probe-header-row" style={{ marginBottom: 10 }}>
         <div>
           <div className="narrative-head" style={{ marginBottom: 4 }}>
-            <span className="narrative-badge">Vi cấu trúc 3 mức Bid/Ask</span>
+            <span className="narrative-badge">
+              {liveResult
+                ? hasBookData
+                  ? 'Live WS · Sổ lệnh & Khớp'
+                  : 'Live · Phân bổ KL khớp theo giá'
+                : 'Vi cấu trúc 3 mức Bid/Ask'}
+            </span>
             <h3 className="sec-title" style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 7 }}>
               <Layers size={15} color="#29b6f6" />
               Heatmap thanh khoản · Mật độ khối lượng theo khoảng giá (Price Tiers)
@@ -260,24 +368,26 @@ export const PriceTierHeatmapPanel: React.FC<PriceTierHeatmapPanelProps> = ({
             <div className="tv-seg-group" role="group" aria-label="Chế độ mật độ khoảng giá">
               <button
                 type="button"
-                className={`tv-seg-btn ${metric === 'total' ? 'active' : ''}`}
-                aria-pressed={metric === 'total'}
+                className={`tv-seg-btn ${effectiveMetric === 'total' ? 'active' : ''}`}
+                aria-pressed={effectiveMetric === 'total'}
+                disabled={!hasBookData && hasTradeData}
                 onClick={() => setMetric('total')}
               >
                 Tổng sổ (Bid+Ask)
               </button>
               <button
                 type="button"
-                className={`tv-seg-btn ${metric === 'net' ? 'active' : ''}`}
-                aria-pressed={metric === 'net'}
+                className={`tv-seg-btn ${effectiveMetric === 'net' ? 'active' : ''}`}
+                aria-pressed={effectiveMetric === 'net'}
+                disabled={!hasBookData && hasTradeData}
                 onClick={() => setMetric('net')}
               >
                 Hỗ trợ / Kháng cự (Bid−Ask)
               </button>
               <button
                 type="button"
-                className={`tv-seg-btn ${metric === 'trade' ? 'active' : ''}`}
-                aria-pressed={metric === 'trade'}
+                className={`tv-seg-btn ${effectiveMetric === 'trade' ? 'active' : ''}`}
+                aria-pressed={effectiveMetric === 'trade'}
                 onClick={() => setMetric('trade')}
               >
                 KL khớp
@@ -375,11 +485,15 @@ export const PriceTierHeatmapPanel: React.FC<PriceTierHeatmapPanelProps> = ({
             <PlotlyChart
               data={profilePlot}
               height={Math.max(360, bins * 22 + 96)}
-              title={`Hồ sơ Bid (Hỗ trợ) vs Ask (Kháng cự) · ${sym}`}
+              title={
+                !hasBookData && hasTradeData
+                  ? `Hồ sơ KL khớp theo khoảng giá · ${sym}`
+                  : `Hồ sơ Bid (Hỗ trợ) vs Ask (Kháng cự) · ${sym}`
+              }
               layout={{
                 barmode: 'relative',
                 xaxis: {
-                  title: '← Ask TB (CP) | Bid TB (CP) →',
+                  title: !hasBookData && hasTradeData ? 'KL khớp (CP)' : '← Ask TB (CP) | Bid TB (CP) →',
                   zeroline: true,
                   zerolinecolor: C_TEXT,
                 },
@@ -387,7 +501,7 @@ export const PriceTierHeatmapPanel: React.FC<PriceTierHeatmapPanelProps> = ({
                 legend: { orientation: 'h', yanchor: 'bottom', y: 1.02, x: 0 },
                 margin: { l: 102, r: 16, t: 62, b: 48 },
               }}
-              alt={`Biểu đồ hồ sơ khối lượng chờ mua và chờ bán theo từng khoảng giá của ${sym}.`}
+              alt={`Biểu đồ hồ sơ khối lượng theo từng khoảng giá của ${sym}.`}
             />
           </div>
 
@@ -402,7 +516,9 @@ export const PriceTierHeatmapPanel: React.FC<PriceTierHeatmapPanelProps> = ({
             }}
           >
             <div className="small-caption" style={{ margin: 0 }}>
-              Đường chấm xanh = vùng hỗ trợ Bid lớn nhất · Đường chấm đỏ = vùng kháng cự Ask lớn nhất · Tính từ {data.snapCount.toLocaleString('en-US')} snapshot phiên {session}.
+              {!hasBookData && hasTradeData
+                ? `Nguồn live chưa có sổ lệnh L1–L3 nên đang hiển thị phân bổ khối lượng khớp thực tế · Tính từ ${data.snapCount.toLocaleString('en-US')} snapshot phiên ${displaySession}.`
+                : `Đường chấm xanh = vùng hỗ trợ Bid lớn nhất · Đường chấm đỏ = vùng kháng cự Ask lớn nhất · Tính từ ${data.snapCount.toLocaleString('en-US')} snapshot phiên ${displaySession}.`}
             </div>
             <button
               type="button"

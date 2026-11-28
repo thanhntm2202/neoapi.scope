@@ -51,10 +51,12 @@ export function toVnIsoLocal(iso: string): string {
     minute: '2-digit',
     second: '2-digit',
     hour12: false,
+    hourCycle: 'h23',
   }).formatToParts(d);
   const map: Record<string, string> = {};
   for (const p of parts) map[p.type] = p.value;
-  return `${map.year}-${map.month}-${map.day}T${map.hour}:${map.minute}:${map.second}`;
+  const hh = map.hour === '24' ? '00' : map.hour;
+  return `${map.year}-${map.month}-${map.day}T${hh}:${map.minute}:${map.second}`;
 }
 
 export function fmtVnHm(iso: string): string {
@@ -65,6 +67,7 @@ export function fmtVnHm(iso: string): string {
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
+    hourCycle: 'h23',
   }).format(d);
 }
 
@@ -77,6 +80,7 @@ export function fmtVnHms(iso: string): string {
     minute: '2-digit',
     second: '2-digit',
     hour12: false,
+    hourCycle: 'h23',
   }).format(d);
 }
 

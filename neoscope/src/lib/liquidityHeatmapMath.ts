@@ -6,6 +6,7 @@ export interface LiquidityHeatmapBarInput {
   bar_ts_ms?: number;
   group?: string;
   d_val?: number | null;
+  d_val_signed?: number | null;
   d_vol?: number | null;
   ret_bps?: number | null;
   spread_bps?: number | null;
@@ -191,11 +192,11 @@ export function buildLiquidityHeatmap2D(params: {
     acc.barCount += 1;
 
     let valVnd = 0;
-    if (b.d_val !== null && b.d_val !== undefined && Number.isFinite(Number(b.d_val))) {
-      valVnd = Math.max(0, Number(b.d_val));
-    } else if (b.d_vol !== null && b.d_vol !== undefined && Number.isFinite(Number(b.d_vol))) {
+    if (b.d_val !== null && b.d_val !== undefined && Number(b.d_val) > 0) {
+      valVnd = Number(b.d_val);
+    } else if (b.d_vol !== null && b.d_vol !== undefined && Number(b.d_vol) > 0) {
       const m = midMap.get(b.symbol) ?? 0;
-      if (m > 0) valVnd = Math.max(0, Number(b.d_vol)) * m;
+      if (m > 0) valVnd = Number(b.d_vol) * m;
     }
     acc.totalValVnd += valVnd;
 
@@ -211,7 +212,14 @@ export function buildLiquidityHeatmap2D(params: {
           ? Number(b.obi_last)
           : null;
 
-    if (valVnd > 0) {
+    if (
+      b.d_val_signed !== null &&
+      b.d_val_signed !== undefined &&
+      Number.isFinite(Number(b.d_val_signed)) &&
+      Math.abs(Number(b.d_val_signed)) > 1e-6
+    ) {
+      acc.signedFlowVnd += Number(b.d_val_signed);
+    } else if (valVnd > 0) {
       let sign = 0;
       if (ret !== null && Math.abs(ret) > 1e-6) sign = ret > 0 ? 1 : -1;
       else if (obiBar !== null) sign = Math.max(-1, Math.min(1, obiBar));

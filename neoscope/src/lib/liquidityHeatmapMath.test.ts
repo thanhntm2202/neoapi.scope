@@ -71,3 +71,29 @@ test('buildLiquidityHeatmap2D builds 2D symbol x 15m matrix sorted by average Va
   assert.equal(mat.yRows[1].cells[0], null);
   assert.equal(mat.yRows[1].cells[1]!.valuePerMinB, 0.4);
 });
+
+test('buildLiquidityHeatmap2D falls back to d_vol * mid when d_val is 0 and honors d_val_signed', () => {
+  const mat = buildLiquidityHeatmap2D({
+    symbols: ['HCM'],
+    barsLhs: [
+      {
+        symbol: 'HCM',
+        group: 'thin',
+        bar_ts: '2026-11-26T02:15:00.000Z',
+        d_val: 0,
+        d_vol: 100_000,
+        d_val_signed: -1_500_000_000,
+        ret_bps: 10, // positive return should not override explicit negative signed trade flow
+        spread_bps: 12,
+      },
+    ],
+    watchlist: [{ symbol: 'HCM', group: 'thin', midLast: 22_000 }],
+    colorMode: 'directional',
+  });
+
+  const cell = mat.yRows[0].cells[0]!;
+  assert.ok(Math.abs(cell.valuePerMinB - 2.2) < 1e-9);
+  assert.ok(Math.abs(cell.signedFlowPerMinB - -1.5) < 1e-9);
+  assert.equal(cell.hueDeg, 4); // crimson outflow due to negative d_val_signed
+});
+

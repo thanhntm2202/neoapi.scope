@@ -134,8 +134,11 @@ export function runTwapSequentialReplay(params: {
       const prices = side === -1 ? [arrSnap.bid1, arrSnap.bid2, arrSnap.bid3] : [arrSnap.ask1, arrSnap.ask2, arrSnap.ask3];
       const vols = side === -1 ? [arrSnap.bidvol1, arrSnap.bidvol2, arrSnap.bidvol3] : [arrSnap.askvol1, arrSnap.askvol2, arrSnap.askvol3];
       const lad = ladderWalk(side, qty, prices, vols, midArrival);
-      const tc = tradingCostsBps(qty * midArrival, side, feeRate, sellTaxRate);
-      const feeTaxBps = tc.fee_bps + tc.tax_bps;
+      const arrivalNotional = qty * midArrival;
+      const feeTaxBps =
+        sim.ok && isFiniteNum(sim.fee_vnd) && isFiniteNum(sim.tax_vnd) && arrivalNotional > 0
+          ? ((sim.fee_vnd + sim.tax_vnd) / arrivalNotional) * BPS
+          : 0;
       const seqIs = sim.ok && isFiniteNum(sim.realized_is_bps) ? sim.realized_is_bps : null;
       const seqTotal = seqIs !== null ? seqIs + feeTaxBps : null;
       const idealIs = ideal?.estIsBps ?? null;
@@ -236,7 +239,7 @@ export function runTwapSequentialReplay(params: {
         if (remSlice <= 0) break;
         const p = rawPrices[lvl];
         const v = availVols[lvl];
-        if (!isFiniteNum(p) || !isFiniteNum(v) || v <= 0) continue;
+        if (!isFiniteNum(p) || p <= 0 || !isFiniteNum(v) || v <= 0) continue;
         const take = Math.min(remSlice, v);
         sliceNotional += take * p;
         sliceFilledVis += take;
@@ -298,8 +301,12 @@ export function runTwapSequentialReplay(params: {
 
     const sequentialVwap = markNotional / qty;
     const sequentialIsBps = ((side * (sequentialVwap - midArrival)) / midArrival) * BPS;
+    const arrivalNotional = qty * midArrival;
     const tc = tradingCostsBps(totalExecNotional, side, feeRate, sellTaxRate);
-    const feeTaxBps = totalExecNotional > 0 ? tc.fee_bps + tc.tax_bps : 0;
+    const feeTaxBps =
+      totalExecNotional > 0 && arrivalNotional > 0
+        ? ((tc.fee_vnd + tc.tax_vnd) / arrivalNotional) * BPS
+        : 0;
     const sequentialTotalBps = sequentialIsBps + feeTaxBps;
     const idealIs = ideal?.estIsBps ?? null;
     const replenishmentGapBps = idealIs !== null ? sequentialIsBps - idealIs : null;
@@ -325,9 +332,11 @@ export function runTwapSequentialReplay(params: {
     });
   }
 
+  const hasFilledRow = rows.some((r) => r.filledFrac > 0);
   let bestSequentialSlices = rows[0]?.slices ?? 1;
   let bestSeqCost = Infinity;
   for (const r of rows) {
+    if (hasFilledRow && r.filledFrac <= 0) continue;
     if (r.sequentialTotalBps !== null && r.sequentialTotalBps < bestSeqCost) {
       bestSeqCost = r.sequentialTotalBps;
       bestSequentialSlices = r.slices;
@@ -351,6 +360,7 @@ export function runTwapSequentialReplay(params: {
     minute: '2-digit',
     second: '2-digit',
     hour12: false,
+    hourCycle: 'h23',
   }).format(new Date(arrSnap.ts_ms));
 
   const summaryVerdict =

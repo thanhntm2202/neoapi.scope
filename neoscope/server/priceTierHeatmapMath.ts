@@ -49,10 +49,12 @@ function getVnSlot15m(iso: string): string | null {
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
+    hourCycle: 'h23',
   }).formatToParts(d);
   const map: Record<string, string> = {};
   for (const p of parts) map[p.type] = p.value;
-  const hh = Number(map.hour);
+  const hhRaw = Number(map.hour);
+  const hh = hhRaw === 24 ? 0 : hhRaw;
   const mm = Number(map.minute);
   if (!Number.isFinite(hh) || !Number.isFinite(mm)) return null;
   const floored = Math.floor(mm / 15) * 15;

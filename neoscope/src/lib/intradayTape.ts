@@ -95,6 +95,8 @@ export function buildIntradayTapeViewModel(params: {
   const priceXs: (string | null)[] = [];
   const priceMids: (number | null)[] = [];
 
+  const hasValidMid = rows.some((r) => r.mid != null && Number.isFinite(r.mid));
+
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
     if (i > 0) {
@@ -121,15 +123,16 @@ export function buildIntradayTapeViewModel(params: {
       }
     }
 
+    const px = hasValidMid ? (r.mid ?? null) : (r.last_price ?? null);
     priceXs.push(toVnIsoLocal(r.ts));
-    priceMids.push(r.mid ?? null);
+    priceMids.push(px);
     segments[segments.length - 1].push(r);
 
-    if (r.mid != null && Number.isFinite(r.mid)) {
-      if (openMid === null) openMid = r.mid;
-      closeMid = r.mid;
-      if (highMid === null || r.mid > highMid) highMid = r.mid;
-      if (lowMid === null || r.mid < lowMid) lowMid = r.mid;
+    if (px != null && Number.isFinite(px)) {
+      if (openMid === null) openMid = px;
+      closeMid = px;
+      if (highMid === null || px > highMid) highMid = px;
+      if (lowMid === null || px < lowMid) lowMid = px;
     }
     if (refPrice === null && r.ref != null && Number.isFinite(r.ref) && r.ref > 0) {
       refPrice = r.ref;
@@ -158,7 +161,7 @@ export function buildIntradayTapeViewModel(params: {
   const depthYAxis = showSpreadPane ? 'y3' : 'y2';
   const traces: any[] = [];
 
-  // Reference (or opening mid) baseline across visible window
+  // Reference (or opening mid/last) baseline across visible window
   const baselineVal = refPrice ?? openMid;
   const baselineLabel = refPrice !== null ? 'Tham chiếu' : 'Mở phiên';
   if (showRefLine && baselineVal !== null && priceXs.length >= 2) {
@@ -175,16 +178,16 @@ export function buildIntradayTapeViewModel(params: {
     });
   }
 
-  // Primary Mid Price Line
+  // Primary Price Line (Mid when L1-L3 book available, else REST match/OHLC price)
   traces.push({
     x: priceXs,
     y: priceMids,
-    name: 'Giá Mid',
+    name: hasValidMid ? 'Giá Mid' : 'Giá khớp / OHLC (REST)',
     type: 'scatter',
     mode: 'lines',
     connectgaps: false,
     line: { color: '#38bdf8', width: 2.1 },
-    hovertemplate: 'Mid: %{y:,.0f} đ<extra></extra>',
+    hovertemplate: `${hasValidMid ? 'Mid' : 'Giá'}: %{y:,.0f} đ<extra></extra>`,
     xaxis: 'x',
     yaxis: 'y',
   });

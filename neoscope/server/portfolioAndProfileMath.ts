@@ -134,7 +134,7 @@ export function computePortfolioStress(params: {
       : hsBps;
 
     // Stressed scenario: spread x 2.0, visible depth x 0.5
-    const stressPrices = prices.map((p) => (p !== null && Number.isFinite(p) ? mid + 2.0 * (p - mid) : null));
+    const stressPrices = prices.map((p) => (p !== null && Number.isFinite(p) ? Math.max(100, mid + 2.0 * (p - mid)) : null));
     const stressVols = vols.map((v) => (v !== null && Number.isFinite(v) ? Math.max(Math.floor(v * 0.5), 0) : null));
     const ladStress = ladderWalk(side, qty, stressPrices, stressVols, mid);
     const wVisStress = ladStress.ok ? ladStress.filled_vis / qty : 0;
@@ -990,24 +990,30 @@ export function evaluateAlertThresholdLab(
   truthEvents: TruthEventInput[],
   rawParams: Partial<AlertLabParams> = {},
 ): AlertLabResult {
+  const safeFinite = (val: unknown, fallback: number) => {
+    const n = Number(val);
+    return Number.isFinite(n) ? n : fallback;
+  };
   const params: Required<AlertLabParams> = {
-    zThreshold: Math.min(5, Math.max(1.5, Number(rawParams.zThreshold ?? 3.0))),
-    pctThreshold: Math.min(0.999, Math.max(0.9, Number(rawParams.pctThreshold ?? 0.99))),
-    persistenceN: Math.min(10, Math.max(1, Math.round(Number(rawParams.persistenceN ?? 3)))),
-    cooldownS: Math.min(300, Math.max(10, Math.round(Number(rawParams.cooldownS ?? 60)))),
-    foreignTailMult: Number(rawParams.foreignTailMult ?? 2.0),
-    warmupSessions: Math.max(1, Math.round(Number(rawParams.warmupSessions ?? 1))),
-    toleranceS: Number(rawParams.toleranceS ?? 30),
+    zThreshold: Math.min(5, Math.max(1.5, safeFinite(rawParams.zThreshold, 3.0))),
+    pctThreshold: Math.min(0.999, Math.max(0.9, safeFinite(rawParams.pctThreshold, 0.99))),
+    persistenceN: Math.min(10, Math.max(1, Math.round(safeFinite(rawParams.persistenceN, 3)))),
+    cooldownS: Math.min(300, Math.max(10, Math.round(safeFinite(rawParams.cooldownS, 60)))),
+    foreignTailMult: Math.max(0.5, safeFinite(rawParams.foreignTailMult, 2.0)),
+    warmupSessions: Math.max(1, Math.round(safeFinite(rawParams.warmupSessions, 1))),
+    toleranceS: Math.max(0, safeFinite(rawParams.toleranceS, 30)),
   };
 
-  const truthParsed = truthEvents.map((ev, idx) => ({
-    idx,
-    session_date: ev.session_date,
-    symbol: ev.symbol,
-    type: ev.type,
-    startMs: new Date(ev.start_ts).getTime() - params.toleranceS * 1000,
-    endMs: new Date(ev.end_ts).getTime() + params.toleranceS * 1000,
-  }));
+  const truthParsed = truthEvents
+    .map((ev, idx) => ({
+      idx,
+      session_date: ev.session_date,
+      symbol: ev.symbol,
+      type: ev.type,
+      startMs: new Date(ev.start_ts).getTime() - params.toleranceS * 1000,
+      endMs: new Date(ev.end_ts).getTime() + params.toleranceS * 1000,
+    }))
+    .filter((ev) => Number.isFinite(ev.startMs) && Number.isFinite(ev.endMs));
 
   const scoredSeries = buildScoredAlertSeries(snapsBySession, params);
   const mainRes = evalScoredSeries(scoredSeries, truthParsed, params, ALERT_SPECS);

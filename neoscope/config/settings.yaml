@@ -29,9 +29,12 @@ ssi_api:
   ws_watchdog_s: 45          # không thấy thông điệp trong phiên -> tái kết nối
   ingest_queue_size: 10000   # buffer hữu hạn; quá tải dừng capture thay vì âm thầm bỏ tick
   rest:                      # SSI FastConnect v3 REST (chỉ Market Data; đường dẫn cấu hình được)
-    auth_path: api/v3/Market/AccessToken          # OAuth2 token (apiKey/apiSecret)
-    ohlc_path: api/v3/Market/DailyOHLCHistory     # lịch sử OHLC ngày (đối chiếu dài hạn)
-    securities_path: api/v3/Market/Securities     # danh mục chứng khoán (hợp lệ hóa watchlist)
+    auth_path: api/v3/auth/token                  # OAuth2 token (apiKey/apiSecret)
+    ohlc_path: api/v3/data/ohlc                   # lịch sử & intraday OHLC
+    securities_path: api/v3/data/securitiesByBoard # danh mục chứng khoán theo sàn
+    securities_summary_path: api/v3/data/securitiesSummary # tổng hợp giá, KL & room ngoại
+    master_data_path: api/v3/data/masterdata      # giá trần/sàn/tham chiếu
+    index_summary_path: api/v3/data/indexSummary  # tổng hợp chỉ số (VNINDEX/VN30)
     ohlc_page_size: 100
     securities_page_size: 1000
     token_ttl_margin_s: 120    # refresh trước khi hết hạn

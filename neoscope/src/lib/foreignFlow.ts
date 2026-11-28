@@ -5,6 +5,7 @@ export interface ForeignFlowRow {
   f_room?: number | null;
   d_f_net_val?: number | null;
   mid?: number | null;
+  last_price?: number | null;
   d_val?: number | null;
   spread_bps?: number | null;
 }
@@ -27,7 +28,7 @@ export interface ForeignImpulseStats {
 
 export interface ForeignContractAudit {
   roomState: 'CONFIRMED' | 'MISSING';
-  flowState: 'CONFIRMED' | 'LOCKED_SSI' | 'MISSING';
+  flowState: 'CONFIRMED' | 'DERIVED_ROOM' | 'MISSING';
 }
 
 export type RoomExhaustionLevel = 'NO_DATA' | 'EXHAUSTED' | 'CRITICAL' | 'WARNING' | 'WATCH' | 'STABLE' | 'REFILLING';
@@ -267,7 +268,12 @@ export function summarizeForeignFlow(rows: ForeignFlowRow[], provider: string): 
   let lastValidMid: number | null = null;
   const roomSeries = rows
     .map((r) => {
-      const m = r.mid != null && Number.isFinite(Number(r.mid)) && Number(r.mid) > 0 ? Number(r.mid) : null;
+      const m =
+        r.mid != null && Number.isFinite(Number(r.mid)) && Number(r.mid) > 0
+          ? Number(r.mid)
+          : r.last_price != null && Number.isFinite(Number(r.last_price)) && Number(r.last_price) > 0
+            ? Number(r.last_price)
+            : null;
       if (m !== null) lastValidMid = m;
       return { r, effMid: m ?? lastValidMid };
     })
@@ -305,27 +311,66 @@ export function summarizeForeignFlow(rows: ForeignFlowRow[], provider: string): 
     }
   }
 
-  const isSsi = provider === 'SSI';
-  const flowRows = isSsi
-    ? []
-    : rows.filter((r) => r.d_f_net_val != null && Number.isFinite(Number(r.d_f_net_val)));
+  const explicitFlowRows = rows.filter(
+    (r) => r.d_f_net_val != null && Number.isFinite(Number(r.d_f_net_val)),
+  );
 
   let runningCum = 0;
   const flowSeries: ForeignRoomSummary['flowSeries'] = [];
-  for (const r of flowRows) {
-    const ts = r.ts || '';
-    const net = Number(r.d_f_net_val);
-    if (!ts || !Number.isFinite(net)) continue;
-    runningCum += net;
-    const dVal =
-      r.d_val != null && Number.isFinite(Number(r.d_val)) && Number(r.d_val) > 0
-        ? Number(r.d_val)
-        : null;
-    const spreadBps =
-      r.spread_bps != null && Number.isFinite(Number(r.spread_bps))
-        ? Number(r.spread_bps)
-        : null;
-    flowSeries.push({ ts, net, cumulativeNet: runningCum, dVal, spreadBps });
+  let flowSource: 'CONFIRMED' | 'DERIVED_ROOM' | 'MISSING' = 'MISSING';
+  const rowNetsForImpulse: { idx: number; net: number }[] = [];
+
+  if (explicitFlowRows.length > 0) {
+    flowSource = 'CONFIRMED';
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (r.d_f_net_val == null || !Number.isFinite(Number(r.d_f_net_val))) continue;
+      const ts = r.ts || '';
+      const net = Number(r.d_f_net_val);
+      if (!ts || !Number.isFinite(net)) continue;
+      runningCum += net;
+      const dVal =
+        r.d_val != null && Number.isFinite(Number(r.d_val)) && Number(r.d_val) > 0
+          ? Number(r.d_val)
+          : null;
+      const spreadBps =
+        r.spread_bps != null && Number.isFinite(Number(r.spread_bps))
+          ? Number(r.spread_bps)
+          : null;
+      flowSeries.push({ ts, net, cumulativeNet: runningCum, dVal, spreadBps });
+      rowNetsForImpulse.push({ idx: i, net });
+    }
+  } else {
+    // Fallback for SSI/LIVE room-only tick streams: derive net flow from -(f_remain_t - f_remain_{t-1}) * mid_t
+    let prevRem: number | null = null;
+    let lastValidPx: number | null = null;
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      const curMid =
+        r.mid != null && Number.isFinite(Number(r.mid)) && Number(r.mid) > 0
+          ? Number(r.mid)
+          : r.last_price != null && Number.isFinite(Number(r.last_price)) && Number(r.last_price) > 0
+            ? Number(r.last_price)
+            : null;
+      if (curMid !== null) lastValidPx = curMid;
+      const rem = r.f_remain != null && Number.isFinite(Number(r.f_remain)) ? Number(r.f_remain) : null;
+      if (rem !== null && prevRem !== null && lastValidPx !== null && r.ts) {
+        const net = -(rem - prevRem) * lastValidPx;
+        runningCum += net;
+        const dVal =
+          r.d_val != null && Number.isFinite(Number(r.d_val)) && Number(r.d_val) > 0
+            ? Number(r.d_val)
+            : null;
+        const spreadBps =
+          r.spread_bps != null && Number.isFinite(Number(r.spread_bps))
+            ? Number(r.spread_bps)
+            : null;
+        flowSeries.push({ ts: r.ts, net, cumulativeNet: runningCum, dVal, spreadBps });
+        rowNetsForImpulse.push({ idx: i, net });
+        flowSource = 'DERIVED_ROOM';
+      }
+      if (rem !== null) prevRem = rem;
+    }
   }
 
   const netFlowWindow = flowSeries.reduce((sum, r) => sum + r.net, 0);
@@ -336,11 +381,11 @@ export function summarizeForeignFlow(rows: ForeignFlowRow[], provider: string): 
   }, 0);
 
   const netParticipationPct =
-    !isSsi && totalTurnoverWindowVnd > 0 && flowSeries.length > 0
+    totalTurnoverWindowVnd > 0 && flowSeries.length > 0
       ? (Math.abs(netFlowWindow) / totalTurnoverWindowVnd) * 100
       : null;
   const grossForeignSharePct =
-    !isSsi && totalTurnoverWindowVnd > 0 && flowSeries.length > 0
+    totalTurnoverWindowVnd > 0 && flowSeries.length > 0
       ? (grossFlowWindow / totalTurnoverWindowVnd) * 100
       : null;
 
@@ -349,28 +394,24 @@ export function summarizeForeignFlow(rows: ForeignFlowRow[], provider: string): 
   const negRets: number[] = [];
   const posSpreads: number[] = [];
   const negSpreads: number[] = [];
-  if (!isSsi) {
-    for (let i = 1; i < rows.length; i++) {
-      const prev = rows[i - 1];
-      const cur = rows[i];
-      const net = cur.d_f_net_val != null ? Number(cur.d_f_net_val) : NaN;
-      if (!Number.isFinite(net) || net === 0) continue;
+  for (const item of rowNetsForImpulse) {
+    if (item.idx <= 0 || item.net === 0) continue;
+    const prev = rows[item.idx - 1];
+    const cur = rows[item.idx];
+    const p0 = prev.mid != null ? Number(prev.mid) : NaN;
+    const p1 = cur.mid != null ? Number(cur.mid) : NaN;
+    const retBps =
+      Number.isFinite(p0) && Number.isFinite(p1) && p0 > 0 ? ((p1 - p0) / p0) * 10_000 : null;
+    const sp = cur.spread_bps != null && Number.isFinite(Number(cur.spread_bps))
+      ? Number(cur.spread_bps)
+      : null;
 
-      const p0 = prev.mid != null ? Number(prev.mid) : NaN;
-      const p1 = cur.mid != null ? Number(cur.mid) : NaN;
-      const retBps =
-        Number.isFinite(p0) && Number.isFinite(p1) && p0 > 0 ? ((p1 - p0) / p0) * 10_000 : null;
-      const sp = cur.spread_bps != null && Number.isFinite(Number(cur.spread_bps))
-        ? Number(cur.spread_bps)
-        : null;
-
-      if (net > 0) {
-        if (retBps !== null) posRets.push(retBps);
-        if (sp !== null) posSpreads.push(sp);
-      } else {
-        if (retBps !== null) negRets.push(retBps);
-        if (sp !== null) negSpreads.push(sp);
-      }
+    if (item.net > 0) {
+      if (retBps !== null) posRets.push(retBps);
+      if (sp !== null) posSpreads.push(sp);
+    } else {
+      if (retBps !== null) negRets.push(retBps);
+      if (sp !== null) negSpreads.push(sp);
     }
   }
 
@@ -380,7 +421,7 @@ export function summarizeForeignFlow(rows: ForeignFlowRow[], provider: string): 
   const negSpreadBpsMean = meanArr(negSpreads);
 
   let regimeVerdict: ForeignImpulseRegime = 'Trung tính / Ít dữ liệu';
-  if (!isSsi && flowSeries.length >= 3) {
+  if (flowSeries.length >= 3) {
     if (netFlowWindow > 0 && posReturnBpsMean !== null) {
       regimeVerdict = posReturnBpsMean >= 0.5 ? 'Dẫn dắt đẩy giá' : 'Đỡ cung ngược chiều';
     } else if (netFlowWindow < 0) {
@@ -422,7 +463,7 @@ export function summarizeForeignFlow(rows: ForeignFlowRow[], provider: string): 
     },
     contractAudit: {
       roomState: roomSeries.length > 0 ? 'CONFIRMED' : 'MISSING',
-      flowState: isSsi ? 'LOCKED_SSI' : flowSeries.length > 0 ? 'CONFIRMED' : 'MISSING',
+      flowState: flowSource,
     },
   };
 }

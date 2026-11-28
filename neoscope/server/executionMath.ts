@@ -86,7 +86,7 @@ export function ladderWalk(
     if (remaining <= 0) break;
     const p = prices[i];
     const v = vols[i];
-    if (!isFiniteNum(p) || !isFiniteNum(v) || v <= 0) continue;
+    if (!isFiniteNum(p) || p <= 0 || !isFiniteNum(v) || v <= 0) continue;
     const take = Math.min(remaining, v);
     notional += take * p;
     filled += take;
@@ -191,7 +191,7 @@ export function expectedIsBps(
   if (!isFiniteNum(vRateSharesPerS) || vRateSharesPerS <= 0 || rho <= 0) {
     tau = horizonS;
     wRes = 0;
-    wUnf = 1;
+    wUnf = qRes / qty;
     flags.push('NO_LIQUIDITY_PROFILE');
   } else {
     const tauFull = qRes / (rho * vRateSharesPerS);

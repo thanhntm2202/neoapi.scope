@@ -77,7 +77,7 @@ export function ladderWalk(
     if (remaining <= 0) break;
     const p = prices[i];
     const v = vols[i];
-    if (p === null || v === null || !Number.isFinite(p) || !Number.isFinite(v) || v <= 0) {
+    if (p === null || v === null || !Number.isFinite(p) || p <= 0 || !Number.isFinite(v) || v <= 0) {
       continue;
     }
     const take = Math.min(remaining, v);
@@ -173,7 +173,7 @@ export function expectedIsBps(params: {
   if (v_rate_shares_per_s === null || !Number.isFinite(v_rate_shares_per_s) || v_rate_shares_per_s <= 0 || rho <= 0) {
     tau = horizon_s;
     w_res = 0;
-    w_unf = 1;
+    w_unf = q_res / qty;
     flags.push('NO_LIQUIDITY_PROFILE');
   } else {
     const tau_full = q_res / (rho * v_rate_shares_per_s);
@@ -764,7 +764,7 @@ export function simulateOrder(params: {
     if (remaining <= 0) break;
     const cap = row.d_vol !== null && Number.isFinite(row.d_vol) ? rho * row.d_vol : 0;
     const px = side === -1 ? row.bid1 : row.ask1;
-    if (cap <= 0 || px === null || !Number.isFinite(px)) continue;
+    if (cap <= 0 || px === null || !Number.isFinite(px) || px <= 0) continue;
     const take = Math.min(remaining, cap);
     notional += take * px;
     remaining -= take;

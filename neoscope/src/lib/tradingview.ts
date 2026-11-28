@@ -8,6 +8,10 @@ export type WatchlistSortKey =
   | 'lhs'
   | 'midLast'
   | 'spreadBps'
+  | 'spreadL1Bps'
+  | 'spreadL2Bps'
+  | 'spreadL3Bps'
+  | 'spreadStepBps'
   | 'volatilityBps'
   | 'depthBidB'
   | 'obi'
@@ -32,6 +36,10 @@ export interface WatchlistRowLike {
   lhsSeries?: number[];
   midLast?: number | null;
   spreadBps?: number | null;
+  spreadL1Bps?: number | null;
+  spreadL2Bps?: number | null;
+  spreadL3Bps?: number | null;
+  spreadStepBps?: number | null;
   volatilityBps?: number | null;
   depthBidB?: number | null;
   obi?: number | null;

@@ -123,4 +123,7 @@ test('runTwapSequentialReplay prevents double-counting visible depth when two sl
   assert.equal(r2.sliceTrace[1].filledVisible, 1_000); // only remaining 1,000 left on that same snapshot
   assert.equal(r2.sliceTrace[1].carryOutQty, 3_000);
   assert.equal(r2.unfilledShares, 3_000);
+  // Only 5,000 / 8,000 (62.5%) executed; fee+tax (25 bps full rate) should scale down accordingly (~15.6 bps)
+  assert.ok(r2.feeTaxBps > 14 && r2.feeTaxBps < 17, `expected scaled feeTaxBps ~15.6, got ${r2.feeTaxBps}`);
 });
+

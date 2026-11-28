@@ -67,6 +67,7 @@ import {
 import { checkForeignRoomFeasibility } from './src/lib/foreignFlow.ts';
 import { runTwapSequentialReplay } from './server/twapReplayMath.ts';
 import { evaluateCustomAlertRules, type CustomAlertRule } from './src/lib/customAlerts.ts';
+import { computeThreeLevelSpreads } from './src/lib/spreadLevels.js';
 import { readRawStockRecords, StreamingRawNormalizer } from './server/rawReplay.ts';
 
 const NGINX_PORT = process.env.NGINX_PORT ? Number(process.env.NGINX_PORT) : null;
@@ -140,17 +141,28 @@ async function createServer() {
   const app = express();
   app.use(express.json({ limit: '2mb' }));
 
-  const realtimeEngine = new RealtimeSurveillanceEngine();
+  const realtimeEngine = new RealtimeSurveillanceEngine(undefined, { persistArchive: true });
   await realtimeEngine.start();
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'neoscope', realtimeRunning: realtimeEngine.getSnapshot().running });
   });
 
+  const foreignHistoryCache = new Map<string, any>();
+  const liquidityProfileCache = new Map<string, any>();
+
   app.post('/api/refresh', (_req, res) => {
     dataCache.clear();
+    foreignHistoryCache.clear();
+    liquidityProfileCache.clear();
     res.json({ ok: true });
   });
+
+  const resolveLiveStatus = (provider: string) => {
+    const disk = readLiveStatus(provider);
+    if (disk) return disk;
+    return realtimeEngine.getLiveStatusSummary();
+  };
 
   app.get('/api/live-status', (req, res) => {
     const dataset = req.query.dataset ? String(req.query.dataset) : undefined;
@@ -159,7 +171,7 @@ async function createServer() {
       mode: settings.mode,
       provider: settings.provider,
       dataset_mode: settings.dataset_mode,
-      liveStatus: readLiveStatus(settings.provider),
+      liveStatus: resolveLiveStatus(settings.provider),
     });
   });
 
@@ -174,12 +186,29 @@ async function createServer() {
       if (provider !== 'SSI' && provider !== 'NEO') {
         return res.status(400).json({ ok: false, error: 'Provider LIVE không hợp lệ.' });
       }
+      const flushed = await realtimeEngine.flushLiveSessionToDisk();
+      dataCache.clear();
+      foreignHistoryCache.clear();
+      liquidityProfileCache.clear();
       const result = await runLiveSync(provider);
       if (!result.ok) {
+        if (result.error?.includes('No module named')) {
+          const hasFlushed = flushed.recordsFlushed > 0;
+          return res.json({
+            ok: true,
+            mode: hasFlushed ? 'node-archive' : 'node-realtime',
+            session: hasFlushed ? flushed.sessionName : null,
+            output: hasFlushed
+              ? `Đã đồng bộ lưu trữ Node (${flushed.sessionName}: ${flushed.snapshots} snapshots, ${flushed.bars} bars).`
+              : 'Đang chạy luồng Node.js realtime (chờ phiên LIVE ghi thêm dữ liệu).',
+          });
+        }
         const running = result.error?.includes('đang chạy') ? 202 : 409;
         return res.status(running).json(result);
       }
       dataCache.clear();
+      foreignHistoryCache.clear();
+      liquidityProfileCache.clear();
       res.json(result);
     } catch (err: any) {
       res.status(500).json({ ok: false, error: err?.message || 'LIVE-SYNC thất bại.' });
@@ -416,7 +445,7 @@ async function createServer() {
         allSymbols,
         freshness: freshnessStr,
         availableDatasets: listAvailableDatasets(),
-        liveStatus: readLiveStatus(settings.provider),
+        liveStatus: resolveLiveStatus(settings.provider),
         summary,
         results: {
           metrics,
@@ -568,8 +597,12 @@ async function createServer() {
       const obiMap = lastValidBySymbol(daySnaps, 'obi');
 
       const latestBySymbol = new Map<string, (typeof daySnaps)[number]>();
+      const latestBookBySymbol = new Map<string, (typeof daySnaps)[number]>();
       for (const s of daySnaps) {
         latestBySymbol.set(s.symbol, s);
+        if (s.bid1 != null && s.ask1 != null && Number.isFinite(s.bid1) && Number.isFinite(s.ask1)) {
+          latestBookBySymbol.set(s.symbol, s);
+        }
       }
 
       const spreadNow = median(Array.from(spreadMap.values()));
@@ -626,6 +659,16 @@ async function createServer() {
           const sym = last.symbol;
           const db = depthBidMap.get(sym);
           const midVal = midMap.get(sym) ?? null;
+          const bookSnap = latestBookBySymbol.get(sym);
+          const threeLevel = computeThreeLevelSpreads({
+            bid1: bookSnap?.bid1 ?? null,
+            bid2: bookSnap?.bid2 ?? null,
+            bid3: bookSnap?.bid3 ?? null,
+            ask1: bookSnap?.ask1 ?? null,
+            ask2: bookSnap?.ask2 ?? null,
+            ask3: bookSnap?.ask3 ?? null,
+            mid: midVal,
+          });
           const sig = signalMap.get(sym);
           const netCnt = foreignNetCntBySym.get(sym) || 0;
           return {
@@ -635,6 +678,10 @@ async function createServer() {
             lhsSeries: lhsSeriesBySym.get(sym) ?? [],
             midLast: midVal,
             spreadBps: spreadMap.get(sym) ?? null,
+            spreadL1Bps: threeLevel.spreadL1Bps,
+            spreadL2Bps: threeLevel.spreadL2Bps,
+            spreadL3Bps: threeLevel.spreadL3Bps,
+            spreadStepBps: threeLevel.spreadStepBps,
             volatilityBps: sig?.volatilityBps ?? null,
             depthBidB: db !== undefined ? db / 1e9 : null,
             obi: obiMap.get(sym) ?? null,
@@ -806,6 +853,23 @@ async function createServer() {
         sliceCounts?: number[];
         twapIntervalS?: number;
       };
+      const cleanSession = String(sessionDate ?? '').trim();
+      const cleanSymbol = String(symbol ?? '').trim();
+      const cleanSide: 1 | -1 | null =
+        Number(side) === 1 ? 1 : Number(side) === -1 ? -1 : null;
+      const cleanNotional = Number(notional);
+      const cleanTsMs = Number(ts_ms);
+      if (
+        !cleanSession ||
+        !cleanSymbol ||
+        cleanSide === null ||
+        !Number.isFinite(cleanNotional) ||
+        cleanNotional <= 0 ||
+        !Number.isFinite(cleanTsMs) ||
+        cleanTsMs < 0
+      ) {
+        return res.status(400).json({ error: 'Thông tin lệnh không hợp lệ.' });
+      }
       const settings = loadSettings(dataset);
 
       const effectiveFeeRate =
@@ -824,28 +888,33 @@ async function createServer() {
         typeof riskAversion === 'number' && Number.isFinite(riskAversion)
           ? Math.max(0, Math.min(3.0, riskAversion))
           : 0.45;
-      const effectiveSliceCounts =
-        Array.isArray(sliceCounts) && sliceCounts.length > 0
-          ? sliceCounts.map((v) => Math.max(1, Math.min(24, Math.round(Number(v)))))
-          : [1, 2, 4, 8, 12];
+      const requestedSliceCounts = Array.isArray(sliceCounts)
+        ? sliceCounts
+            .map(Number)
+            .filter((v) => Number.isFinite(v) && v > 0)
+            .map((v) => Math.max(1, Math.min(24, Math.round(v))))
+        : [];
+      const effectiveSliceCounts = requestedSliceCounts.length
+        ? requestedSliceCounts
+        : [1, 2, 4, 8, 12];
       const effectiveTwapInterval =
         typeof twapIntervalS === 'number' && Number.isFinite(twapIntervalS)
           ? Math.max(5, Math.min(180, Math.round(twapIntervalS)))
           : 30;
 
       const [snapsAll, barsAll, fpAll, predsAll] = await Promise.all([
-        dataCache.getSnaps(settings, sessionDate),
-        dataCache.getBars(settings, sessionDate),
+        dataCache.getSnaps(settings, cleanSession),
+        dataCache.getBars(settings, cleanSession),
         dataCache.getResult(settings, 'fold_params'),
         dataCache.getResult(settings, 'predictions'),
       ]);
 
-      const snapsSym = snapsAll.filter((s) => s.symbol === symbol);
-      const barsSym = barsAll.filter((b) => b.symbol === symbol);
+      const snapsSym = snapsAll.filter((s) => s.symbol === cleanSymbol);
+      const barsSym = barsAll.filter((b) => b.symbol === cleanSymbol);
       const summary = dataCache.getSummary(settings);
       const testDates: string[] = summary?.dataset?.test_dates || [];
       const allDates: string[] = summary?.dataset?.dates || [];
-      const { rows: fpRows, note: foldNote } = foldParamsFor(fpAll, sessionDate, testDates);
+      const { rows: fpRows, note: foldNote } = foldParamsFor(fpAll, cleanSession, testDates);
 
       const lo = snapsSym.filter((s) => (s.session === 'LO_AM' || s.session === 'LO_PM') && s.mid !== null);
       if (!lo.length) {
@@ -854,7 +923,7 @@ async function createServer() {
 
       // Match searchsorted(..., side='right') - 1
       let rightIdx = 0;
-      while (rightIdx < snapsSym.length && snapsSym[rightIdx].ts_ms <= ts_ms) rightIdx++;
+      while (rightIdx < snapsSym.length && snapsSym[rightIdx].ts_ms <= cleanTsMs) rightIdx++;
       const arr = snapsSym[Math.max(rightIdx - 1, 0)];
       const orderBook = arr ? buildOrderBookFromSnap(arr) : null;
       if (!arr || !orderBook || arr.mid === null || !Number.isFinite(arr.mid)) {
@@ -864,8 +933,8 @@ async function createServer() {
       }
 
       const mid = arr.mid;
-      const qty = Math.max(Math.round(notional / mid / 100) * 100, 100);
-      const feat = computeStaticFeatures(ts_ms, side, qty, snapsSym, barsSym, settings);
+      const qty = Math.max(Math.round(cleanNotional / mid / 100) * 100, 100);
+      const feat = computeStaticFeatures(cleanTsMs, cleanSide, qty, snapsSym, barsSym, settings);
       if (!feat) {
         return res.status(400).json({
           error: 'Không dựng được sổ lệnh hợp lệ tại thời điểm này (cờ NO_BOOK/ATO_ATC) — mô hình từ chối ước tính.',
@@ -875,7 +944,7 @@ async function createServer() {
       const lad = feat.ladder;
       const costs = tradingCostsBps(
         qty * mid,
-        side,
+        cleanSide,
         effectiveFeeRate,
         settings.execution.sell_tax_rate,
       );
@@ -885,12 +954,12 @@ async function createServer() {
         vols: feat.vols,
         fills: lad.fills.map((f) => ({
           ...f,
-          cost_bps: (side * (f.price - mid) / mid) * 10000,
+          cost_bps: (cleanSide * (f.price - mid) / mid) * 10000,
         })),
       };
 
       const foreignRoomCheck = checkForeignRoomFeasibility({
-        side,
+        side: cleanSide,
         orderQtyShares: qty,
         fRemainShares: arr.f_remain ?? null,
         fRoomShares: arr.f_room ?? null,
@@ -899,7 +968,7 @@ async function createServer() {
       if (!fpRows.length) {
         const costCurve = buildCostCurve({
           mid,
-          side,
+          side: cleanSide,
           prices: feat.prices,
           vols: feat.vols,
           hs_bps: feat.hs_bps,
@@ -914,7 +983,7 @@ async function createServer() {
         });
         const slicingComparison = buildOrderSlicingComparison({
           mid,
-          side,
+          side: cleanSide,
           qty,
           prices: feat.prices,
           vols: feat.vols,
@@ -933,10 +1002,10 @@ async function createServer() {
           riskAversion: effectiveRiskAversion,
         });
         const twapReplayNoFold = runTwapSequentialReplay({
-          symbol,
+          symbol: cleanSymbol,
           snapsSym,
-          ts0Ms: ts_ms,
-          side,
+          ts0Ms: cleanTsMs,
+          side: cleanSide,
           qty,
           rho: effectiveRho,
           horizonS: settings.execution.horizon_s,
@@ -953,7 +1022,7 @@ async function createServer() {
             'Chưa có tham số fold (cần nhiều phiên để chạy `neoscope validate`) — chỉ hiển thị sổ lệnh 3 mức & quét tất định.',
           mid,
           qty,
-          side,
+          side: cleanSide,
           effectiveFeeRate,
           effectiveRho,
           orderBook,
@@ -978,7 +1047,7 @@ async function createServer() {
         });
       }
 
-      const grp = groupOf(settings, symbol);
+      const grp = groupOf(settings, cleanSymbol);
       const fpRow = fpRows.find((r) => r.group === grp) || fpRows[0];
       const trainDates = allDates.filter((d) => d < String(fpRow.test_date));
       const trainBars = await dataCache.getAllBarsForDates(settings, trainDates);
@@ -989,11 +1058,11 @@ async function createServer() {
         feat.sigma_trail !== null && Number.isFinite(feat.sigma_trail)
           ? feat.sigma_trail
           : (sigFb.get(`${grp}|${feat.bucket}`) ?? null);
-      const v_rate = profile.lookup(symbol, grp, feat.bucket);
+      const v_rate = profile.lookup(cleanSymbol, grp, feat.bucket);
 
       const preds = predictAllModels({
         feat,
-        side,
+        side: cleanSide,
         qty,
         v_rate,
         sigma,
@@ -1010,17 +1079,17 @@ async function createServer() {
       };
       if (full.w_res > 0) {
         waterfallParts['Nửa spread phần dư'] = full.w_res * full.detail.hs_bps;
-        waterfallParts['Trôi giá κ·OBI (phần dư)'] = full.w_res * side * mu * full.tau_s / 2.0;
+        waterfallParts['Trôi giá κ·OBI (phần dư)'] = full.w_res * cleanSide * mu * full.tau_s / 2.0;
       }
       if (full.w_unf > 0) {
         waterfallParts['Chi phí cơ hội phần chưa khớp'] =
-          full.w_unf * side * mu * settings.execution.horizon_s;
+          full.w_unf * cleanSide * mu * settings.execution.horizon_s;
       }
 
       const nOos = predsAll.filter((r) => r.model === 'full').length;
       const costCurve = buildCostCurve({
         mid,
-        side,
+        side: cleanSide,
         prices: feat.prices,
         vols: feat.vols,
         hs_bps: feat.hs_bps,
@@ -1035,7 +1104,7 @@ async function createServer() {
       });
       const slicingComparison = buildOrderSlicingComparison({
         mid,
-        side,
+        side: cleanSide,
         qty,
         prices: feat.prices,
         vols: feat.vols,
@@ -1055,10 +1124,10 @@ async function createServer() {
       });
 
       const twapReplay = runTwapSequentialReplay({
-        symbol,
+        symbol: cleanSymbol,
         snapsSym,
-        ts0Ms: ts_ms,
-        side,
+        ts0Ms: cleanTsMs,
+        side: cleanSide,
         qty,
         rho: effectiveRho,
         horizonS: settings.execution.horizon_s,
@@ -1074,7 +1143,7 @@ async function createServer() {
         foldNote,
         mid,
         qty,
-        side,
+        side: cleanSide,
         effectiveFeeRate,
         effectiveRho,
         orderBook,
@@ -1140,14 +1209,31 @@ async function createServer() {
         qty: number;
         ts_ms: number;
       };
+      const cleanSession = String(sessionDate ?? '').trim();
+      const cleanSymbol = String(symbol ?? '').trim();
+      const cleanSide: 1 | -1 | null =
+        Number(side) === 1 ? 1 : Number(side) === -1 ? -1 : null;
+      const cleanQty = Number(qty);
+      const cleanTsMs = Number(ts_ms);
+      if (
+        !cleanSession ||
+        !cleanSymbol ||
+        cleanSide === null ||
+        !Number.isFinite(cleanQty) ||
+        cleanQty <= 0 ||
+        !Number.isFinite(cleanTsMs) ||
+        cleanTsMs < 0
+      ) {
+        return res.status(400).json({ error: 'Thông tin lệnh không hợp lệ.' });
+      }
       const settings = loadSettings(dataset);
-      const snapsAll = await dataCache.getSnaps(settings, sessionDate);
-      const snapsSym = snapsAll.filter((s) => s.symbol === symbol);
+      const snapsAll = await dataCache.getSnaps(settings, cleanSession);
+      const snapsSym = snapsAll.filter((s) => s.symbol === cleanSymbol);
       const sim = simulateOrder({
         snapsSym,
-        ts0Ms: ts_ms,
-        side,
-        qty,
+        ts0Ms: cleanTsMs,
+        side: cleanSide,
+        qty: Math.round(cleanQty),
         rho: settings.execution.participation_rate,
         horizon_s: settings.execution.horizon_s,
         fee_rate: settings.execution.fee_rate,
@@ -1186,9 +1272,26 @@ async function createServer() {
         idealizedRows?: { slices: number; estIsBps: number | null; totalBps: number | null }[];
         sliceCounts?: number[];
       };
+      const cleanSession = String(sessionDate ?? '').trim();
+      const cleanSymbol = String(symbol ?? '').trim();
+      const cleanSide: 1 | -1 | null =
+        Number(side) === 1 ? 1 : Number(side) === -1 ? -1 : null;
+      const cleanQty = Number(qty);
+      const cleanTsMs = Number(ts_ms);
+      if (
+        !cleanSession ||
+        !cleanSymbol ||
+        cleanSide === null ||
+        !Number.isFinite(cleanQty) ||
+        cleanQty <= 0 ||
+        !Number.isFinite(cleanTsMs) ||
+        cleanTsMs < 0
+      ) {
+        return res.status(400).json({ error: 'Thông tin lệnh không hợp lệ.' });
+      }
       const settings = loadSettings(dataset);
-      const snapsAll = await dataCache.getSnaps(settings, sessionDate);
-      const snapsSym = snapsAll.filter((s) => s.symbol === symbol);
+      const snapsAll = await dataCache.getSnaps(settings, cleanSession);
+      const snapsSym = snapsAll.filter((s) => s.symbol === cleanSymbol);
       const effectiveFeeRate =
         typeof feeRate === 'number' && Number.isFinite(feeRate)
           ? Math.max(0.0005, Math.min(0.01, feeRate))
@@ -1198,11 +1301,11 @@ async function createServer() {
           ? Math.max(0.01, Math.min(0.5, participationRate))
           : settings.execution.participation_rate;
       const twapReplay = runTwapSequentialReplay({
-        symbol,
+        symbol: cleanSymbol,
         snapsSym,
-        ts0Ms: ts_ms,
-        side,
-        qty,
+        ts0Ms: cleanTsMs,
+        side: cleanSide,
+        qty: Math.round(cleanQty),
         rho: effectiveRho,
         horizonS: settings.execution.horizon_s,
         feeRate: effectiveFeeRate,
@@ -1405,6 +1508,10 @@ async function createServer() {
         ? symbolsParam.split(',').map((s) => s.trim()).filter(Boolean)
         : settings.allSymbols;
       const symSet = new Set(selectedSymbols);
+      const cacheKey = `${settings.dataset_mode}|${reqSession}|${targetSessions.join(',')}|${Array.from(symSet).sort().join(',')}`;
+      if (liquidityProfileCache.has(cacheKey)) {
+        return res.json(liquidityProfileCache.get(cacheKey));
+      }
 
       const loaded = await Promise.all(
         targetSessions.map(async (sDate) => {
@@ -1428,11 +1535,14 @@ async function createServer() {
         settings,
       );
 
-      res.json({
+      const payload = {
         sessionsAnalyzed: targetSessions.length,
         uShape,
         liquidityBeta,
-      });
+      };
+      if (liquidityProfileCache.size > 40) liquidityProfileCache.clear();
+      liquidityProfileCache.set(cacheKey, payload);
+      res.json(payload);
     } catch (err: any) {
       console.error('[liquidity profile error]', err);
       res.status(500).json({ error: err?.message || 'Internal server error' });
@@ -1521,6 +1631,11 @@ async function createServer() {
         ? symbolsParam.split(',').map((s) => s.trim()).filter(Boolean)
         : settings.allSymbols;
 
+      const cacheKey = `${settings.dataset_mode}|${settings.provider}|${targetSessions.join(',')}|${symbol}|${watchlistSymbols.join(',')}`;
+      if (foreignHistoryCache.has(cacheKey)) {
+        return res.json(foreignHistoryCache.get(cacheKey));
+      }
+
       const sessionsData = await Promise.all(
         targetSessions.map(async (sDate) => ({
           session: sDate,
@@ -1535,6 +1650,8 @@ async function createServer() {
         provider: settings.provider,
         limit,
       });
+      if (foreignHistoryCache.size > 40) foreignHistoryCache.clear();
+      foreignHistoryCache.set(cacheKey, out);
       res.json(out);
     } catch (err: any) {
       console.error('[foreign history error]', err);

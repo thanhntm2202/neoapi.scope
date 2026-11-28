@@ -48,17 +48,25 @@ describe('TradingView UI helpers', () => {
     );
   });
 
-  it('sorts watchlist rows ascending/descending including volatilityBps and keeps null values last', () => {
+  it('sorts watchlist rows ascending/descending including spreadL1/L2/L3 and volatilityBps keeping nulls last', () => {
     const rows = [
-      { symbol: 'SSI', spreadBps: 14.2, volatilityBps: 24.5, lhsSeries: [72, 74] },
-      { symbol: 'FPT', spreadBps: 8.5, volatilityBps: 11.2, lhsSeries: [88, 91] },
-      { symbol: 'DIG', spreadBps: null, volatilityBps: null, lhsSeries: [] },
-      { symbol: 'HPG', spreadBps: 11.1, volatilityBps: 18.0, lhsSeries: [80] },
+      { symbol: 'SSI', spreadBps: 14.2, spreadL1Bps: 14.2, spreadL2Bps: 28.4, spreadL3Bps: 42.6, spreadStepBps: 28.4, volatilityBps: 24.5, lhsSeries: [72, 74] },
+      { symbol: 'FPT', spreadBps: 8.5, spreadL1Bps: 8.5, spreadL2Bps: 17.0, spreadL3Bps: 25.5, spreadStepBps: 17.0, volatilityBps: 11.2, lhsSeries: [88, 91] },
+      { symbol: 'DIG', spreadBps: null, spreadL1Bps: null, spreadL2Bps: null, spreadL3Bps: null, spreadStepBps: null, volatilityBps: null, lhsSeries: [] },
+      { symbol: 'HPG', spreadBps: 11.1, spreadL1Bps: 11.1, spreadL2Bps: 22.2, spreadL3Bps: 55.0, spreadStepBps: 43.9, volatilityBps: 18.0, lhsSeries: [80] },
     ];
 
     assert.deepEqual(
       sortWatchlist(rows, 'spreadBps', 'asc').map((r) => r.symbol),
       ['FPT', 'HPG', 'SSI', 'DIG'],
+    );
+    assert.deepEqual(
+      sortWatchlist(rows, 'spreadL3Bps', 'desc').map((r) => r.symbol),
+      ['HPG', 'SSI', 'FPT', 'DIG'],
+    );
+    assert.deepEqual(
+      sortWatchlist(rows, 'spreadStepBps', 'asc').map((r) => r.symbol),
+      ['FPT', 'SSI', 'HPG', 'DIG'],
     );
     assert.deepEqual(
       sortWatchlist(rows, 'spreadBps', 'desc').map((r) => r.symbol),

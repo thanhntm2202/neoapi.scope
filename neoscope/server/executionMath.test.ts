@@ -135,3 +135,17 @@ test('simulateOrder executes paper walk cleanly without side effects', () => {
   assert.ok(sim.n_steps >= 1);
   assert.ok((sim.realized_is_bps ?? 0) > 0);
 });
+
+test('expectedIsBps in executionMath preserves weight sum = 1 when vRate is null and ignores p <= 0', () => {
+  const dirty = ladderWalk(1, 2000, [0, -50, 20050], [1000, 1000, 1000], 20025);
+  assert.equal(dirty.ok, true);
+  assert.equal(dirty.filled_vis, 1000);
+  assert.equal(dirty.vwap_vis, 20050);
+
+  const est = expectedIsBps(1, 2000, dirty, 12.5, 0.5, 0.1, null, 2.0, 0.15, 180, 1.0);
+  assert.ok(Math.abs(est.w_vis - 0.5) < 1e-9);
+  assert.equal(est.w_res, 0);
+  assert.ok(Math.abs(est.w_unf - 0.5) < 1e-9);
+  assert.ok(Math.abs(est.w_vis + est.w_res + est.w_unf - 1.0) < 1e-9);
+});
+

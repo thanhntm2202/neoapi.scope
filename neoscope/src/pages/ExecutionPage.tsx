@@ -66,6 +66,7 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
   const [compareErr, setCompareErr] = useState<string>('');
   const [simResult, setSimResult] = useState<any>(null);
   const [simLoading, setSimLoading] = useState<boolean>(false);
+  const [simErr, setSimErr] = useState<string>('');
 
   const [execFeeRate, setExecFeeRate] = useState<number>(
     Number(settings?.execution?.fee_rate ?? 0.0015),
@@ -119,6 +120,7 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
     if (!session || !sym) return;
     let cancelled = false;
     setSimResult(null);
+    setSimErr('');
     const params = new URLSearchParams({ session, symbol: sym });
     if (dataset) params.set('dataset', dataset);
     fetch(`/api/execution/timestamps?${params.toString()}`)
@@ -205,8 +207,21 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
   useEffect(() => {
     if (!sym) return;
     if (bookSource === 'historical' && (!session || !selectedTs)) return;
+    if (
+      bookSource === 'live' &&
+      realtimeSnapshot &&
+      (!liveTick || liveTick.mid === null || !Number.isFinite(liveTick.mid) || liveTick.mid <= 0)
+    ) {
+      setEstimate(null);
+      setEstimateLoading(false);
+      setEstimateErr(
+        'Luồng live hiện chưa có sổ lệnh 3 mức hợp lệ cho mã này (có thể ngoài giờ khớp lệnh / chưa có quote L1–L3).',
+      );
+      return;
+    }
     let cancelled = false;
     setSimResult(null);
+    setSimErr('');
     setEstimateErr('');
     setEstimateLoading(true);
     const endpoint = bookSource === 'live' ? '/api/execution/estimate-live' : '/api/execution/estimate';
@@ -353,6 +368,7 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
   const runSimulator = async () => {
     if (!estimate || !selectedTs) return;
     setSimLoading(true);
+    setSimErr('');
     try {
       const r = await fetch('/api/execution/simulate', {
         method: 'POST',
@@ -367,7 +383,11 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
         }),
       });
       const d = await r.json();
+      if (!r.ok) throw new Error(d.error || 'Lỗi chạy mô phỏng khớp lệnh');
       setSimResult(d);
+    } catch (err: any) {
+      setSimResult(null);
+      setSimErr(err?.message || 'Không chạy được mô phỏng khớp lệnh');
     } finally {
       setSimLoading(false);
     }
@@ -839,7 +859,16 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
 
       {estimate && (
         <div className={estimateLoading && !isPlaying ? 'is-loading-panel' : undefined}>
-          {!hasFold && (
+          {estimate.liveSource ? (
+            <div className="callout info">
+              <span>
+                <strong>Sổ lệnh Live SSE ({estimate.liveTs ? fmtVnHms(estimate.liveTs) : '—'}):</strong>{' '}
+                chi phí quét sổ 3 mức (DOM), độ phủ khối lượng, check room ngoại và phí/thuế đang
+                cập nhật tự động theo nhịp tick từ server. Chuyển sang{' '}
+                <em>Lịch sử curated (Walk-Forward + TWAP)</em> để xem đầy đủ phần dư E[IS] &amp; TWAP Replay.
+              </span>
+            </div>
+          ) : !hasFold ? (
             <div className="callout info">
               <span>
                 <strong>Chế độ quét sổ tất định:</strong> tập dữ liệu hiện tại chưa có tham số
@@ -847,7 +876,7 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                 ngoài mẫu. Sổ lệnh 3 mức, khớp tức thời và phí/thuế vẫn được tính chính xác.
               </span>
             </div>
-          )}
+          ) : null}
 
           <div className="metric-grid" style={{ marginTop: 12 }}>
             <div className="metric-card">
@@ -1677,11 +1706,12 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
               : null;
             const covPct = Number(estimate.ladder?.coverage ?? 0) * 100;
             const inBook = covPct >= 99.5;
-            const timeStr = selectedTs ? fmtVnHms(selectedTs.ts) : '—';
+            const refTsIso = bookSource === 'live' && estimate?.liveTs ? estimate.liveTs : selectedTs?.ts;
+            const timeStr = refTsIso ? fmtVnHms(refTsIso) : '—';
 
             const downloadPlaybookMd = () => {
               const md = [
-                `# NeoScope Execution Playbook · ${sym} (${session})`,
+                `# NeoScope Execution Playbook · ${sym} (${bookSource === 'live' ? 'LIVE SSE' : session})`,
                 '',
                 `- **Chế độ dữ liệu**: ${dataset} (chỉ đọc · mô phỏng học thuật, không đặt lệnh thật)`,
                 `- **Thời điểm tham chiếu**: ${timeStr} UTC+7`,
@@ -2127,6 +2157,12 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
               <Play size={15} />
               {simLoading ? 'Đang mô phỏng…' : 'Khớp lệnh này trong buồng thử (paper simulator)'}
             </button>
+
+            {simErr && (
+              <div className="callout error" style={{ marginTop: 12 }}>
+                {simErr}
+              </div>
+            )}
 
             {simResult && !simResult.ok && (
               <div className="callout error" style={{ marginTop: 12 }}>

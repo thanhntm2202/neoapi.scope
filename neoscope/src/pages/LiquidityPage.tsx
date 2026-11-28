@@ -1,5 +1,18 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Activity, ChevronLeft, ChevronRight, Download, Pause, Play, ShieldAlert, SlidersHorizontal } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Layers,
+  Pause,
+  Play,
+  ShieldAlert,
+  SlidersHorizontal,
+} from 'lucide-react';
 import { computeWeightedLhs, LhsWeights } from '../../server/liquidityMath';
 import { PlotlyChart } from '../components/PlotlyChart';
 import { ForeignNetFlowPanel } from '../components/ForeignNetFlowPanel';
@@ -22,7 +35,8 @@ import {
   fmtVnHm,
   toVnIsoLocal,
 } from '../lib/format';
-import { buildIntradayHeatmapMatrix, HeatmapMetric } from '../lib/tradingview';
+import { buildIntradayHeatmapMatrix, HeatmapMetric, SortDir, sortWatchlist, WatchlistSortKey } from '../lib/tradingview';
+import { classifySpreadCostTier, computeThreeLevelSpreads } from '../lib/spreadLevels';
 import { roomRiskBand, RoomRiskBand } from '../lib/foreignFlow';
 import type { ClientRealtimeState } from '../hooks/useRealtimeStream';
 
@@ -107,6 +121,9 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
   const [timeIdx, setTimeIdx] = useState<number>(Math.max(times.length - 1, 0));
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [heatmapMetric, setHeatmapMetric] = useState<HeatmapMetric>('lhs');
+  const [wlSortKey, setWlSortKey] = useState<WatchlistSortKey>('spreadL1Bps');
+  const [wlSortDir, setWlSortDir] = useState<SortDir>('asc');
+  const [wlCsvSaved, setWlCsvSaved] = useState<boolean>(false);
   const [weights, setWeights] = useState<LhsWeights>({
     tightness: 1,
     depth: 1,
@@ -118,7 +135,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
   useEffect(() => {
     setIsPlaying(false);
     setTimeIdx(Math.max(times.length - 1, 0));
-  }, [times.length]);
+  }, [session, dataset, times.length]);
 
   useEffect(() => {
     if (!isPlaying || times.length <= 1) return;
@@ -198,7 +215,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
         if (!ctrl.signal.aborted) setForeignHistoryLoading(false);
       });
     return () => ctrl.abort();
-  }, [dataset, radarSym, selectedSym, symbols]);
+  }, [dataset, radarSym, selectedSym, symbols.join(',')]);
 
   useEffect(() => {
     const activeSym = radarSym || selectedSym || symbols[0] || '';
@@ -221,7 +238,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
         if (!ctrl.signal.aborted) setForeignTapeLoading(false);
       });
     return () => ctrl.abort();
-  }, [dataset, session, radarSym, selectedSym, symbols]);
+  }, [dataset, session, radarSym, selectedSym, symbols.join(',')]);
 
   const pickedRow = useMemo(() => {
     return atT.find((r: any) => r.symbol === selectedSym) || atT[0];
@@ -417,6 +434,88 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
     );
     return found ? found.id : 'custom';
   }, [weights]);
+
+  const spreadWatchlistSummary = useMemo(() => {
+    const rawList: any[] = sessionData?.watchlist || [];
+    const symSet = new Set(symbols);
+    const filtered = symbols.length ? rawList.filter((w) => symSet.has(w.symbol)) : rawList;
+    const latestTickMap = realtimeSnapshot?.latestTickBySymbol || {};
+
+    const enriched = filtered.map((w) => {
+      const sym = String(w.symbol);
+      const tick = latestTickMap[sym];
+      const computed =
+        w.spreadL1Bps !== undefined && w.spreadL1Bps !== null
+          ? null
+          : tick
+            ? computeThreeLevelSpreads({
+                bid1: tick.bid1,
+                bid2: tick.bid2,
+                bid3: tick.bid3,
+                ask1: tick.ask1,
+                ask2: tick.ask2,
+                ask3: tick.ask3,
+                mid: tick.mid ?? w.midLast,
+              })
+            : null;
+      const spreadL1Bps = w.spreadL1Bps ?? computed?.spreadL1Bps ?? w.spreadBps ?? null;
+      const spreadL2Bps = w.spreadL2Bps ?? computed?.spreadL2Bps ?? null;
+      const spreadL3Bps = w.spreadL3Bps ?? computed?.spreadL3Bps ?? null;
+      const spreadStepBps =
+        w.spreadStepBps ??
+        computed?.spreadStepBps ??
+        (spreadL1Bps != null && spreadL3Bps != null ? spreadL3Bps - spreadL1Bps : null);
+      const tier = classifySpreadCostTier({ spreadL1Bps, spreadL3Bps, spreadStepBps });
+      const lhsArr: number[] = Array.isArray(w.lhsSeries) ? w.lhsSeries : [];
+      const lhsLast = lhsArr.length ? lhsArr[lhsArr.length - 1] : null;
+      return {
+        ...w,
+        symbol: sym,
+        spreadL1Bps,
+        spreadL2Bps,
+        spreadL3Bps,
+        spreadStepBps,
+        tier,
+        lhsLast,
+      };
+    });
+
+    const sorted = sortWatchlist(enriched, wlSortKey, wlSortDir);
+    const med = (vals: (number | null | undefined)[]) => {
+      const clean = vals
+        .filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+        .sort((a, b) => a - b);
+      if (!clean.length) return null;
+      const mid = Math.floor(clean.length / 2);
+      return clean.length % 2 === 0 ? (clean[mid - 1] + clean[mid]) / 2 : clean[mid];
+    };
+    const withBookCount = sorted.filter(
+      (r) => typeof r.spreadL1Bps === 'number' && Number.isFinite(r.spreadL1Bps),
+    ).length;
+
+    return {
+      rows: sorted,
+      totalCount: sorted.length,
+      withBookCount,
+      medL1Bps: med(sorted.map((r) => r.spreadL1Bps)),
+      medL3Bps: med(sorted.map((r) => r.spreadL3Bps)),
+      medStepBps: med(sorted.map((r) => r.spreadStepBps)),
+    };
+  }, [sessionData?.watchlist, symbols, realtimeSnapshot?.latestTickBySymbol, wlSortKey, wlSortDir]);
+
+  const toggleWlSort = (key: WatchlistSortKey) => {
+    if (wlSortKey === key) {
+      setWlSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setWlSortKey(key);
+      setWlSortDir(key === 'lhs' || key === 'depthBidB' || key === 'midLast' ? 'desc' : 'asc');
+    }
+  };
+
+  const renderWlSortIcon = (key: WatchlistSortKey) => {
+    if (wlSortKey !== key) return <ArrowUpDown size={11} style={{ opacity: 0.45 }} />;
+    return wlSortDir === 'asc' ? <ArrowUp size={11} /> : <ArrowDown size={11} />;
+  };
 
   // Intraday U-Shape & Liquidity Beta Commonality
   const [profileData, setProfileData] = useState<{
@@ -614,6 +713,15 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
     }
   }, [dataset, session, symbols, portTotalVnd, portSide, portWeights]);
 
+  const portContextKey = `${dataset}|${session}|${symbols.join(',')}`;
+  const lastPortContextRef = useRef<string>('');
+  useEffect(() => {
+    if (lastPortContextRef.current && lastPortContextRef.current !== portContextKey) {
+      setPortStress(null);
+    }
+    lastPortContextRef.current = portContextKey;
+  }, [portContextKey]);
+
   useEffect(() => {
     if (symbols.length && session && Object.keys(portWeights).length > 0 && !portStress) {
       runPortfolioStress();
@@ -758,6 +866,259 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
         </div>
       </div>
 
+      {spreadWatchlistSummary.rows.length > 0 && (
+        <div className="card-panel" id="liquidity-spread-watchlist" style={{ marginTop: 18 }}>
+          <div className="probe-header-row" style={{ marginBottom: 8 }}>
+            <div>
+              <h3 className="sec-title" style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                <Layers size={15} color="#29b6f6" />
+                Watchlist Thanh khoản · So sánh Spread 3 mức (L1 / L2 / L3) &amp; Chi phí kỳ vọng
+              </h3>
+              <div className="sec-note" style={{ margin: '2px 0 0 0' }}>
+                Chênh lệch chào mua/bán tại 3 mức giá tốt nhất ((Askᵢ − Bidᵢ) / Mid × 10,000 bps) và độ giãn L3 − L1 giúp ước lượng chi phí trượt giá khi lệnh ăn sâu qua nhiều tầng sổ.
+              </div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span className={`probe-cred-pill ${spreadWatchlistSummary.withBookCount > 0 ? 'ok' : 'miss'}`}>
+                Sổ L1–L3: {spreadWatchlistSummary.withBookCount}/{spreadWatchlistSummary.totalCount} mã
+              </span>
+              {spreadWatchlistSummary.medL1Bps !== null && (
+                <span className="sandbox-rho-badge">
+                  Trung vị L1 → L3:{' '}
+                  <strong>
+                    {spreadWatchlistSummary.medL1Bps.toFixed(1)} →{' '}
+                    {spreadWatchlistSummary.medL3Bps !== null
+                      ? spreadWatchlistSummary.medL3Bps.toFixed(1)
+                      : '—'}{' '}
+                    bps
+                  </strong>
+                  {spreadWatchlistSummary.medStepBps !== null && (
+                    <span style={{ color: '#fbbf24' }}>
+                      (+{spreadWatchlistSummary.medStepBps.toFixed(1)})
+                    </span>
+                  )}
+                </span>
+              )}
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  downloadCsv(
+                    `neoscope_spread_levels_${session || 'live'}.csv`,
+                    [
+                      'Mã',
+                      'Nhóm',
+                      'Mid (đ)',
+                      'Spread L1 (bps)',
+                      'Spread L2 (bps)',
+                      'Spread L3 (bps)',
+                      'Giãn L3-L1 (bps)',
+                      'Depth Bid 3L (tỷ đ)',
+                      'OBI',
+                      'LHS',
+                      'Chi phí kỳ vọng',
+                    ],
+                    spreadWatchlistSummary.rows.map((r: any) => [
+                      r.symbol,
+                      r.groupLabel || (r.group === 'thin' ? 'Midcap mỏng' : 'VN30 lớn'),
+                      r.midLast != null ? Math.round(r.midLast) : '',
+                      r.spreadL1Bps != null ? r.spreadL1Bps.toFixed(2) : '',
+                      r.spreadL2Bps != null ? r.spreadL2Bps.toFixed(2) : '',
+                      r.spreadL3Bps != null ? r.spreadL3Bps.toFixed(2) : '',
+                      r.spreadStepBps != null ? r.spreadStepBps.toFixed(2) : '',
+                      r.depthBidB != null ? r.depthBidB.toFixed(2) : '',
+                      r.obi != null ? r.obi.toFixed(2) : '',
+                      r.lhsLast != null ? r.lhsLast.toFixed(1) : '',
+                      r.tier.label,
+                    ]),
+                  );
+                  setWlCsvSaved(true);
+                  window.setTimeout(() => setWlCsvSaved(false), 1800);
+                }}
+              >
+                <Download size={13} /> Xuất CSV
+              </button>
+              {wlCsvSaved && (
+                <span className="inline-feedback-text" role="status">
+                  Đã xuất spread_levels.csv
+                </span>
+              )}
+            </div>
+          </div>
+
+          {spreadWatchlistSummary.withBookCount === 0 && (
+            <div className="callout info" style={{ marginBottom: 10 }}>
+              <span>
+                Ngoài giờ khớp lệnh (09:00–15:00) hoặc khi chỉ nhận poll REST OHLC/Summary, dữ liệu 3 mức Bid/Ask (L1–L3) chưa có trên sổ nên Spread L1/L2/L3 giữ trung thực bằng <code>—</code>.
+              </span>
+            </div>
+          )}
+
+          <div className="table-wrap">
+            <table className="neo-table compact spread-compact">
+              <thead>
+                <tr>
+                  <th>
+                    <button
+                      type="button"
+                      className={`sort-th-btn ${wlSortKey === 'symbol' ? 'active' : ''}`}
+                      onClick={() => toggleWlSort('symbol')}
+                    >
+                      Mã {renderWlSortIcon('symbol')}
+                    </button>
+                  </th>
+                  <th>Nhóm</th>
+                  <th className="num">
+                    <button
+                      type="button"
+                      className={`sort-th-btn num-align ${wlSortKey === 'midLast' ? 'active' : ''}`}
+                      onClick={() => toggleWlSort('midLast')}
+                    >
+                      {renderWlSortIcon('midLast')} Mid (đ)
+                    </button>
+                  </th>
+                  <th className="num">
+                    <button
+                      type="button"
+                      title="Spread mức giá 1 (bps)"
+                      className={`sort-th-btn num-align ${wlSortKey === 'spreadL1Bps' ? 'active' : ''}`}
+                      onClick={() => toggleWlSort('spreadL1Bps')}
+                    >
+                      {renderWlSortIcon('spreadL1Bps')} L1 (bps)
+                    </button>
+                  </th>
+                  <th className="num">
+                    <button
+                      type="button"
+                      title="Spread mức giá 2 (bps)"
+                      className={`sort-th-btn num-align ${wlSortKey === 'spreadL2Bps' ? 'active' : ''}`}
+                      onClick={() => toggleWlSort('spreadL2Bps')}
+                    >
+                      {renderWlSortIcon('spreadL2Bps')} L2 (bps)
+                    </button>
+                  </th>
+                  <th className="num">
+                    <button
+                      type="button"
+                      title="Spread mức giá 3 (bps)"
+                      className={`sort-th-btn num-align ${wlSortKey === 'spreadL3Bps' ? 'active' : ''}`}
+                      onClick={() => toggleWlSort('spreadL3Bps')}
+                    >
+                      {renderWlSortIcon('spreadL3Bps')} L3 (bps)
+                    </button>
+                  </th>
+                  <th className="num">
+                    <button
+                      type="button"
+                      title="Độ giãn chênh lệch Spread L3 − L1 (bps)"
+                      className={`sort-th-btn num-align ${wlSortKey === 'spreadStepBps' ? 'active' : ''}`}
+                      onClick={() => toggleWlSort('spreadStepBps')}
+                    >
+                      {renderWlSortIcon('spreadStepBps')} Giãn L3−L1
+                    </button>
+                  </th>
+                  <th className="num">
+                    <button
+                      type="button"
+                      title="Độ sâu Bid 3 mức (tỷ đồng)"
+                      className={`sort-th-btn num-align ${wlSortKey === 'depthBidB' ? 'active' : ''}`}
+                      onClick={() => toggleWlSort('depthBidB')}
+                    >
+                      {renderWlSortIcon('depthBidB')} Sâu Bid 3L
+                    </button>
+                  </th>
+                  <th className="num">
+                    <button
+                      type="button"
+                      className={`sort-th-btn num-align ${wlSortKey === 'obi' ? 'active' : ''}`}
+                      onClick={() => toggleWlSort('obi')}
+                    >
+                      {renderWlSortIcon('obi')} OBI
+                    </button>
+                  </th>
+                  <th className="num">
+                    <button
+                      type="button"
+                      className={`sort-th-btn num-align ${wlSortKey === 'lhs' ? 'active' : ''}`}
+                      onClick={() => toggleWlSort('lhs')}
+                    >
+                      {renderWlSortIcon('lhs')} LHS
+                    </button>
+                  </th>
+                  <th>Chi phí kỳ vọng</th>
+                </tr>
+              </thead>
+              <tbody>
+                {spreadWatchlistSummary.rows.map((r: any) => {
+                  const isFocused = r.symbol === selectedSym;
+                  const pillCls =
+                    r.tier.tone === 'good'
+                      ? 'sufficient'
+                      : r.tier.tone === 'warn'
+                        ? 'low'
+                        : r.tier.tone === 'bad'
+                          ? 'critical'
+                          : 'nodata';
+                  return (
+                    <tr
+                      key={r.symbol}
+                      className={`clickable-row ${isFocused ? 'active-tape-row' : ''}`}
+                      onClick={() => {
+                        setSelectedSym(r.symbol);
+                        setRadarSym(r.symbol);
+                        setSymA(r.symbol);
+                      }}
+                    >
+                      <td className="mono" style={{ fontWeight: 700, color: '#f0f3fa' }}>
+                        {r.symbol}
+                      </td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        {r.group === 'thin' ? 'Midcap mỏng' : 'VN30 lớn'}
+                      </td>
+                      <td className="num">
+                        {r.midLast != null ? Math.round(r.midLast).toLocaleString('en-US') : '—'}
+                      </td>
+                      <td className="num" style={{ fontWeight: 700, color: '#4dd0c1' }}>
+                        {fmtNum(r.spreadL1Bps, 1)}
+                      </td>
+                      <td className="num" style={{ color: '#e2e8f0' }}>
+                        {fmtNum(r.spreadL2Bps, 1)}
+                      </td>
+                      <td className="num" style={{ fontWeight: 700, color: '#fbbf24' }}>
+                        {fmtNum(r.spreadL3Bps, 1)}
+                      </td>
+                      <td
+                        className="num"
+                        style={{
+                          color:
+                            r.spreadStepBps == null
+                              ? C_MUTED
+                              : r.spreadStepBps > 25
+                                ? C_BAD
+                                : '#7dd3fc',
+                        }}
+                      >
+                        {r.spreadStepBps != null ? `+${r.spreadStepBps.toFixed(1)}` : '—'}
+                      </td>
+                      <td className="num" style={{ whiteSpace: 'nowrap' }}>
+                        {r.depthBidB != null ? `${r.depthBidB.toFixed(2)} tỷ` : '—'}
+                      </td>
+                      <td className="num">{fmtNum(r.obi, 2)}</td>
+                      <td className="num" style={{ fontWeight: 700, color: '#29b6f6' }}>
+                        {r.lhsLast != null ? Number(r.lhsLast).toFixed(1) : '—'}
+                      </td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        <span className={`room-risk-pill ${pillCls}`}>{r.tier.label}</span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       <SectionHeading
         title="Liquidity Radar · so 'chân dung' thanh khoản giữa hai mã"
         note="Cùng một điểm LHS có thể đến từ hình dáng rất khác nhau — radar cho thấy mã nào chắc ở đâu, yếu ở đâu (hạng percentile chéo watchlist, càng rộng càng khỏe)."
@@ -897,6 +1258,8 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
         session={session}
         symbols={symbols}
         preferredSymbol={selectedSym}
+        liveTicksBySymbol={realtimeSnapshot?.ticksBySymbol}
+        liveOverlayEnabled={liveOverlayEnabled}
       />
 
       <SectionHeading
@@ -1452,7 +1815,6 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
           withRoom.length > 0
             ? [...withRoom].sort((a, b) => a.remainPctNum! - b.remainPctNum!)[Math.floor(withRoom.length / 2)].remainPctNum!
             : null;
-        const isSsiLive = provider === 'SSI';
         const activeRadarSym = radarSym || selectedSym || enriched[0]?.symbol || '';
         const histSeries: any[] = foreignHistory?.series || [];
         const histSummary = foreignHistory?.summary || null;
@@ -1463,20 +1825,18 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
         const trajNets = histSeries.map((pt) =>
           pt.foreignNetVnd !== null && Number.isFinite(pt.foreignNetVnd) ? pt.foreignNetVnd / 1e9 : null,
         );
-        const hasTrajFlow = !isSsiLive && trajNets.some((v) => v !== null);
+        const hasTrajFlow = trajNets.some((v) => v !== null);
         const rightPad = Math.max(trajDates.length - 0.65, 0.5);
 
-        const streakLabel = isSsiLive
-          ? 'Khóa SSI'
-          : (histSummary?.consecutiveBuyStreak ?? 0) > 0
+        const streakLabel =
+          (histSummary?.consecutiveBuyStreak ?? 0) > 0
             ? `+${histSummary.consecutiveBuyStreak}p mua ròng`
             : (histSummary?.consecutiveSellStreak ?? 0) > 0
               ? `-${histSummary.consecutiveSellStreak}p bán ròng`
               : 'Trung tính';
 
-        const streakColor = isSsiLive
-          ? C_MUTED
-          : (histSummary?.consecutiveBuyStreak ?? 0) > 0
+        const streakColor =
+          (histSummary?.consecutiveBuyStreak ?? 0) > 0
             ? C_GOOD
             : (histSummary?.consecutiveSellStreak ?? 0) > 0
               ? C_BAD
@@ -1520,8 +1880,8 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
                 <span className={`probe-cred-pill ${withRoom.length > 0 ? 'ok' : 'miss'}`}>
                   Room: {withRoom.length > 0 ? 'Xác nhận' : 'Thiếu'}
                 </span>
-                <span className={`probe-cred-pill ${isSsiLive ? 'miss' : 'ok'}`}>
-                  Flow: {isSsiLive ? 'Khóa SSI' : 'Xác nhận'}
+                <span className={`probe-cred-pill ${hasTrajFlow ? 'ok' : 'miss'}`}>
+                  Flow: {hasTrajFlow ? 'Xác nhận' : 'Thiếu'}
                 </span>
                 <label className="small-caption" htmlFor="foreign-radar-sym-select" style={{ margin: 0 }}>
                   Quỹ đạo 10p:
@@ -1542,24 +1902,13 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
               </div>
             </div>
 
-            {isSsiLive ? (
-              <div className="callout warning" style={{ marginBottom: 12 }}>
-                <ShieldAlert size={16} style={{ flexShrink: 0 }} />
-                <span>
-                  <strong>Provenance Gate (SSI FastConnect v3):</strong> Tách bạch trạng thái trường —{' '}
-                  <strong>Room (<code>currentRoom / totalRoom</code>): ĐÃ XÁC NHẬN</strong> để tính sức chứa VND &amp; cảnh báo cạn room;{' '}
-                  <strong>Flow (<code>foreignBuyVol / foreignSellVol</code>): KHÓA</strong> do chưa có xác nhận hợp đồng cumulative vs per-event trên SSI streaming.
-                </span>
-              </div>
-            ) : (
-              <div className="callout info" style={{ marginBottom: 12 }}>
-                <Activity size={16} style={{ flexShrink: 0 }} />
-                <span>
-                  Đang ở chế độ <strong>{provider}</strong>: đồng thời xác thực cả quỹ đạo <code>% room còn lại</code> và{' '}
-                  <code>d_f_net_val</code> (kèm chuỗi phiên mua/bán ròng liên tiếp) trên tối đa 10 phiên.
-                </span>
-              </div>
-            )}
+            <div className="callout info" style={{ marginBottom: 12 }}>
+              <Activity size={16} style={{ flexShrink: 0 }} />
+              <span>
+                Đang ở chế độ <strong>{provider}</strong>: đồng bộ cả quỹ đạo <code>% room còn lại</code> và{' '}
+                <code>d_f_net_val</code> (từ trường ngoại trực tiếp hoặc suy diễn chuẩn <code>−Δf_remain × Mid</code> kèm chuỗi mua/bán ròng liên tiếp) trên tối đa 10 phiên.
+              </span>
+            </div>
 
             <div className="metric-grid" style={{ marginBottom: 12 }}>
               <div className="metric-card">
@@ -1602,18 +1951,14 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
               <div className="metric-card">
                 <div className="m-label">MA10 Ròng &amp; Chuỗi ({activeRadarSym})</div>
                 <div className="m-val" style={{ fontSize: 15.5, color: streakColor }}>
-                  {isSsiLive
-                    ? streakLabel
-                    : histSummary?.netFlowMa10Vnd != null
-                      ? `${histSummary.netFlowMa10Vnd >= 0 ? '+' : ''}${fmtVnd(histSummary.netFlowMa10Vnd)} đ`
-                      : streakLabel}
+                  {histSummary?.netFlowMa10Vnd != null
+                    ? `${histSummary.netFlowMa10Vnd >= 0 ? '+' : ''}${fmtVnd(histSummary.netFlowMa10Vnd)} đ`
+                    : streakLabel}
                 </div>
                 <div className="m-delta">
-                  {isSsiLive
-                    ? 'Giữ nguyên nguyên tắc Room-Only'
-                    : histSummary?.cumNetVnd10s != null
-                      ? `${streakLabel} · Tổng 10p: ${histSummary.cumNetVnd10s >= 0 ? '+' : ''}${fmtVnd(histSummary.cumNetVnd10s)} đ`
-                      : 'Chưa có flow'}
+                  {histSummary?.cumNetVnd10s != null
+                    ? `${streakLabel} · Tổng 10p: ${histSummary.cumNetVnd10s >= 0 ? '+' : ''}${fmtVnd(histSummary.cumNetVnd10s)} đ`
+                    : 'Chưa có flow'}
                 </div>
               </div>
               <div className="metric-card">
@@ -1778,9 +2123,8 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
                   {enriched.map((w) => {
                     const b = bandLabels[w.band as RoomRiskBand];
                     const isFocused = w.symbol === activeRadarSym;
-                    const rowStreak = isSsiLive
-                      ? 'Khóa SSI'
-                      : w.consecutiveBuyStreak > 0
+                    const rowStreak =
+                      w.consecutiveBuyStreak > 0
                         ? `+${w.consecutiveBuyStreak}p mua`
                         : w.consecutiveSellStreak > 0
                           ? `-${w.consecutiveSellStreak}p bán`
@@ -1834,9 +2178,8 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
                           className="num"
                           style={{
                             whiteSpace: 'nowrap',
-                            color: isSsiLive
-                              ? C_MUTED
-                              : w.consecutiveBuyStreak > 0
+                            color:
+                              w.consecutiveBuyStreak > 0
                                 ? C_GOOD
                                 : w.consecutiveSellStreak > 0
                                   ? C_BAD
@@ -1846,12 +2189,10 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
                         >
                           {rowStreak}
                         </td>
-                        <td className="num" style={{ whiteSpace: 'nowrap', color: isSsiLive ? '#787b86' : undefined }}>
-                          {isSsiLive
-                            ? '— (SSI)'
-                            : w.foreignNetVal != null && Number.isFinite(w.foreignNetVal)
-                              ? `${w.foreignNetVal >= 0 ? '+' : ''}${fmtVnd(w.foreignNetVal)} đ`
-                              : '—'}
+                        <td className="num" style={{ whiteSpace: 'nowrap' }}>
+                          {w.foreignNetVal != null && Number.isFinite(w.foreignNetVal)
+                            ? `${w.foreignNetVal >= 0 ? '+' : ''}${fmtVnd(w.foreignNetVal)} đ`
+                            : '—'}
                         </td>
                       </tr>
                     );

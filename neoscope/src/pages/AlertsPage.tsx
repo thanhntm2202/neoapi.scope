@@ -171,7 +171,7 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
       return;
     }
     setPickIdx(0);
-  }, [sortedForPick.length]);
+  }, [session, dataset, sortedForPick.length]);
 
   const pickedAlert = sortedForPick[Math.min(pickIdx, Math.max(sortedForPick.length - 1, 0))];
 
@@ -411,6 +411,10 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
   );
 
   useEffect(() => {
+    setLabZ(3.0);
+    setLabPct(0.99);
+    setLabPersist(3);
+    setLabCooldown(60);
     runThresholdLab({ z: 3.0, pct: 0.99, persist: 3, cooldown: 60 });
     return () => {
       labAbortRef.current?.abort();
@@ -676,7 +680,7 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
                               <button
                                 type="button"
                                 className="btn"
-                                style={{ padding: '2px 7px', fontSize: 11 }}
+                                style={{ padding: '3px 8px', fontSize: 11, whiteSpace: 'nowrap' }}
                                 onClick={() => onSimulateAtAlert(a.symbol, a.ts_ms)}
                               >
                                 Mô phỏng →

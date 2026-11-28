@@ -9,6 +9,7 @@ export interface HeatmapBarInput {
   group?: string;
   d_vol?: number | null;
   d_val?: number | null;
+  d_val_signed?: number | null;
   d_f_net_val?: number | null;
   ret_bps?: number | null;
   spread_bps?: number | null;
@@ -88,8 +89,8 @@ function getVnSlot15m(iso: string): string | null {
 }
 
 function estimateBarTurnoverVnd(bar: HeatmapBarInput, fallbackMid: number | null): number {
-  if (bar.d_val !== null && bar.d_val !== undefined && Number.isFinite(Number(bar.d_val))) {
-    return Math.max(0, Number(bar.d_val));
+  if (bar.d_val !== null && bar.d_val !== undefined && Number(bar.d_val) > 0) {
+    return Number(bar.d_val);
   }
   const vol = bar.d_vol !== null && bar.d_vol !== undefined ? Number(bar.d_vol) : 0;
   if (Number.isFinite(vol) && vol > 0 && fallbackMid !== null && fallbackMid > 0) {
@@ -156,7 +157,14 @@ export function buildWatchlistHeatmapCells(params: {
         lastObi = obiBar;
       }
 
-      if (valVnd > 0) {
+      if (
+        b.d_val_signed !== null &&
+        b.d_val_signed !== undefined &&
+        Number.isFinite(Number(b.d_val_signed)) &&
+        Math.abs(Number(b.d_val_signed)) > 1e-6
+      ) {
+        signedFlowVnd += Number(b.d_val_signed);
+      } else if (valVnd > 0) {
         let dirSign = 0;
         if (ret !== null && Number.isFinite(ret) && Math.abs(ret) > 1e-6) {
           dirSign = ret > 0 ? 1 : -1;
@@ -339,7 +347,14 @@ export function buildOverviewHeatmapMatrix(params: {
         : b.obi_last !== null && b.obi_last !== undefined
           ? Number(b.obi_last)
           : null;
-    if (valVnd > 0) {
+    if (
+      b.d_val_signed !== null &&
+      b.d_val_signed !== undefined &&
+      Number.isFinite(Number(b.d_val_signed)) &&
+      Math.abs(Number(b.d_val_signed)) > 1e-6
+    ) {
+      entry.signedFlowVnd += Number(b.d_val_signed);
+    } else if (valVnd > 0) {
       let dirSign = 0;
       if (ret !== null && Number.isFinite(ret) && Math.abs(ret) > 1e-6) dirSign = ret > 0 ? 1 : -1;
       else if (obiBar !== null && Number.isFinite(obiBar)) dirSign = Math.max(-1, Math.min(1, obiBar));

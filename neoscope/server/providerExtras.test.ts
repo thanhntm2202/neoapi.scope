@@ -92,6 +92,41 @@ test('fetchSsiRestContext validates inputs, handles missing keys safely, and par
     assert.equal(liveRes.ohlcRows.length, 1);
     assert.equal(liveRes.ohlcRows[0].close, 132000);
     assert.equal(JSON.stringify(liveRes).includes('ssi-tok'), false);
+
+    // Wait 650ms so sharedRestLimiter (5 req/s) refills 3+ tokens after liveRes consumed 3 tokens
+    await new Promise((r) => setTimeout(r, 650));
+
+    // SSI v3 /api/v3/data/securitiesByBoard can return a bare array directly
+    const bareArrRes = await fetchSsiRestContext(
+      s,
+      { symbol: 'FPT', market: 'HOSE', fromDate: '2026-11-01', toDate: '2026-11-16' },
+      async (url) => {
+        const u = String(url);
+        if (u.includes('auth/token')) {
+          return new Response(JSON.stringify({ accessToken: 'ssi-v3-tok', expiresIn: 3600 }), { status: 200 });
+        }
+        if (u.includes('securitiesByBoard')) {
+          return new Response(
+            JSON.stringify([
+              { symbol: 'FPT', boardId: 'HOSE' },
+              { symbol: 'VCB', boardId: 'HOSE' },
+            ]),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify([
+            { TradingDate: '24/11/2026', Open: 46500, High: 47200, Low: 46300, Close: 46850, Volume: 5100000 },
+          ]),
+          { status: 200 },
+        );
+      },
+    );
+    assert.equal(bareArrRes.ok, true);
+    assert.equal(bareArrRes.watchlistCheck.ssiListedMatched, true);
+    assert.equal(bareArrRes.watchlistCheck.catalogCount, 2);
+    assert.equal(bareArrRes.ohlcRows.length, 1);
+    assert.equal(bareArrRes.ohlcRows[0].close, 46850);
   } finally {
     if (prevKey === undefined) delete process.env.SSI_API_KEY;
     else process.env.SSI_API_KEY = prevKey;
