@@ -1,0 +1,36 @@
+{
+  "mode": "LIVE",
+  "synthetic": false,
+  "counts": {
+    "ssi_unknown": 27,
+    "ssi_market": 24,
+    "stockInfo": 150563,
+    "ssi_marketflag": 37,
+    "marketSession": 37,
+    "ssi_indexsummary": 8754,
+    "marketInfo": 8754,
+    "ssi_quote": 101547,
+    "ssi_trade": 46210,
+    "ssi_room": 2782
+  },
+  "total_messages": 318735,
+  "closed_at": "2026-11-30T15:05:50.730453+07:00",
+  "sha256": {
+    "marketInfo.jsonl.gz": "e4420367a1ebaf1e92cb7a6f7363751bf2e2c1657aae5b89cf87b77aa1c066d6",
+    "marketSession.jsonl.gz": "366ceb1a5fd2e37fcdbffba1c483eaeff213d179fb570d87764301565194be80",
+    "ssi_indexsummary.jsonl.gz": "37dcd88edf1786f891e4b1f45eb835029a43bfcbec9b44d5b9885f148de68ec3",
+    "ssi_market.jsonl.gz": "efbb466cebb05ee4767c0d43408c0cfcde1bcfaf775dcdf10ab786271ccf49bc",
+    "ssi_marketflag.jsonl.gz": "4399189b8c58ba7bbf5de063aeb5965d1e0562e350bbd59efba161a657fc6528",
+    "ssi_quote.jsonl.gz": "94ba42c85565abff61074a515e28872bb3678fb561332891b8dddb2268da2d03",
+    "ssi_room.jsonl.gz": "e475b9261f18027203ae66182016b2790dc4317ad4e95095845c5bc155193561",
+    "ssi_trade.jsonl.gz": "b30a3dce8c36bfbf72f81e2664b5036884dfc81b3c0e2401b84bbe7d607039bb",
+    "ssi_unknown.jsonl.gz": "39f9e44ff83c5ad42a22a8c0aca93a1f3d501a578937f891e940dc6164fe657a",
+    "stockInfo.jsonl.gz": "7511b56c9a1ff369d6c9513fa3ea46a0315d9cb70a009c220725874e25c03c4e"
+  },
+  "provider": "SSI FastConnect API v3",
+  "source": "SSI FastConnect market-data stream",
+  "session_date": "2026-11-30",
+  "config_hash": "d2fd439029e0120e",
+  "canonical_price_unit": "VND",
+  "ssi_quote_price_conversion": "SSI quote book prices × 1000 to VND; SDK-decoded provider-shaped messages retained, not wire bytes"
+}
