@@ -624,62 +624,65 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
   if (!session) {
     return (
-      <div>
-        <h2 className="page-subheader">Tổng quan thị trường</h2>
+      <div className="neon-page-stack">
+        <header className="neon-page-header">
+          <h2 className="page-subheader">Tổng quan thị trường</h2>
+        </header>
         <div className="callout info">
-          Chưa có phiên curated nào trong chế độ dữ liệu <strong>{dataset}</strong>. Sau khi
-          chạy pipeline <code>neoscope ingest</code> và <code>neoscope analyze</code>, nhấn
-          &ldquo;Làm mới dữ liệu&rdquo; ở thanh bên trái.
+          Chưa có phiên dữ liệu nào trong chế độ <strong>{dataset}</strong>. Vui lòng nhấn
+          &ldquo;Làm mới dữ liệu&rdquo; ở thanh bên trái để nạp phiên mới nhất.
         </div>
       </div>
     );
   }
 
   return (
-    <div className={sessionLoading ? 'is-loading-panel' : undefined}>
-      <h2 className="page-subheader">Tổng quan thị trường</h2>
-      <p className="page-caption">
-        Bảng điều khiển nghiên cứu cho nhà đầu tư, môi giới và chuyên viên phân tích. Bắt đầu bằng
-        trạng thái thanh khoản của phiên, sau đó mở chi tiết hoặc thử một lệnh giả định.
-      </p>
+    <div className={`neon-page-stack ${sessionLoading ? 'is-loading-panel' : ''}`}>
+      <header className="neon-page-header">
+        <h2 className="page-subheader">Tổng quan thị trường</h2>
+        <p className="page-caption">
+          Bảng điều khiển nghiên cứu cho nhà đầu tư, môi giới và chuyên viên phân tích. Bắt đầu bằng
+          trạng thái thanh khoản của phiên, sau đó mở chi tiết hoặc thử một lệnh giả định.
+        </p>
+      </header>
 
       <KpiGrid
         cards={[
           {
-            label: 'Mã trong lát cắt',
+            label: 'Số mã theo dõi',
             value: `${(kpis.symbolCount ?? 0).toLocaleString('en-US')}`,
-            sub: 'có snapshot trong phiên',
+            sub: 'có dữ liệu trong phiên',
             color: C_LARGE,
           },
           {
-            label: 'Spread trung vị',
+            label: 'Chênh lệch mua–bán trung vị',
             value:
               kpis.spreadNow !== null && Number.isFinite(kpis.spreadNow)
                 ? `${Number(kpis.spreadNow).toFixed(2)} bps`
                 : '—',
-            sub: 'chi phí tức thời · thấp hơn = tốt hơn',
+            sub: 'chi phí khớp tức thời · thấp hơn = tốt hơn',
             color: C_ACCENT,
             delta: dSpread.text,
             delta_dir: dSpread.dir,
           },
           {
-            label: 'Độ sâu hiển thị',
+            label: 'Độ sâu sổ lệnh',
             value:
               kpis.depthNow !== null && Number.isFinite(kpis.depthNow)
                 ? `${Number(kpis.depthNow).toFixed(2)} tỷ đ`
                 : '—',
-            sub: 'depth bid/ask 3 mức · giá trị hợp lệ cuối phiên',
+            sub: 'tổng 3 bước giá mua/bán tốt nhất cuối phiên',
             color: C_LARGE,
             delta: dDepth.text,
             delta_dir: dDepth.dir,
           },
           {
-            label: 'LHS trung vị',
+            label: 'Điểm thanh khoản trung vị',
             value:
               kpis.lhsNow !== null && Number.isFinite(kpis.lhsNow)
                 ? `${Number(kpis.lhsNow).toFixed(1)}/100`
                 : '—',
-            sub: 'sức khỏe thanh khoản tổng hợp',
+            sub: 'chỉ số sức khỏe thanh khoản (LHS)',
             color: C_GOOD,
             delta: dLhs.text,
             delta_dir: dLhs.dir,
@@ -687,8 +690,8 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           {
             label: 'Cảnh báo · P1/P2',
             value: `${kpis.rareCount ?? 0} / ${kpis.alertCount ?? 0}`,
-            sub: 'hiếm / tổng số cảnh báo phiên',
-            color: kpis.rareCount ? C_THIN : '#787b86',
+            sub: 'mức độ cao / tổng cảnh báo phiên',
+            color: kpis.rareCount ? C_THIN : '#8b99b0',
           },
         ]}
       />
@@ -698,7 +701,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
       {sessionData?.narrative && (
         <section className="narrative-card" aria-label="Tóm tắt vi cấu trúc phiên">
           <div className="narrative-head">
-            <span className="narrative-badge">Nhận định phiên tất định</span>
+            <span className="narrative-badge">Tóm tắt diễn biến phiên</span>
             <h3 className="narrative-title">{sessionData.narrative.headline}</h3>
           </div>
           <ul className="narrative-list">
@@ -711,10 +714,10 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
       )}
 
       {alertItems.length > 0 && (
-        <>
+        <section className="neon-section-block">
           <SectionHeading
-            title="Alert Pulse · cảnh báo mới nhất trong phiên"
-            note="Nhấp vào một cảnh báo để nhảy thẳng tới trang Cảnh báo với bằng chứng đã chọn sẵn."
+            title="Tín hiệu cảnh báo mới nhất trong phiên"
+            note="Nhấp vào một cảnh báo để chuyển thẳng tới trang Cảnh báo với đầy đủ bằng chứng."
           />
           <AlertFeed
             items={alertItems}
@@ -726,11 +729,11 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                 : undefined
             }
           />
-        </>
+        </section>
       )}
 
-      <div className="grid-2-weighted" style={{ marginTop: 14 }}>
-        <div className="card-panel" style={{ margin: 0 }}>
+      <div className="grid-2-weighted">
+        <div className="card-panel neon-dual-glow" style={{ margin: 0 }}>
           <SectionHeading title="Độ rộng thị trường" />
           {breadthData.length > 0 ? (
             <>
@@ -780,27 +783,27 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             </>
           ) : (
             <div className="callout info">
-              Chưa đủ dữ liệu liên tục để tính LHS; cần ít nhất năm bar.
+              Chưa đủ dữ liệu liên tục để tính chỉ số thanh khoản; cần tối thiểu 5 nến 1 phút.
             </div>
           )}
         </div>
       </div>
 
       {/* Live RAW Stream Replay via SSE */}
-      <div className="card-panel" id="live-raw-stream-replay" style={{ marginTop: 14 }}>
+      <div className="card-panel neon-dual-glow" id="live-raw-stream-replay">
         <div className="h2h-header-row" style={{ marginBottom: 8 }}>
           <div>
             <div className="narrative-head" style={{ marginBottom: 4 }}>
               <span className="narrative-badge">
                 <Radio size={12} style={{ marginRight: 4, verticalAlign: '-1px' }} />
-                Luồng dữ liệu thời gian thực · SSE
+                Luồng dữ liệu trực tiếp
               </span>
               <h4 className="narrative-title">
-                Giám sát &amp; Phát lại luồng dữ liệu thị trường (Kiểm tra bẫy → Sổ lệnh 3 mức → Cảnh báo MAD)
+                Giám sát &amp; Phát lại luồng phiên (Lọc nhiễu → Sổ lệnh 3 bước giá → Cảnh báo bất thường)
               </h4>
             </div>
             <p className="small-caption" style={{ margin: 0 }}>
-              Theo dõi trực tiếp từng nhịp dữ liệu từ nguồn SSI/RAW đi qua bộ lọc 12 bẫy chất lượng, cập nhật sổ lệnh 3 mức và kích hoạt cảnh báo bất thường MAD bền vững 3 nhịp.
+              Theo dõi từng nhịp giao dịch từ sàn đi qua bộ lọc 12 lỗi dữ liệu, cập nhật sổ lệnh 3 bước giá và phát hiện biến động bất thường bền vững qua 3 nhịp liên tiếp.
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -845,10 +848,10 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                 type="button"
                 id="sse-replay-stop-btn"
                 className="btn"
-                style={{ borderColor: C_BAD, color: '#ff8a80' }}
+                style={{ borderColor: C_BAD, color: '#f87171' }}
                 onClick={stopSseReplay}
               >
-                <Square size={13} /> Dừng SSE
+                <Square size={13} /> Dừng phát lại
               </button>
             ) : (
               <button
@@ -857,7 +860,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                 className="btn btn-primary"
                 onClick={startSseReplay}
               >
-                <Play size={13} /> Phát lại RAW Stream
+                <Play size={13} /> Phát lại phiên mẫu
               </button>
             )}
           </div>
@@ -878,7 +881,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           if (!activeFrame) {
             return (
               <div className="small-caption" style={{ marginTop: 6, marginBottom: 0 }}>
-                Nhấn <strong>&ldquo;Phát lại RAW Stream&rdquo;</strong> để xem trực tiếp từng gói JSONL.gz chạy qua bộ lọc 12 bẫy dữ liệu, cập nhật sổ lệnh 3 mức và kích hoạt cảnh báo MAD bền vững 3 nhịp.
+                Nhấn <strong>&ldquo;Phát lại phiên mẫu&rdquo;</strong> để xem trực tiếp từng nhịp dữ liệu đi qua bộ lọc nhiễu, cập nhật sổ lệnh 3 bước giá và kích hoạt cảnh báo bất thường.
               </div>
             );
           }
@@ -980,7 +983,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
               <div className="sse-stage-box">
                 <div className="sse-stage-head">
-                  <span><span className="sse-step-num">2</span>Cập nhật DOM 3 mức · {activeFrame.symbol}</span>
+                  <span><span className="sse-step-num">2</span>Sổ lệnh 3 bước giá trực tiếp · {activeFrame.symbol}</span>
                   <span className="mono" style={{ color: C_MUTED }}>
                     Mid: {activeFrame.normalized?.mid != null ? `${Math.round(activeFrame.normalized.mid).toLocaleString('en-US')} đ` : '—'}
                   </span>
@@ -991,7 +994,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                     return (
                       <div key={`sse-ask-${l.level}`} className="ob-row" style={{ padding: '4px 6px', cursor: 'default' }}>
                         <div className="ob-depth-fill ask" style={{ width: `${pct}%` }} />
-                        <span className="ob-cell" style={{ color: '#ff7b78', fontSize: 11 }}>Ask {l.level}</span>
+                        <span className="ob-cell" style={{ color: '#f87171', fontSize: 11 }}>Bán {l.level}</span>
                         <span className="ob-cell num ob-price-ask">{l.price != null ? Math.round(l.price).toLocaleString('en-US') : '—'}</span>
                         <span className="ob-cell num">{l.vol != null ? Math.round(l.vol).toLocaleString('en-US') : '—'}</span>
                         <span className="ob-cell num" style={{ color: C_MUTED }}>
@@ -1003,14 +1006,14 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                   <div className="ob-spread-bar" style={{ margin: '2px 0', padding: '4px 8px' }}>
                     <span>Spread: <strong className="mono">{fmtNum(activeFrame.normalized?.spreadBps, 1)} bps</strong></span>
                     <span>OBI: <strong className="mono">{fmtNum(activeFrame.normalized?.obi, 2)}</strong></span>
-                    <span>dVol: <strong className="mono">{activeFrame.normalized?.dVol != null ? fmtShares(activeFrame.normalized.dVol) : '—'}</strong></span>
+                    <span>KL khớp: <strong className="mono">{activeFrame.normalized?.dVol != null ? fmtShares(activeFrame.normalized.dVol) : '—'}</strong></span>
                   </div>
                   {(activeFrame.dom?.bids || []).map((l: any) => {
                     const pct = l.vol && activeFrame.dom?.maxVol ? Math.min(100, (l.vol / activeFrame.dom.maxVol) * 100) : 0;
                     return (
                       <div key={`sse-bid-${l.level}`} className="ob-row" style={{ padding: '4px 6px', cursor: 'default' }}>
                         <div className="ob-depth-fill bid" style={{ width: `${pct}%` }} />
-                        <span className="ob-cell" style={{ color: '#4dd0c1', fontSize: 11 }}>Bid {l.level}</span>
+                        <span className="ob-cell" style={{ color: '#34d399', fontSize: 11 }}>Mua {l.level}</span>
                         <span className="ob-cell num ob-price-bid">{l.price != null ? Math.round(l.price).toLocaleString('en-US') : '—'}</span>
                         <span className="ob-cell num">{l.vol != null ? Math.round(l.vol).toLocaleString('en-US') : '—'}</span>
                         <span className="ob-cell num" style={{ color: C_MUTED }}>
@@ -1024,7 +1027,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
               <div className="sse-stage-box">
                 <div className="sse-stage-head">
-                  <span><span className="sse-step-num">3</span>Bộ đếm &amp; Toast MAD (n=3)</span>
+                  <span><span className="sse-step-num">3</span>Thống kê &amp; Cảnh báo (3 nhịp)</span>
                   <span className="mono" style={{ color: sseRunning || isAutoMode ? C_GOOD : C_MUTED }}>
                     {activeFrame.stats?.rawCount ?? 0}
                     {sseMeta?.totalQueued ? `/${sseMeta.totalQueued}` : ''} gói
@@ -1032,7 +1035,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                 </div>
                 <div className="room-exhaust-metrics" style={{ borderTop: 'none', paddingTop: 0 }}>
                   <div className="room-exhaust-stat">
-                    <span>Curated hợp lệ</span>
+                    <span>Bản ghi hợp lệ</span>
                     <strong>{activeFrame.stats?.curatedCount ?? 0}</strong>
                   </div>
                   <div className="room-exhaust-stat">
@@ -1040,12 +1043,12 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                     <strong style={{ color: '#fbbf24' }}>{activeFrame.stats?.duplicateCount ?? 0}</strong>
                   </div>
                   <div className="room-exhaust-stat">
-                    <span>Gói dính bẫy</span>
+                    <span>Gói lỗi/nhiễu</span>
                     <strong style={{ color: '#fbbf24' }}>{activeFrame.stats?.trapCount ?? 0}</strong>
                   </div>
                   <div className="room-exhaust-stat">
-                    <span>Cảnh báo MAD</span>
-                    <strong style={{ color: '#ff8a80' }}>{activeFrame.stats?.alertCount ?? 0}</strong>
+                    <span>Cảnh báo bất thường</span>
+                    <strong style={{ color: '#f87171' }}>{activeFrame.stats?.alertCount ?? 0}</strong>
                   </div>
                 </div>
                 <div className="mad-toast-stack" aria-live="polite">
@@ -1071,12 +1074,12 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
         })()}
       </div>
 
-      <>
+      <section className="neon-section-block">
         <SectionHeading
-          title="Foreign Flow & Room Tracker"
-          note="Theo dõi đồng thời sức chứa room ngoại (cp & quy đổi tỷ VND), tốc độ tiêu thụ room, lũy kế mua/bán ròng và tác động vi cấu trúc giá/spread."
+          title="Theo dõi Room &amp; Dòng tiền khối ngoại"
+          note="Theo dõi đồng thời sức chứa room ngoại (cổ phiếu &amp; quy đổi tỷ VND), tốc độ tiêu thụ room, lũy kế mua/bán ròng và tác động lên giá/chênh lệch mua–bán."
         />
-        <div className="grid-2-weighted" style={{ marginTop: 14 }}>
+        <div className="grid-2-weighted">
           <div className="card-panel" id="foreign-room-tracker-panel" style={{ margin: 0 }}>
             <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))' }}>
               <div className="kpi-card">
@@ -1099,12 +1102,21 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                   Đã dùng: {foreignTracker.consumedPct != null ? `${foreignTracker.consumedPct.toFixed(1)}%` : '—'}
                 </div>
               </div>
-              <div className="kpi-card">
+              <div
+                className="kpi-card"
+                data-neon={
+                  foreignTracker.riskBand === 'CRITICAL'
+                    ? 'bear'
+                    : foreignTracker.riskBand === 'SUFFICIENT'
+                      ? 'bull'
+                      : undefined
+                }
+              >
                 <div className="kpi-label">Tỷ lệ dư địa (%)</div>
                 <div className="kpi-value" style={{
                   fontSize: 16,
                   color: foreignTracker.riskBand === 'CRITICAL' ? C_BAD
-                    : foreignTracker.riskBand === 'LOW' || foreignTracker.riskBand === 'WATCH' ? '#f4b942'
+                    : foreignTracker.riskBand === 'LOW' || foreignTracker.riskBand === 'WATCH' ? '#fbbf24'
                     : C_GOOD,
                 }}>
                   {foreignTracker.remainPct != null ? `${foreignTracker.remainPct.toFixed(2)}%` : '—'}
@@ -1136,13 +1148,13 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                 <div className="kpi-value" style={{
                   fontSize: 15,
                   color: foreignTracker.riskBand === 'CRITICAL' ? C_BAD
-                    : foreignTracker.riskBand === 'LOW' || foreignTracker.riskBand === 'WATCH' ? '#f4b942'
+                    : foreignTracker.riskBand === 'LOW' || foreignTracker.riskBand === 'WATCH' ? '#fbbf24'
                     : foreignTracker.riskBand === 'SUFFICIENT' ? C_GOOD : C_TEXT,
                 }}>
-                  {foreignTracker.riskBand === 'NO_DATA' ? 'NO DATA'
-                    : foreignTracker.riskBand === 'CRITICAL' ? 'CRITICAL <5%'
-                    : foreignTracker.riskBand === 'LOW' ? 'LOW <10%'
-                    : foreignTracker.riskBand === 'WATCH' ? 'WATCH <20%' : 'SUFFICIENT'}
+                  {foreignTracker.riskBand === 'NO_DATA' ? 'CHƯA CÓ'
+                    : foreignTracker.riskBand === 'CRITICAL' ? 'CẠN <5%'
+                    : foreignTracker.riskBand === 'LOW' ? 'THẤP <10%'
+                    : foreignTracker.riskBand === 'WATCH' ? 'THEO DÕI <20%' : 'AN TOÀN'}
                 </div>
                 <div className="kpi-sub">Ngưỡng 5% / 10% / 20%</div>
               </div>
@@ -1181,7 +1193,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                   margin: { l: 64, r: 56, t: 44, b: 44 },
                   legend: { orientation: 'h', y: 1.15, x: 0 },
                   shapes: [
-                    { type: 'line', xref: 'paper', x0: 0, x1: 1, yref: 'y2', y0: 20, y1: 20, line: { color: '#f4b942', width: 1, dash: 'dot' } },
+                    { type: 'line', xref: 'paper', x0: 0, x1: 1, yref: 'y2', y0: 20, y1: 20, line: { color: '#fbbf24', width: 1, dash: 'dot' } },
                     { type: 'line', xref: 'paper', x0: 0, x1: 1, yref: 'y2', y0: 10, y1: 10, line: { color: C_BAD, width: 1, dash: 'dot' } },
                     { type: 'line', xref: 'paper', x0: 0, x1: 1, yref: 'y2', y0: 5, y1: 5, line: { color: C_BAD, width: 1, dash: 'dash' } },
                   ],
@@ -1194,7 +1206,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
               </div>
             )}
 
-            {/* Room Exhaustion Alert Component (Bloom Evaluation) */}
+            {/* Room Exhaustion Alert Component */}
             {(() => {
               const ex = foreignTracker.exhaustionAlert;
               const levelCls =
@@ -1219,7 +1231,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                 <div className={`room-exhaust-card ${levelCls}`} id="room-exhaustion-alert-card" role="status">
                   <div className="room-exhaust-top">
                     <span className="room-exhaust-title">
-                      <AlertTriangle size={14} color={levelCls === 'critical' ? '#ff8a80' : levelCls === 'warning' ? '#fbbf24' : '#38bdf8'} />
+                      <AlertTriangle size={14} color={levelCls === 'critical' ? '#f87171' : levelCls === 'warning' ? '#fbbf24' : '#38bdf8'} />
                       <span>Cảnh báo Tốc độ Cạn Room ({tapeSym}): {ex.headline}</span>
                     </span>
                     <span className={`room-risk-pill ${levelCls === 'critical' ? 'critical' : levelCls === 'warning' ? 'low' : levelCls === 'watch' ? 'watch' : 'sufficient'}`}>
@@ -1279,12 +1291,12 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             )}
           </div>
 
-          <div className="card-panel" id="foreign-net-flow-panel" style={{ margin: 0 }}>
+          <div className="card-panel neon-dual-glow" id="foreign-net-flow-panel" style={{ margin: 0 }}>
             <SectionHeading title="Dòng tiền ngoại ròng &amp; So sánh Trung bình 10 phiên (MA10)" />
             {foreignTracker.providerSupportsConfirmedFlow ? (
               <>
                 <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
-                  <div className="kpi-card">
+                  <div className="kpi-card" data-neon={foreignTracker.netFlowWindow >= 0 ? 'bull' : 'bear'}>
                     <div className="kpi-label">Net flow cửa sổ</div>
                     <div className="kpi-value" style={{ color: foreignTracker.netFlowWindow >= 0 ? C_GOOD : C_BAD, fontSize: 15.5 }}>
                       {foreignTracker.netFlowWindow >= 0 ? '+' : ''}{fmtVnd(foreignTracker.netFlowWindow)} đ
@@ -1297,7 +1309,10 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                           : 'buy − sell xác nhận'}
                     </div>
                   </div>
-                  <div className="kpi-card">
+                  <div
+                    className="kpi-card"
+                    data-neon={(foreignHistory?.summary?.netFlowMa10Vnd ?? 0) >= 0 ? 'bull' : 'bear'}
+                  >
                     <div className="kpi-label">MA10 phiên ({tapeSym})</div>
                     <div className="kpi-value" style={{
                       color: (foreignHistory?.summary?.netFlowMa10Vnd ?? 0) >= 0 ? C_GOOD : C_BAD,
@@ -1382,7 +1397,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                           y: foreignHistory.series.map((pt: any) => pt.foreignNetVnd != null ? pt.foreignNetVnd / 1e9 : null),
                           marker: {
                             color: foreignHistory.series.map((pt: any) =>
-                              (pt.foreignNetVnd ?? 0) >= 0 ? 'rgba(38, 166, 154, 0.72)' : 'rgba(239, 83, 80, 0.72)',
+                              (pt.foreignNetVnd ?? 0) >= 0 ? 'rgba(52, 211, 153, 0.72)' : 'rgba(248, 113, 113, 0.72)',
                             ),
                           },
                           hovertemplate: '%{x}: %{y:+.2f} tỷ đ<extra></extra>',
@@ -1435,7 +1450,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                         y: foreignHistory.series.map((pt: any) => pt.dailyRoomDeltaPctPts),
                         marker: {
                           color: foreignHistory.series.map((pt: any) =>
-                            (pt.dailyRoomDeltaPctPts ?? 0) >= 0 ? 'rgba(38,166,154,0.65)' : 'rgba(239,83,80,0.65)',
+                            (pt.dailyRoomDeltaPctPts ?? 0) >= 0 ? 'rgba(52, 211, 153, 0.65)' : 'rgba(248, 113, 113, 0.65)',
                           ),
                         },
                       },
@@ -1463,7 +1478,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           </div>
         </div>
 
-        <div className="card-panel" id="foreign-watchlist-table-card" style={{ marginTop: 14 }}>
+        <div className="card-panel neon-dual-glow" id="foreign-watchlist-table-card" style={{ margin: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
             <SectionHeading title="Room &amp; Dư địa ngoại theo Watchlist" note="Nhấn vào mã để chuyển biểu đồ chi tiết phía trên; tách bạch trạng thái Room vs Flow theo hợp đồng nguồn." />
             <button
@@ -1500,8 +1515,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           {(sessionData?.foreignNetMeta?.rawUninferred || provider === 'SSI') && (
             <div className="callout info" style={{ marginTop: 10, marginBottom: 10 }}>
               <span>
-                <strong>Cờ dữ liệu thô (SSI · RAW_UNINFERRED):</strong> <code>foreignNetVal</code> được mở khóa hiển thị minh bạch trực tiếp từ SSI và gắn cờ{' '}
-                <strong>Dữ liệu thô · chưa suy diễn semantics</strong> (chưa gán nghĩa mua/bán chuẩn hóa).
+                <strong>Lưu ý dữ liệu khối ngoại SSI:</strong> Giá trị dòng tiền ròng hiển thị trực tiếp từ dữ liệu gốc của sàn và được gắn nhãn minh bạch để bạn đối chiếu cùng tỷ lệ room ngoại còn lại.
               </span>
             </div>
           )}
@@ -1516,7 +1530,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                   <th className="num">Sức chứa (VND)</th>
                   <th className="num">NN ròng (phiên)</th>
                   <th>Trạng thái Room</th>
-                  <th>Trạng thái Flow &amp; Semantics</th>
+                  <th>Nguồn dòng tiền</th>
                 </tr>
               </thead>
               <tbody>
@@ -1539,7 +1553,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                           className="btn"
                           style={{ padding: '2px 8px', fontSize: 12, fontWeight: 700 }}
                           onClick={() => selectTapeSymbol(r.symbol, true)}
-                          aria-label={`Chọn mã ${r.symbol} trong Foreign Flow Tracker`}
+                          aria-label={`Chọn mã ${r.symbol} trong bảng theo dõi khối ngoại`}
                         >
                           {r.symbol}
                         </button>
@@ -1555,7 +1569,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                       </td>
                       <td>
                         <span className={`room-risk-pill ${roomOk ? 'sufficient' : 'nodata'}`}>
-                          {roomOk ? 'Room: Xác nhận' : 'Room: Chưa có'}
+                          {roomOk ? 'Đã xác nhận' : 'Chưa có'}
                         </span>
                       </td>
                       <td>
@@ -1569,17 +1583,17 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                           }`}
                           title={
                             isRawUninferred
-                              ? 'Dữ liệu thô từ SSI chưa qua suy diễn semantics mua/bán'
+                              ? 'Giá trị trực tiếp từ nguồn SSI'
                               : undefined
                           }
                         >
                           {r.foreignNetVal == null
-                            ? 'Flow: Chưa có'
+                            ? 'Chưa có'
                             : isRawUninferred
-                              ? `Thô · Chưa suy diễn (${r.foreignFlowSource === 'DERIVED_ROOM' ? 'ΔRoom' : 'SSI'})`
+                              ? `Dữ liệu gốc (${r.foreignFlowSource === 'DERIVED_ROOM' ? 'ΔRoom' : 'SSI'})`
                               : r.foreignFlowSource === 'DERIVED_ROOM'
-                                ? 'Flow: ΔRoom×Mid'
-                                : 'Flow: Buy−Sell'}
+                                ? 'Suy từ ΔRoom'
+                                : 'Mua − Bán trực tiếp'}
                         </span>
                       </td>
                     </tr>
@@ -1589,10 +1603,10 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             </table>
           </div>
           <div className="small-caption" style={{ marginBottom: 0 }}>
-            <strong>Provenance:</strong> Room = <code>foreignRemain / foreignRoom</code> (đơn vị cổ phiếu, quy đổi VND theo mid gần nhất); Flow ưu tiên cặp counter <code>Buy − Sell</code> (<code>ssi_room / d_f_net_val</code>), tự động nội suy <code>−Δf_remain × Mid</code> khi chỉ có chuỗi room, và gắn cờ <code>RAW_UNINFERRED</code> đối với dữ liệu thô SSI chưa suy diễn semantics.
+            <strong>Ghi chú nguồn dữ liệu:</strong> Dư địa sở hữu tính bằng tỷ lệ room còn lại trên tổng room (quy đổi VND theo giá mid gần nhất); dòng tiền ròng ưu tiên trực tiếp từ cặp Mua − Bán, hoặc ước tính từ biến động room khi thiếu dữ liệu đối ứng.
           </div>
         </div>
-      </>
+      </section>
 
       <WatchlistHeatmap
         symbols={symbols}
@@ -1648,8 +1662,8 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                         tapeViewModel.summary.changePct == null
                           ? '#d1d4dc'
                           : tapeViewModel.summary.changePct >= 0
-                            ? '#4dd0c1'
-                            : '#ff8a80',
+                            ? '#34d399'
+                            : '#f87171',
                     }}
                   >
                     {tapeViewModel.summary.changePct != null
@@ -1837,13 +1851,13 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             </div>
             <div className="tv-tape-cell">
               <span className="tv-tape-cell-label">Bid 3 mức (+)</span>
-              <span className="tv-tape-cell-val" style={{ color: '#4dd0c1' }}>
+              <span className="tv-tape-cell-val" style={{ color: '#34d399' }}>
                 {activeHudRow?.depth_bid_vnd != null ? `${fmtVnd(activeHudRow.depth_bid_vnd)} đ` : '—'}
               </span>
             </div>
             <div className="tv-tape-cell">
               <span className="tv-tape-cell-label">Ask 3 mức (−)</span>
-              <span className="tv-tape-cell-val" style={{ color: '#ff7b78' }}>
+              <span className="tv-tape-cell-val" style={{ color: '#f87171' }}>
                 {activeHudRow?.depth_ask_vnd != null ? `${fmtVnd(activeHudRow.depth_ask_vnd)} đ` : '—'}
               </span>
             </div>
@@ -1856,8 +1870,8 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                     activeHudRow?.obi == null
                       ? '#d1d4dc'
                       : activeHudRow.obi >= 0
-                        ? '#4dd0c1'
-                        : '#ff7b78',
+                        ? '#34d399'
+                        : '#f87171',
                 }}
               >
                 {activeHudRow?.obi != null
@@ -1953,16 +1967,17 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
         />
       )}
 
-      <SectionHeading
-        title="Watchlist · snapshot gần nhất theo mã"
-        note="Nhấp tiêu đề cột để sắp xếp, nhấp dòng hoặc dùng phím ↑ / ↓ để chuyển mã trên biểu đồ."
-      />
-      {sortedWatchlist.length === 0 ? (
-        <div className="callout info">
-          Không có snapshot phù hợp bộ lọc. Chọn mã khác hoặc kiểm tra lại nguồn dữ liệu.
-        </div>
-      ) : (
-        <div className="card-panel" tabIndex={0} onKeyDown={handleWatchlistKeyDown}>
+      <section className="neon-section-block">
+        <SectionHeading
+          title="Bảng theo dõi cổ phiếu · Trạng thái gần nhất theo mã"
+          note="Nhấp tiêu đề cột để sắp xếp, nhấp dòng hoặc dùng phím ↑ / ↓ để chuyển mã trên biểu đồ."
+        />
+        {sortedWatchlist.length === 0 ? (
+          <div className="callout info" style={{ margin: 0 }}>
+            Không có snapshot phù hợp bộ lọc. Chọn mã khác hoặc kiểm tra lại nguồn dữ liệu.
+          </div>
+        ) : (
+          <div className="card-panel neon-dual-glow" style={{ margin: 0 }} tabIndex={0} onKeyDown={handleWatchlistKeyDown}>
           <div className="table-wrap">
             <table className="neo-table">
               <thead>
@@ -2181,9 +2196,10 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           </div>
         </div>
       )}
+      </section>
 
       {trendData.length > 0 && (
-        <details className="expander" open style={{ marginTop: 14 }}>
+        <details className="expander" open>
           <summary>Diễn biến thanh khoản liên phiên ({trends.length} phiên)</summary>
           <div className="expander-body">
             <PlotlyChart
@@ -2205,7 +2221,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
         </details>
       )}
 
-      <details className="expander" style={{ marginTop: 14 }}>
+      <details className="expander">
         <summary>Phạm vi sử dụng &amp; độ bao phủ nghiên cứu</summary>
         <div className="expander-body">
           <div className="callout info">
@@ -2224,17 +2240,17 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
               <div className="m-val">{ds.n_symbols ?? '—'}</div>
             </div>
             <div className="metric-card">
-              <div className="m-label">Snapshot curated</div>
+              <div className="m-label">Điểm dữ liệu đã lưu</div>
               <div className="m-val">{(ds.n_snapshots ?? 0).toLocaleString('en-US')}</div>
             </div>
             <div className="metric-card">
-              <div className="m-label">Lệnh test OOS</div>
+              <div className="m-label">Lệnh kiểm chứng</div>
               <div className="m-val">{(summary?.orders?.n ?? 0).toLocaleString('en-US')}</div>
             </div>
             {q && q.n_raw_total ? (
               <>
                 <div className="metric-card">
-                  <div className="m-label">RAW được chuẩn hóa</div>
+                  <div className="m-label">Dữ liệu đạt chuẩn</div>
                   <div className="m-val">
                     {((q.n_curated_total / Math.max(q.n_raw_total, 1)) * 100).toFixed(1)}%
                   </div>

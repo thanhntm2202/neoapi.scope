@@ -252,8 +252,10 @@ export function runTwapSequentialReplay(params: {
       // Fill any remainder from subsequent real snapshots within [targetTsMs, windowEndMs] via participation rate
       let sliceFilledFlow = 0;
       if (remSlice > 0) {
-        const subSnaps = snapsSym.filter((r) => r.ts_ms > targetTsMs && r.ts_ms <= windowEndMs);
-        for (const row of subSnaps) {
+        const startIdx = searchTsRight(snapsSym, targetTsMs);
+        const endIdx = searchTsRight(snapsSym, windowEndMs);
+        for (let j = startIdx; j < endIdx; j++) {
+          const row = snapsSym[j];
           if (remSlice <= 0) break;
           if (isFiniteNum(row.mid) && row.mid > 0) lastValidMid = row.mid;
           const cap = isFiniteNum(row.d_vol) && row.d_vol > 0 ? rho * row.d_vol : 0;

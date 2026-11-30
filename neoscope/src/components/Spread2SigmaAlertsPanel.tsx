@@ -84,7 +84,7 @@ export const Spread2SigmaAlertsPanel: React.FC<Spread2SigmaAlertsPanelProps> = (
         name: 'Ngưỡng +2σ (μ + 2σ)',
         x: xs,
         y: ordered.map((b) => b.threshold2SigmaBps ?? 0),
-        marker: { color: '#f59e0b' },
+        marker: { color: '#fbbf24' },
       },
       {
         type: 'bar',
@@ -117,13 +117,12 @@ export const Spread2SigmaAlertsPanel: React.FC<Spread2SigmaAlertsPanelProps> = (
               </span>
             </span>
             <h4 className="narrative-title">
-              Cảnh báo Bid-Ask Spread vượt ngưỡng 2 độ lệch chuẩn (&gt; μ₁₀ + 2σ₁₀)
+              Cảnh báo chênh lệch mua–bán giãn rộng bất thường (&gt; 2 độ lệch chuẩn)
             </h4>
           </div>
           <p className="small-caption" style={{ margin: 0 }}>
-            Tính trung bình (μ) và độ lệch chuẩn mẫu (σ) của <code>spread_bps</code> trên{' '}
-            <strong>{windowLabel}</strong> trong phiên khớp lệnh liên tục (LO), phát hiện các đợt chênh lệch mua–bán vượt{' '}
-            <code>μ + 2σ</code> tại phiên <strong>{data?.targetSession || session}</strong>.
+            Tính mức trung bình (μ) và biên dao động chuẩn (σ) của chênh lệch mua–bán trên{' '}
+            <strong>{windowLabel}</strong> trong giờ khớp lệnh liên tục, phát hiện các nhịp giãn rộng bất thường tại phiên <strong>{data?.targetSession || session}</strong>.
           </p>
         </div>
 
@@ -182,19 +181,19 @@ export const Spread2SigmaAlertsPanel: React.FC<Spread2SigmaAlertsPanelProps> = (
           <KpiGrid
             cards={[
               {
-                label: 'Sự kiện vượt +2 SD',
+                label: 'Sự kiện vượt +2 độ lệch chuẩn',
                 value: String(data.totalAlerts ?? 0),
                 sub: `${data.criticalCount ?? 0} nghiêm trọng (≥3σ) · ${data.warningCount ?? 0} cảnh báo`,
                 color: data.totalAlerts > 0 ? C_BAD : C_GOOD,
               },
               {
-                label: 'Mã vượt ngưỡng +2 SD',
+                label: 'Mã vượt ngưỡng +2σ',
                 value: `${data.alertedSymbolsCount ?? 0}/${baselines.length}`,
                 sub: `trong phiên ${data.targetSession}`,
-                color: '#f59e0b',
+                color: '#fbbf24',
               },
               {
-                label: 'Z-score đỉnh phiên',
+                label: 'Mức đột biến đỉnh phiên',
                 value: maxZSession ? `${maxZSession.z.toFixed(2)}σ` : '—',
                 sub: maxZSession ? `Mã ${maxZSession.symbol}` : 'Chưa có dữ liệu',
                 color: C_ACCENT,
@@ -256,7 +255,7 @@ export const Spread2SigmaAlertsPanel: React.FC<Spread2SigmaAlertsPanelProps> = (
                       {fmtNum(b.threshold2SigmaBps, 2)} bps
                     </td>
                     <td className="num">{fmtNum(b.maxSpreadBps, 2)} bps</td>
-                    <td className="num" style={{ fontWeight: 700, color: b.status === 'ALERT' ? '#ff8a80' : '#d1d4dc' }}>
+                    <td className="num" style={{ fontWeight: 700, color: b.status === 'ALERT' ? '#f87171' : '#e2e8f0' }}>
                       {b.maxZ !== null ? `${fmtNum(b.maxZ, 2)}σ` : '—'}
                     </td>
                     <td className="num">{b.episodeCount}</td>
@@ -345,7 +344,7 @@ export const Spread2SigmaAlertsPanel: React.FC<Spread2SigmaAlertsPanelProps> = (
                             className={`rank-delta-chip ${a.severity === 'CRITICAL' ? 'down' : 'flat'}`}
                             style={
                               a.severity === 'WARNING'
-                                ? { background: 'rgba(245, 158, 11, 0.16)', color: '#fbbf24' }
+                                ? { background: 'rgba(251, 191, 36, 0.16)', color: '#fbbf24' }
                                 : undefined
                             }
                           >
@@ -361,7 +360,7 @@ export const Spread2SigmaAlertsPanel: React.FC<Spread2SigmaAlertsPanelProps> = (
                             ? `${Math.round(a.bid1).toLocaleString('en-US')} / ${Math.round(a.ask1).toLocaleString('en-US')}`
                             : '—'}
                         </td>
-                        <td className="num" style={{ fontWeight: 700, color: '#ff8a80' }}>
+                        <td className="num" style={{ fontWeight: 700, color: '#f87171' }}>
                           {fmtNum(a.spreadBps, 2)} bps
                         </td>
                         <td className="num">{fmtNum(a.threshold2SigmaBps, 2)} bps</td>
@@ -370,7 +369,7 @@ export const Spread2SigmaAlertsPanel: React.FC<Spread2SigmaAlertsPanelProps> = (
                           {fmtNum(a.zScore, 2)}σ
                         </td>
                         <td className="num">
-                          {a.tickCount} tick ({a.durationS}s)
+                          {a.tickCount} nhịp ({a.durationS}s)
                         </td>
                         {onSimulateAtAlert && (
                           <td>

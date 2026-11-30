@@ -611,7 +611,7 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
   };
 
   if (!alerts.length) {
-    return <div className="callout warning">Chưa có cảnh báo — chạy `neoscope analyze`.</div>;
+    return <div className="callout warning">Chưa có cảnh báo nào được ghi nhận trong phiên này — vui lòng chọn phiên khác hoặc làm mới dữ liệu.</div>;
   }
 
   const p1Count = filtered.filter((a) => (a.priority || 'P3') === 'P1').length;
@@ -622,9 +622,8 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
     <div>
       <h2 className="page-subheader">Cảnh báo · Điều gì bất thường, xảy ra khi nào và vì sao?</h2>
       <p className="page-caption">
-        Ngưỡng suy từ thống kê: baseline expanding theo mã × bucket 15&apos; (tôn trọng hình chữ U
-        nội ngày), cổng z + phân vị 99% + dai dẳng ≥ 3 tick + cooldown 60s. Mỗi cảnh báo mang bằng
-        chứng đầy đủ.
+        Ngưỡng cảnh báo được tính tự động theo từng mã và khung giờ 15 phút (tôn trọng hình chữ U
+        trong ngày), yêu cầu vượt đồng thời ngưỡng thống kê, phân vị 99% và duy trì tối thiểu 3 nhịp liên tiếp.
       </p>
 
       {liveOverlayEnabled && realtimeSnapshot && (
@@ -632,25 +631,25 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
           <div className="h2h-header-row" style={{ marginBottom: 8 }}>
             <div>
               <div className="narrative-head" style={{ marginBottom: 2 }}>
-                <span className="narrative-badge">Luồng Giám sát Thời gian thực · SSE</span>
+                <span className="narrative-badge">Luồng giám sát trực tiếp</span>
                 <h4 className="narrative-title">
-                  Cảnh báo MAD &amp; Bẫy Dữ liệu Trực tiếp (Tự động cập nhật)
+                  Cảnh báo bất thường &amp; Bộ lọc dữ liệu trực tiếp
                 </h4>
               </div>
               <p className="small-caption" style={{ margin: 0 }}>
-                Phát hiện đồng thời các cú sốc Spread/Depth/OBI/Room Ngoại và 12 loại bẫy dữ liệu RAW ngay khi gói tin đi qua engine.
+                Phát hiện đồng thời các cú sốc chênh lệch mua–bán, hụt độ sâu, mất cân bằng sổ lệnh, room ngoại và lỗi dữ liệu ngay khi nhịp mới xuất hiện.
               </p>
             </div>
-            <span className="mono" style={{ fontSize: 11.5, color: '#4dd0c1' }}>
-              {realtimeSnapshot.recentAlerts.length} cảnh báo · {realtimeSnapshot.recentTraps.length} sự kiện bẫy
+            <span className="mono" style={{ fontSize: 11.5, color: '#34d399' }}>
+              {realtimeSnapshot.recentAlerts.length} cảnh báo · {realtimeSnapshot.recentTraps.length} gói nhiễu đã chặn
             </span>
           </div>
 
           <div className="rt-live-feed-grid" style={{ marginBottom: 0 }}>
             <div className="sse-stage-box">
               <div className="sse-stage-head">
-                <span>Cảnh báo MAD &amp; Room Ngoại gần nhất</span>
-                <span className="mono" style={{ color: '#ff8a80' }}>
+                <span>Cảnh báo bất thường &amp; Room ngoại gần nhất</span>
+                <span className="mono" style={{ color: '#f87171' }}>
                   {realtimeSnapshot.recentAlerts.length} sự kiện
                 </span>
               </div>
@@ -696,16 +695,16 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
                 </div>
               ) : (
                 <div className="small-caption" style={{ margin: 0 }}>
-                  Đang quét luồng tick để tìm điểm bền vững n=3 vượt ±3 MAD…
+                  Đang quét luồng giao dịch để phát hiện bất thường bền vững (≥ 3 nhịp liên tiếp vượt ngưỡng)…
                 </div>
               )}
             </div>
 
             <div className="sse-stage-box">
               <div className="sse-stage-head">
-                <span>Nhật ký Bẫy Dữ liệu RAW vừa chặn</span>
+                <span>Nhật ký lọc nhiễu dữ liệu vừa chặn</span>
                 <span className="mono" style={{ color: '#fbbf24' }}>
-                  {realtimeSnapshot.stats.trapCount} gói dính bẫy
+                  {realtimeSnapshot.stats.trapCount} gói đã lọc
                 </span>
               </div>
               {realtimeSnapshot.recentTraps.length > 0 ? (
@@ -713,11 +712,11 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
                   <table className="neo-table compact">
                     <thead>
                       <tr>
-                        <th>Seq</th>
+                        <th>STT</th>
                         <th>Giờ</th>
                         <th>Mã</th>
-                        <th>Pha</th>
-                        <th>Cờ bẫy</th>
+                        <th>Phiên</th>
+                        <th>Lý do lọc</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1131,16 +1130,16 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
             <div className="narrative-head" style={{ marginBottom: 4 }}>
               <span className="narrative-badge">
                 <BellPlus size={12} style={{ marginRight: 4, verticalAlign: '-1px' }} />
-                Cảnh báo tùy chỉnh · Ngưỡng thủ công của Nhà phân tích
+                Cảnh báo tùy chỉnh · Ngưỡng thủ công của nhà phân tích
               </span>
               <h4 className="narrative-title">
-                Cảnh báo Tùy chỉnh theo Ngưỡng Thủ công (Custom Alert Rules &amp; Violations)
+                Thiết lập quy tắc cảnh báo tùy chỉnh
               </h4>
             </div>
             <p className="small-caption" style={{ margin: 0 }}>
               Tạo quy tắc ngưỡng cố định (ví dụ <code>LHS &lt; 10</code>, <code>σ &gt; 50 bps</code>,{' '}
               <code>Spread &gt; 25 bps</code>) và quét độc lập thành danh sách vi phạm riêng biệt bên dưới
-              không trộn lẫn với bộ phát hiện MAD thống kê.
+              mà không trộn lẫn với bộ phát hiện bất thường thống kê.
             </p>
           </div>
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -1395,8 +1394,8 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
                       <td style={{ fontWeight: 700 }}>{v.symbol}</td>
                       <td>{v.ruleName}</td>
                       <td className="num mono">
-                        <strong style={{ color: '#ff8a80' }}>{fmtNum(v.observedValue, 2)}</strong>{' '}
-                        <span style={{ color: '#787b86' }}>
+                        <strong style={{ color: '#f87171' }}>{fmtNum(v.observedValue, 2)}</strong>{' '}
+                        <span style={{ color: '#8b99b0' }}>
                           ({v.operator === 'lt' ? '<' : '>'} {v.threshold}
                           {unit ? ` ${unit}` : ''})
                         </span>
@@ -1404,8 +1403,8 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
                       <td className="num" style={{ color: '#fbbf24' }}>
                         {v.deviationText}
                       </td>
-                      <td className="mono" style={{ fontSize: 11, color: isLive ? '#4dd0c1' : '#94a3b8' }}>
-                        {isLive ? `LIVE · ${v.sourceKind}` : v.sourceKind}
+                      <td className="mono" style={{ fontSize: 11, color: isLive ? '#34d399' : '#94a3b8' }}>
+                        {isLive ? `Trực tiếp · ${v.sourceKind}` : v.sourceKind}
                       </td>
                       <td>
                         {onSimulateAtAlert ? (
@@ -1436,14 +1435,14 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
             <div className="narrative-head" style={{ marginBottom: 4 }}>
               <span className="narrative-badge">
                 <SlidersHorizontal size={12} style={{ marginRight: 4, verticalAlign: '-1px' }} />
-                Bloom #6 · Sáng tạo &amp; Hiệu chỉnh Ngưỡng
+                Hiệu chỉnh độ nhạy ngưỡng cảnh báo
               </span>
               <h4 className="narrative-title">
-                Phòng thí nghiệm Ngưỡng Cảnh báo (Alert Rule &amp; Threshold Lab)
+                Phòng thí nghiệm điều chỉnh ngưỡng cảnh báo
               </h4>
             </div>
             <p className="small-caption" style={{ margin: 0 }}>
-              Thay đổi trực tiếp ngưỡng z-score, phân vị đuôi, độ dai dẳng và cooldown rồi chạy lại toàn bộ thuật toán expanding trên mọi phiên curated.
+              Thay đổi trực tiếp cổng z-score, phân vị đuôi, số nhịp duy trì và thời gian giãn cách rồi chạy thử trên toàn bộ các phiên đã lưu.
             </p>
           </div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -1726,16 +1725,16 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
             <div className="narrative-head" style={{ marginBottom: 4 }}>
               <span className="narrative-badge">
                 <CandlestickChart size={12} style={{ marginRight: 4, verticalAlign: '-1px' }} />
-                Bloom #5 · Event Study Hậu Cảnh Báo ({mode})
+                Diễn biến thanh khoản trước &amp; sau cảnh báo
               </span>
               <h4 className="narrative-title">
-                Nghiên cứu Tác động Vi cấu trúc Hậu Cảnh báo (Post-Alert Event Study)
+                Tác động vi cấu trúc quanh thời điểm cảnh báo
               </h4>
             </div>
             <p className="small-caption" style={{ margin: 0 }}>
-              Đo trực tiếp diễn biến <strong>ΔSpread (bps)</strong>, <strong>% Độ sâu sổ lệnh</strong> và{' '}
-              <strong>|Log-Return| (bps)</strong> quanh mốc phát cảnh báo <code>t0</code> từ -5 phút đến +10 phút
-              so với nền pre-event [-5m, -1m] — <strong>hoạt động trên cả SYNTHETIC lẫn LIVE mà không cần ground-truth label</strong>.
+              Đo trực tiếp biến động <strong>ΔSpread (bps)</strong>, <strong>% Độ sâu sổ lệnh</strong> và{' '}
+              <strong>Biên độ giá (bps)</strong> quanh mốc phát cảnh báo <code>t0</code> từ -5 phút đến +10 phút
+              so với giai đoạn trước đó — áp dụng được cho cả dữ liệu thật lẫn dữ liệu mô phỏng.
             </p>
           </div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -1753,7 +1752,7 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
         </div>
 
         {eventStudyLoading ? (
-          <div className="small-caption">Đang tính Event Study quanh cửa sổ t0 (-5m → +10m)…</div>
+          <div className="small-caption">Đang tính diễn biến quanh cửa sổ t0 (-5m → +10m)…</div>
         ) : eventStudy && Array.isArray(eventStudy.points) && eventStudy.points.length > 0 ? (
           <>
             <div className="metric-grid" style={{ marginBottom: 12 }}>
@@ -1776,7 +1775,7 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
               </div>
               <div className="metric-card">
                 <div className="m-label">Đáy độ sâu sổ quanh t0</div>
-                <div className="m-val" style={{ color: '#ff8a80' }}>
+                <div className="m-val" style={{ color: '#f87171' }}>
                   {eventStudy.summary?.troughDepthPct != null
                     ? `${Number(eventStudy.summary.troughDepthPct).toFixed(1)}%`
                     : '—'}
@@ -1785,13 +1784,13 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
               </div>
               <div className="metric-card">
                 <div className="m-label">Phục hồi sau +5 phút</div>
-                <div className="m-val" style={{ color: '#4dd0c1' }}>
+                <div className="m-val" style={{ color: '#34d399' }}>
                   {eventStudy.summary?.post5mDepthPct != null
                     ? `${Number(eventStudy.summary.post5mDepthPct).toFixed(1)}%`
                     : '—'}
                 </div>
                 <div className="m-delta">
-                  |Ret| +5m:{' '}
+                  Biến động +5m:{' '}
                   {eventStudy.summary?.post5mAbsMoveBps != null
                     ? `${Number(eventStudy.summary.post5mAbsMoveBps).toFixed(1)} bps`
                     : '—'}
@@ -1807,7 +1806,7 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
                   x: eventStudy.points.map((p: any) => p.label),
                   y: eventStudy.points.map((p: any) => p.meanSpreadDeltaBps),
                   name: 'ΔSpread trung bình (bps)',
-                  line: { color: '#f59e0b', width: 2.6 },
+                  line: { color: '#fbbf24', width: 2.6 },
                   marker: { size: 7 },
                 },
                 {

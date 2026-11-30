@@ -269,7 +269,7 @@ export const ValidationPage: React.FC<ValidationPageProps> = ({ dataset = '', su
   }, [extra.resilience]);
 
   if (!metrics.length) {
-    return <div className="callout warning">Chưa có kết quả kiểm chứng — chạy `neoscope validate`.</div>;
+    return <div className="callout warning">Chưa có kết quả kiểm chứng cho bộ dữ liệu này — vui lòng chọn nguồn dữ liệu đầy đủ hoặc làm mới dữ liệu.</div>;
   }
 
   const bootFl = summary?.bootstrap_full_vs_ladder;
@@ -311,13 +311,12 @@ export const ValidationPage: React.FC<ValidationPageProps> = ({ dataset = '', su
             Kiểm chứng · Ước tính đáng tin đến đâu?
           </h2>
           <p className="page-caption" style={{ marginBottom: 6 }}>
-            Walk-forward 5 folds (train 1..k → test k+1), bootstrap THEO CỤM PHIÊN, độ phủ PI + Wilson
-            CI, phân rã theo chế độ phủ sổ. Đưa cả điểm yếu lên giao diện là chủ đích: kết quả không
-            được trình bày vượt quá khả năng mô hình.
+            Kiểm chứng cuốn chiếu qua từng kỳ (huấn luyện trên phiên trước, kiểm tra trên phiên sau),
+            ước lượng độ tin cậy theo cụm phiên và tách riêng phần lệnh vượt sổ để phản ánh trung thực khả năng mô hình.
           </p>
         </div>
         <button type="button" id="export-oos-csv-btn" className="btn" onClick={exportOosReportCsv}>
-          <Download size={14} /> Xuất báo cáo OOS (.csv)
+          <Download size={14} /> Xuất báo cáo kiểm chứng (.csv)
         </button>
       </div>
 
@@ -351,19 +350,37 @@ export const ValidationPage: React.FC<ValidationPageProps> = ({ dataset = '', su
                 </tr>
               </thead>
               <tbody>
-                {metrics.map((r, i) => (
-                  <tr key={i}>
-                    <td>{r.model}</td>
-                    <td>{r.group}</td>
-                    <td className="num">{r.n}</td>
-                    <td className="num">{Number(r.mae_bps).toFixed(2)}</td>
-                    <td className="num">{Number(r.rmse_bps).toFixed(2)}</td>
-                    <td className="num">
-                      {r.bias_bps >= 0 ? '+' : ''}
-                      {Number(r.bias_bps).toFixed(2)}
-                    </td>
-                  </tr>
-                ))}
+                {metrics.map((r, i) => {
+                  const modelLabel =
+                    r.model === 'full'
+                      ? 'Đầy đủ (Sổ lệnh + Tác động)'
+                      : r.model === 'ladder_only'
+                        ? 'Chỉ quét sổ lệnh'
+                        : r.model === 'naive_mid'
+                          ? 'Giá giữa đơn giản'
+                          : r.model;
+                  const groupLabel =
+                    r.group === 'large'
+                      ? 'VN30 lớn'
+                      : r.group === 'thin'
+                        ? 'Midcap mỏng'
+                        : r.group === 'ALL'
+                          ? 'Toàn bộ'
+                          : r.group;
+                  return (
+                    <tr key={i}>
+                      <td>{modelLabel}</td>
+                      <td>{groupLabel}</td>
+                      <td className="num">{r.n}</td>
+                      <td className="num">{Number(r.mae_bps).toFixed(2)}</td>
+                      <td className="num">{Number(r.rmse_bps).toFixed(2)}</td>
+                      <td className="num">
+                        {r.bias_bps >= 0 ? '+' : ''}
+                        {Number(r.bias_bps).toFixed(2)}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -388,19 +405,35 @@ export const ValidationPage: React.FC<ValidationPageProps> = ({ dataset = '', su
                 </tr>
               </thead>
               <tbody>
-                {mcov.map((r, i) => (
-                  <tr key={i}>
-                    <td>{r.model}</td>
-                    <td>{r.regime}</td>
-                    <td className="num">{r.n}</td>
-                    <td className="num">{Number(r.mae_bps).toFixed(2)}</td>
-                    <td className="num">{Number(r.rmse_bps).toFixed(2)}</td>
-                    <td className="num">
-                      {r.bias_bps >= 0 ? '+' : ''}
-                      {Number(r.bias_bps).toFixed(2)}
-                    </td>
-                  </tr>
-                ))}
+                {mcov.map((r, i) => {
+                  const modelLabel =
+                    r.model === 'full'
+                      ? 'Đầy đủ (Sổ lệnh + Tác động)'
+                      : r.model === 'ladder_only'
+                        ? 'Chỉ quét sổ lệnh'
+                        : r.model === 'naive_mid'
+                          ? 'Giá giữa đơn giản'
+                          : r.model;
+                  const regimeLabel =
+                    r.regime === 'beyond_book'
+                      ? 'Vượt độ sâu sổ'
+                      : r.regime === 'in_book'
+                        ? 'Trong độ sâu sổ'
+                        : r.regime;
+                  return (
+                    <tr key={i}>
+                      <td>{modelLabel}</td>
+                      <td>{regimeLabel}</td>
+                      <td className="num">{r.n}</td>
+                      <td className="num">{Number(r.mae_bps).toFixed(2)}</td>
+                      <td className="num">{Number(r.rmse_bps).toFixed(2)}</td>
+                      <td className="num">
+                        {r.bias_bps >= 0 ? '+' : ''}
+                        {Number(r.bias_bps).toFixed(2)}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -552,9 +585,9 @@ export const ValidationPage: React.FC<ValidationPageProps> = ({ dataset = '', su
       {extra.calibrationCurve.length > 0 && (
         <div className="card-panel" id="calibration-curve-card" style={{ marginTop: 16 }}>
           <div className="narrative-head" style={{ marginBottom: 8 }}>
-            <span className="narrative-badge">Bloom #5 · Độ tin cậy xác suất</span>
+            <span className="narrative-badge">Độ tin cậy xác suất dự báo</span>
             <h4 className="narrative-title">
-              Đường cong hiệu chỉnh đa mức tin cậy (50% / 80% / 90% / 95% · chế độ vượt sổ)
+              Đường cong hiệu chỉnh đa mức tin cậy (50% / 80% / 90% / 95% · lệnh vượt sổ)
             </h4>
           </div>
           <div className="grid-2">
@@ -623,7 +656,7 @@ export const ValidationPage: React.FC<ValidationPageProps> = ({ dataset = '', su
                         <td
                           className="num"
                           style={{
-                            color: Math.abs(c.calibrationGapPct) <= 5 ? '#4dd0c1' : '#fbbf24',
+                            color: Math.abs(c.calibrationGapPct) <= 5 ? '#34d399' : '#fbbf24',
                             fontWeight: 700,
                           }}
                         >
@@ -797,17 +830,17 @@ export const ValidationPage: React.FC<ValidationPageProps> = ({ dataset = '', su
             <div className="failure-header-row">
               <div>
                 <div className="narrative-head" style={{ marginBottom: 4 }}>
-                  <span className="narrative-badge">Phân tích sai số cực trị · OOS</span>
+                  <span className="narrative-badge">Phân tích các ca sai số lớn</span>
                   <h4 className="narrative-title">
-                    Top {allCases.length} ca dự báo sai số lớn nhất (Failure Case Explorer)
+                    Top {allCases.length} ca dự báo sai số lớn nhất cần lưu ý
                   </h4>
                 </div>
                 <div className="small-caption" style={{ margin: 0 }}>
-                  Tổng mẫu OOS: <strong>{Number(fc.totalOrders || 0).toLocaleString('en-US')}</strong>{' '}
+                  Tổng mẫu kiểm chứng: <strong>{Number(fc.totalOrders || 0).toLocaleString('en-US')}</strong>{' '}
                   lệnh · Ngoài khoảng dự báo 90%:{' '}
                   <strong>{Number(fc.outsidePiCount || 0).toLocaleString('en-US')}</strong> ca ·{' '}
                   <strong>{fc.beyondBookTopCount}/{allCases.length}</strong> ca sai số đỉnh nằm ở
-                  chế độ vượt sổ hiển thị.
+                  nhóm lệnh vượt sổ 3 bước giá.
                 </div>
               </div>
               <div className="failure-filter-row" role="group" aria-label="Lọc ca sai số">
@@ -864,7 +897,7 @@ export const ValidationPage: React.FC<ValidationPageProps> = ({ dataset = '', su
                           {c.sessionDate.slice(5)} · F{c.fold}
                         </td>
                         <td style={{ whiteSpace: 'nowrap' }}>
-                          <span style={{ color: c.side === -1 ? '#ff8a80' : '#4dd0c1', fontWeight: 700 }}>
+                          <span style={{ color: c.side === -1 ? '#f87171' : '#34d399', fontWeight: 700 }}>
                             {c.side === -1 ? 'BÁN' : 'MUA'}
                           </span>{' '}
                           · {fmtVnd(c.notionalVnd)}
@@ -874,7 +907,7 @@ export const ValidationPage: React.FC<ValidationPageProps> = ({ dataset = '', su
                         <td className="num">
                           <strong>{fmtNum(c.realizedIsBps, 1)}</strong>
                         </td>
-                        <td className="num" style={{ color: '#ff8a80', whiteSpace: 'nowrap' }}>
+                        <td className="num" style={{ color: '#f87171', whiteSpace: 'nowrap' }}>
                           <strong>{fmtNum(c.absErrorBps, 1)}</strong> bps
                         </td>
                         <td>
@@ -993,10 +1026,10 @@ export const ValidationPage: React.FC<ValidationPageProps> = ({ dataset = '', su
                         style={{
                           color:
                             row.deltaMaeBeyondBookBps == null
-                              ? '#787b86'
+                              ? '#8b99b0'
                               : Number(row.deltaMaeBeyondBookBps) < 0
-                                ? '#4dd0c1'
-                                : '#ff8a80',
+                                ? '#34d399'
+                                : '#f87171',
                           fontWeight: 700,
                         }}
                       >

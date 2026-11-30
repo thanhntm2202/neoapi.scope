@@ -33,23 +33,15 @@ export const HeroBanner: React.FC<{
   subtitle: string;
 }> = ({ brand, providerLabel, title, subtitle }) => (
   <div className="neoscope-hero">
-    <div className="hero-grid-layout">
-      <div className="hero-copy-col">
-        <div className="hero-brand-lockup">
-          <NeoScopeWordmark variant="hero" />
-          <span className="hero-brand-sep" aria-hidden="true">
-            /
-          </span>
-          <span className="hero-brand">
-            {providerLabel || brand.replace(/^NEOSCOPE\s*·?\s*/i, '')}
-          </span>
-        </div>
-        <h1 className="hero-title">{title}</h1>
-        <div className="hero-sub">{subtitle}</div>
+    <div className="hero-copy-col">
+      <div className="hero-brand-lockup">
+        <span className="hero-kicker-dot" aria-hidden="true" />
+        <span className="hero-brand">
+          {providerLabel || brand.replace(/^NEOSCOPE\s*·?\s*/i, '')}
+        </span>
       </div>
-      <div className="hero-crest-frame" aria-hidden="true">
-        <NeoScopeLogo variant="hero" />
-      </div>
+      <h1 className="hero-title">{title}</h1>
+      <div className="hero-sub">{subtitle}</div>
     </div>
   </div>
 );
@@ -99,22 +91,28 @@ export const PillRow: React.FC<{ items: PillItem[] }> = ({ items }) => (
 
 export const KpiGrid: React.FC<{ cards: KpiCardItem[] }> = ({ cards }) => (
   <div className="kpi-grid">
-    {cards.map((c, idx) => (
-      <div
-        key={idx}
-        className="kpi"
-        style={{ '--kpi-c': c.color || C_ACCENT } as React.CSSProperties}
-      >
-        <div className="k-top">
-          <span className="k-label">{c.label}</span>
-          {c.delta ? (
-            <span className={`k-delta ${c.delta_dir || 'flat'}`}>{c.delta}</span>
-          ) : null}
+    {cards.map((c, idx) => {
+      const neonCls =
+        c.delta_dir === 'down' || c.color === '#f87171' || c.color === '#fbbf24'
+          ? 'kpi-neon-bear'
+          : 'kpi-neon-bull';
+      return (
+        <div
+          key={idx}
+          className={`kpi ${neonCls}`}
+          style={{ '--kpi-c': c.color || C_ACCENT } as React.CSSProperties}
+        >
+          <div className="k-top">
+            <span className="k-label">{c.label}</span>
+            {c.delta ? (
+              <span className={`k-delta ${c.delta_dir || 'flat'}`}>{c.delta}</span>
+            ) : null}
+          </div>
+          <div className="k-value">{c.value}</div>
+          <div className="k-sub">{c.sub}</div>
         </div>
-        <div className="k-value">{c.value}</div>
-        <div className="k-sub">{c.sub}</div>
-      </div>
-    ))}
+      );
+    })}
   </div>
 );
 
@@ -150,14 +148,14 @@ export const AlertFeed: React.FC<{
             type="button"
             className="alert-item"
             onClick={() => onItemClick(item)}
-            aria-label={`Truy nguyên cảnh báo ${item.title} lúc ${item.time}`}
+            aria-label={`Xem chi tiết cảnh báo ${item.title} lúc ${item.time}`}
           >
             <span className={`tag ${item.priority.toLowerCase()}`}>{item.priority}</span>
             <div style={{ flex: 1 }}>
               <div className="a-main">{item.title}</div>
               <div className="a-sub">{item.sub}</div>
             </div>
-            <span className="a-jump">Truy nguyên →</span>
+            <span className="a-jump">Chi tiết →</span>
             <div className="a-time">{item.time}</div>
           </button>
         ) : (
@@ -180,7 +178,7 @@ export const Sparkline: React.FC<{ values: number[]; color?: string }> = ({
   color = C_ACCENT,
 }) => {
   if (!values || values.length < 2) {
-    return <span style={{ color: '#787b86', fontSize: 12 }}>—</span>;
+    return <span style={{ color: '#8b99b0', fontSize: 12 }}>—</span>;
   }
   const w = 116;
   const h = 24;
@@ -197,19 +195,19 @@ export const Sparkline: React.FC<{ values: number[]; color?: string }> = ({
   const lastCoord = coords[coords.length - 1];
   return (
     <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-      <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-label="LHS sparkline">
-        <polygon fill={color} fillOpacity="0.14" points={areaPts} />
+      <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-label="Biểu đồ xu hướng LHS">
+        <polygon fill={color} fillOpacity="0.16" points={areaPts} />
         <polyline
           fill="none"
           stroke={color}
-          strokeWidth="1.6"
+          strokeWidth="1.7"
           strokeLinecap="round"
           strokeLinejoin="round"
           points={pts}
         />
-        <circle cx={lastCoord[0]} cy={lastCoord[1]} r="2" fill={color} />
+        <circle cx={lastCoord[0]} cy={lastCoord[1]} r="2.2" fill={color} />
       </svg>
-      <span className="mono" style={{ fontSize: 11.5, color: '#d1d4dc', fontWeight: 600 }}>
+      <span className="mono" style={{ fontSize: 11.5, color: '#e2e8f0', fontWeight: 600 }}>
         {last.toFixed(1)}
       </span>
     </div>
@@ -226,16 +224,16 @@ export const NeoFooter: React.FC<{ provider: string; mode: string; configHash: s
       <NeoScopeLogo variant="mini" />
       <NeoScopeWordmark variant="strip" />
     </span>{' '}
-    — công cụ phân tích thanh khoản &amp; vi cấu trúc thị trường chứng khoán Việt Nam.
-    Sản phẩm phục vụ nghiên cứu và hỗ trợ ra quyết định; <b>không phải khuyến nghị đầu tư</b>, không đặt lệnh thật, không dự báo giá dài hạn.
+    — nền tảng phân tích thanh khoản &amp; vi cấu trúc thị trường chứng khoán Việt Nam.
+    Công cụ phục vụ nghiên cứu định lượng và hỗ trợ quyết định; <b>không phải khuyến nghị đầu tư</b>, không đặt lệnh giao dịch thật.
     <div className="f-row">
-      <span className="f-item">Nguồn dữ liệu: SSI FastConnect API v3 (NEO API dự phòng)</span>
-      <span className="f-item">Múi giờ chuẩn: Asia/Ho_Chi_Minh (UTC+7)</span>
+      <span className="f-item">Nguồn dữ liệu: SSI FastConnect &amp; kênh dự phòng NEO</span>
+      <span className="f-item">Múi giờ chuẩn: Việt Nam (UTC+7)</span>
       <span className="f-item">
         Chế độ: {mode} · Nguồn: {provider}
       </span>
       <span className="f-item">
-        config_hash: <code>{configHash.slice(0, 12)}…</code>
+        Mã cấu hình: <code>{configHash.slice(0, 12)}…</code>
       </span>
     </div>
   </div>

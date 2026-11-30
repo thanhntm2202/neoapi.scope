@@ -4,7 +4,17 @@ import { BookOpen, HelpCircle, X } from 'lucide-react';
 interface GlossaryModalProps {
   open: boolean;
   onClose: () => void;
-  onJumpToPage?: (page: 'overview' | 'liquidity' | 'execution-cost' | 'alerts' | 'validation' | 'data-quality' | 'methodology') => void;
+  onJumpToPage?: (
+    page:
+      | 'overview'
+      | 'liquidity'
+      | 'execution-cost'
+      | 'alerts'
+      | 'validation'
+      | 'news'
+      | 'data-quality'
+      | 'methodology',
+  ) => void;
 }
 
 const TERMS: { code: string; name: string; formula: string; meaning: string }[] = [
@@ -73,8 +83,8 @@ const WORKFLOW_STEPS: {
   {
     step: 'Bước 3',
     bloom: 'Đánh giá & Kiểm chứng',
-    title: 'Kiểm chứng OOS, Threshold Lab & Thử lỗi Chaos',
-    desc: 'Đối chiếu Calibration Curve, Top ca sai số cực trị, tinh chỉnh ngưỡng cảnh báo và kiểm thử resilience 429 / stale gap.',
+    title: 'Kiểm chứng ngoài mẫu, Tinh chỉnh ngưỡng & Thử tải kết nối',
+    desc: 'Đối chiếu độ tin cậy mô hình, xem các ca chênh lệch lớn nhất, tinh chỉnh ngưỡng cảnh báo và kiểm thử khả năng chịu lỗi khi mất kết nối.',
     target: 'validation',
     cta: 'Mở Kiểm chứng →',
   },
@@ -103,13 +113,13 @@ export const GlossaryModal: React.FC<GlossaryModalProps> = ({ open, onClose, onJ
       <div className="glossary-modal" onClick={(e) => e.stopPropagation()}>
         <div className="glossary-modal-head">
           <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-            <BookOpen size={17} color="#29b6f6" />
+            <BookOpen size={17} color="#38bdf8" />
             <div>
-              <h3 style={{ margin: 0, fontSize: 15.5, color: '#f0f3fa' }}>
+              <h3 style={{ margin: 0, fontSize: 15.5, color: '#f1f5f9' }}>
                 Từ điển Vi cấu trúc &amp; Quy trình Phân tích 3 Bước
               </h3>
-              <div style={{ fontSize: 11.5, color: '#8f98ad', marginTop: 2 }}>
-                Giải thích công thức chuẩn hóa, quy ước bps (1 bps = 0.01%) và luồng sử dụng theo thang Bloom
+              <div style={{ fontSize: 11.5, color: '#8b99b0', marginTop: 2 }}>
+                Giải thích công thức chuẩn hóa, quy ước bps (1 bps = 0.01%) và quy trình phân tích 3 bước
               </div>
             </div>
           </div>

@@ -97,3 +97,26 @@ test('buildLiquidityHeatmap2D falls back to d_vol * mid when d_val is 0 and hono
   assert.equal(cell.hueDeg, 4); // crimson outflow due to negative d_val_signed
 });
 
+test('buildLiquidityHeatmap2D computes pctVsRowAvg, flowSharePct, and estimatedImpactBps', () => {
+  const mat = buildLiquidityHeatmap2D({
+    symbols: ['HPG'],
+    barsLhs: [
+      { symbol: 'HPG', group: 'large', bar_ts: '2026-11-16T02:15:00.000Z', d_val: 1_000_000_000, ret_bps: 12, spread_bps: 10 },
+      { symbol: 'HPG', group: 'large', bar_ts: '2026-11-16T02:30:00.000Z', d_val: 3_000_000_000, ret_bps: -32, spread_bps: 44 },
+    ],
+    colorMode: 'directional',
+  });
+  const row = mat.yRows[0];
+  const slot1 = row.cells[0]!;
+  const slot2 = row.cells[1]!;
+
+  // Average = (1B + 3B) / 2 = 2B/min -> slot1 is -50%, slot2 is +50%
+  assert.ok(Math.abs(slot1.pctVsRowAvg - -50) < 1e-6);
+  assert.ok(Math.abs(slot2.pctVsRowAvg - 50) < 1e-6);
+  assert.ok(Math.abs(slot1.flowSharePct - 100) < 1e-6);
+  assert.ok(Math.abs(slot2.flowSharePct - -100) < 1e-6);
+  assert.ok(slot2.estimatedImpactBps > slot1.estimatedImpactBps);
+  assert.equal(slot2.liquidityImpactTier, 'elevated');
+});
+
+

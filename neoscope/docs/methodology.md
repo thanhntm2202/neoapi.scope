@@ -54,6 +54,16 @@ The separate paper simulator provides a transparent reference outcome: it assume
 
 The model comparison uses naive zero shortfall, visible-ladder-only, and full-feature estimates. Metrics are out-of-sample by session, with mean absolute error, root mean squared error, bias, interval coverage, and bootstrap uncertainty. Interpret the beyond-visible-book regime separately: in-book simulation outcomes are partly determined by the simulator's own book-sweep assumption and are not an independent test of predictive skill.
 
+To test order-slicing claims across an entire session rather than a single timestamp, the sequential TWAP replay engine (`runTwapSequentialReplay`) and its multi-timepoint batch benchmark (`POST /api/execution/twap-batch`) sample 30–50 timestamps evenly across `LO_AM` and `LO_PM` for both VN30 large-caps and thinner midcaps. Each point compares idealized 100%-replenishment slicing against sequential fills over real historical snapshots $t_0 + i \cdot \Delta t$ (with carried unfilled quantity and same-snapshot depletion guards) and reports median, p90, and unfilled-rate distributions of $\text{replenishmentGapBps} = \text{sequentialIsBps} - \text{idealizedIsBps}$.
+
+## Cross-source reconciliation (WS curated vs. REST DailyOHLC)
+
+In the Data Quality workbench (`GET /api/data-quality/reconciliation`), curated intraday streaming outputs (final session `last_price` / midpoint and deduplicated `cum_vol` guarded against `LATE_ARRIVAL`) are automatically reconciled against official SSI REST `DailyOHLCHistory` close price and total daily volume when REST data and matching session dates are available. The matrix reports price discrepancy in basis points ($\Delta\text{ Price bps}$) and `% Volume Coverage` per symbol so missing intraday capture windows are surfaced explicitly rather than silently patched.
+
+## Market news aggregation and 7-day sentiment trend
+
+The optional RSS News tab (`server/news/`, `src/news/`) aggregates Vietnamese financial headlines from configured RSS feeds (`VnExpress`, `CafeF`, `Tuổi Trẻ`, `VietnamNet`) over an auto-polling SSE stream (`GET /api/news/stream`). A deterministic keyword-intensity heuristic (`computeHeadlineIntensity`, `summarizeHeadlineSentiment`, `buildDailySentimentTrend7d`) scores headlines/summaries by weighted positive and negative financial terms, computes a 25-headline summary badge, and aggregates 7 consecutive `Asia/Ho_Chi_Minh` calendar days into daily average sentiment scores for a Recharts trend chart. This heuristic provides situational news context only; it is not an NLP causal signal or investment recommendation.
+
 ## Interpretation hierarchy
 
 1. Inspect source, session coverage, event/arrival timing, and quality flags.

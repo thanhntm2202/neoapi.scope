@@ -87,7 +87,7 @@ export const LhsHistoryAreaPanel: React.FC<LhsHistoryAreaPanelProps> = ({
           mode: 'lines',
           x: xDates,
           y: series.map((p) => p.lhsP75),
-          line: { width: 0, color: 'rgba(41, 98, 255, 0)' },
+          line: { width: 0, color: 'rgba(56, 189, 248, 0)' },
           showlegend: false,
           hoverinfo: 'skip',
         });
@@ -97,8 +97,8 @@ export const LhsHistoryAreaPanel: React.FC<LhsHistoryAreaPanelProps> = ({
           x: xDates,
           y: series.map((p) => p.lhsP25),
           fill: 'tonexty',
-          fillcolor: 'rgba(41, 98, 255, 0.10)',
-          line: { width: 0, color: 'rgba(41, 98, 255, 0)' },
+          fillcolor: 'rgba(56, 189, 248, 0.10)',
+          line: { width: 0, color: 'rgba(56, 189, 248, 0)' },
           name: 'Biên độ nội phiên (P25–P75)',
           hovertemplate: 'Phiên %{x}<br>P25: %{y:.1f}<extra></extra>',
         });
@@ -111,14 +111,14 @@ export const LhsHistoryAreaPanel: React.FC<LhsHistoryAreaPanelProps> = ({
       x: xDates,
       y: yPrimary,
       fill: 'tozeroy',
-      fillcolor: 'rgba(41, 182, 246, 0.20)',
-      name: metricMode === 'close' ? `${sym} · LHS cuối phiên` : `${sym} · LHS TB phiên`,
-      line: { color: '#29b6f6', width: 2.8, shape: 'spline', smoothing: 0.35 },
+      fillcolor: 'rgba(56, 189, 248, 0.18)',
+      name: metricMode === 'close' ? `${sym} · LHS cuối phiên` : `${sym} · LHS trung bình phiên`,
+      line: { color: '#38bdf8', width: 2.8, shape: 'spline', smoothing: 0.35 },
       marker: {
         size: xDates.map((d) => (d === session ? 11 : 7)),
         symbol: xDates.map((d) => (d === session ? 'diamond' : 'circle')),
-        color: xDates.map((d) => (d === session ? '#fbbf24' : '#29b6f6')),
-        line: { color: '#0b0f17', width: 1.5 },
+        color: xDates.map((d) => (d === session ? '#fbbf24' : '#38bdf8')),
+        line: { color: '#070b14', width: 1.5 },
       },
       hovertemplate: `${sym} · Phiên %{x}<br>LHS: %{y:.1f}/100<extra></extra>`,
     });
@@ -156,14 +156,14 @@ export const LhsHistoryAreaPanel: React.FC<LhsHistoryAreaPanelProps> = ({
       : '#f0f3fa';
 
   return (
-    <div className="card-panel" id="lhs-10session-area-card" style={{ marginTop: 18 }}>
+    <div className="card-panel" id="lhs-10session-area-card">
       <div className="probe-header-row" style={{ marginBottom: 10 }}>
         <div>
           <div className="narrative-head" style={{ marginBottom: 4 }}>
             <span className="narrative-badge">Xu hướng Đa phiên</span>
             <h3 className="sec-title" style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-              <TrendingUp size={15} color="#29b6f6" />
-              Diễn biến điểm LHS qua {data?.sessionsEvaluated ?? 10} phiên giao dịch gần nhất (Area Chart)
+              <TrendingUp size={15} color="#38bdf8" />
+              Diễn biến điểm sức khỏe thanh khoản qua {data?.sessionsEvaluated ?? 10} phiên gần nhất
             </h3>
           </div>
           <div className="sec-note" style={{ margin: 0 }}>
@@ -191,7 +191,7 @@ export const LhsHistoryAreaPanel: React.FC<LhsHistoryAreaPanelProps> = ({
             </select>
           </div>
           <div>
-            <span className="field-label">Chỉ số đường Area</span>
+            <span className="field-label">Kiểu thống kê</span>
             <div className="tv-seg-group" role="group" aria-label="Chọn chỉ số LHS lịch sử">
               <button
                 type="button"
@@ -207,7 +207,7 @@ export const LhsHistoryAreaPanel: React.FC<LhsHistoryAreaPanelProps> = ({
                 aria-pressed={metricMode === 'mean'}
                 onClick={() => setMetricMode('mean')}
               >
-                LHS TB phiên
+                LHS trung bình
               </button>
             </div>
           </div>
@@ -220,7 +220,7 @@ export const LhsHistoryAreaPanel: React.FC<LhsHistoryAreaPanelProps> = ({
               onClick={() => setShowContext((v) => !v)}
               style={{ border: '1px solid var(--border)', borderRadius: 6, height: 32 }}
             >
-              {showContext ? 'Ẩn P25–P75 & Watchlist' : 'Hiện P25–P75 & Watchlist'}
+              {showContext ? 'Ẩn P25–P75 & Rổ' : 'Hiện P25–P75 & Rổ'}
             </button>
           </div>
         </div>
@@ -231,7 +231,7 @@ export const LhsHistoryAreaPanel: React.FC<LhsHistoryAreaPanelProps> = ({
 
       {!loading && !err && data && data.validSessions === 0 && (
         <div className="callout info">
-          Chưa có dữ liệu LHS hợp lệ cho mã {sym} trong các phiên curated gần đây.
+          Chưa có dữ liệu sức khỏe thanh khoản hợp lệ cho mã {sym} trong các phiên đã tổng hợp gần đây.
         </div>
       )}
 
@@ -256,7 +256,7 @@ export const LhsHistoryAreaPanel: React.FC<LhsHistoryAreaPanelProps> = ({
                   : '—'}
               </div>
               <div className="m-delta">
-                Slope OLS:{' '}
+                Xu hướng (độ dốc):{' '}
                 {summary?.slopePerSession != null
                   ? `${summary.slopePerSession >= 0 ? '+' : ''}${Number(summary.slopePerSession).toFixed(2)} đ/phiên`
                   : '—'}
@@ -302,7 +302,7 @@ export const LhsHistoryAreaPanel: React.FC<LhsHistoryAreaPanelProps> = ({
               legend: { orientation: 'h', yanchor: 'bottom', y: 1.02, x: 0 },
               margin: { l: 54, r: 52, t: 70, b: 56 },
             }}
-            alt={`Biểu đồ vùng area chart diễn biến điểm LHS của ${sym} qua ${data.sessionsEvaluated} phiên gần nhất.`}
+            alt={`Biểu đồ miền diễn biến điểm sức khỏe thanh khoản LHS của ${sym} qua ${data.sessionsEvaluated} phiên gần nhất.`}
           />
 
           <div

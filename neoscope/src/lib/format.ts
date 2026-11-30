@@ -1,11 +1,11 @@
-export const C_LARGE = '#29b6f6';
-export const C_THIN = '#f59e0b';
-export const C_ACCENT = '#2962ff';
-export const C_BAD = '#ef5350';
-export const C_GOOD = '#26a69a';
-export const C_GRID = '#242938';
-export const C_TEXT = '#d1d4dc';
-export const C_MUTED = '#787b86';
+export const C_LARGE = '#38bdf8';
+export const C_THIN = '#fbbf24';
+export const C_ACCENT = '#38bdf8';
+export const C_BAD = '#f87171';
+export const C_GOOD = '#34d399';
+export const C_GRID = 'rgba(148, 163, 184, 0.10)';
+export const C_TEXT = '#e2e8f0';
+export const C_MUTED = '#8b99b0';
 
 export const GROUP_COLORS: Record<string, string> = {
   large: C_LARGE,
@@ -13,9 +13,9 @@ export const GROUP_COLORS: Record<string, string> = {
 };
 
 export const MODEL_COLORS: Record<string, string> = {
-  naive_mid: '#787b86',
-  ladder_only: '#f59e0b',
-  full: '#2962ff',
+  naive_mid: '#7c8ba1',
+  ladder_only: '#fbbf24',
+  full: '#34d399',
 };
 
 export function fmtVnd(x: number | null | undefined): string {

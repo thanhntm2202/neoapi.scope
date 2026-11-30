@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BellRing, ChevronLeft, ChevronRight, Clock, Download, FileText, Pause, Play, X } from 'lucide-react';
 import { PlotlyChart } from '../components/PlotlyChart';
+import { SessionComparisonPanel } from '../components/SessionComparisonPanel';
+import { TwapBatchBenchmarkPanel } from '../components/TwapBatchBenchmarkPanel';
 import { C_ACCENT, C_BAD, C_GOOD, downloadCsv, fmtNum, fmtVnd, fmtVnHms } from '../lib/format';
 import type { ClientRealtimeState } from '../hooks/useRealtimeStream';
 
@@ -638,7 +640,7 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
           type: 'scatter',
           mode: 'lines',
           fill: 'tonexty',
-          fillcolor: 'rgba(41, 98, 255, 0.14)',
+          fillcolor: 'rgba(56, 189, 248, 0.14)',
           line: { width: 0 },
           name: 'Khoảng dự báo 90%',
           hoverinfo: 'skip',
@@ -667,8 +669,8 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
       type: 'scatter',
       mode: 'lines+markers',
       name: 'Quét sổ tất định (bps)',
-      line: { color: '#f59e0b', width: 2, dash: 'dot' },
-      marker: { size: 6, color: '#f59e0b', symbol: 'circle-open' },
+      line: { color: '#fbbf24', width: 2, dash: 'dot' },
+      marker: { size: 6, color: '#fbbf24', symbol: 'circle-open' },
       hovertemplate: 'Quy mô %{x}<br>Quét sổ: %{y:.2f} bps<extra></extra>',
     });
 
@@ -685,7 +687,7 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
         marker: {
           size: 12,
           symbol: 'diamond',
-          color: '#29b6f6',
+          color: '#38bdf8',
           line: { color: '#f0f3fa', width: 1.5 },
         },
         hovertemplate: `Đang chọn %{x}: %{y:.2f} bps · đáp ứng ${(activePt.coverage * 100).toFixed(0)}% sổ<extra></extra>`,
@@ -726,8 +728,8 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
         type: 'scatter',
         mode: 'lines+markers',
         name: `${compareSym} (Đối chứng)`,
-        line: { color: '#f59e0b', width: 2.5, dash: 'dash' },
-        marker: { size: 6, color: '#f59e0b', symbol: 'diamond' },
+        line: { color: '#fbbf24', width: 2.5, dash: 'dash' },
+        marker: { size: 6, color: '#fbbf24', symbol: 'diamond' },
         hovertemplate: `${compareSym} %{x}: %{y:.2f} bps<extra></extra>`,
       },
     ];
@@ -785,9 +787,9 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
     <div>
       <h2 className="page-subheader">Mô phỏng chi phí · Lệnh giả định sẽ tác động sổ ra sao?</h2>
       <p className="page-caption">
-        Mô hình Implementation Shortfall (Perold 1988): quét sổ 3 mức (chi phí tất định) + phần dư
-        thực thi dần với trôi giá κ·OBI và rủi ro thời điểm √τ (Almgren et al. 2005). Tham số lấy
-        từ fold walk-forward — không fit trên phiên đang xem.
+        Mô hình Implementation Shortfall (Perold 1988): quét sổ 3 mức (chi phí tức thời) + phần dư
+        thực thi dần với trôi giá theo mất cân bằng sổ lệnh và rủi ro thời điểm √τ (Almgren et al. 2005).
+        Tham số được hiệu chuẩn cuốn chiếu trên các phiên trước — không khớp ngược phiên đang xem.
       </p>
       {foldNote && <div className="small-caption">{foldNote}</div>}
 
@@ -798,9 +800,9 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
           style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginTop: 8 }}
         >
           <span>
-            <strong>Phiên {session}</strong> hiện chưa sẵn sàng snapshot sổ lệnh 3 mức cho mã{' '}
+            <strong>Phiên {session}</strong> chưa có dữ liệu sổ lệnh 3 bước giá cho mã{' '}
             <strong>{sym || 'đang chọn'}</strong>. Chuyển sang phiên có dữ liệu sổ đầy đủ để chạy mô
-            phỏng &amp; TWAP Replay.
+            phỏng &amp; chia đợt TWAP.
           </span>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {latestReadySession && latestReadySession !== session && onSelectSession && (
@@ -818,7 +820,7 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                 className="btn"
                 onClick={() => onSelectDataset('SYNTHETIC')}
               >
-                Chuyển bộ SYNTHETIC
+                Chuyển sang dữ liệu mô phỏng
               </button>
             )}
           </div>
@@ -914,14 +916,14 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                 className={`radio-pill sell ${side === -1 ? 'active' : ''}`}
                 onClick={() => setSide(-1)}
               >
-                BÁN (quét bid)
+                BÁN (khớp vào mua)
               </button>
               <button
                 type="button"
                 className={`radio-pill buy ${side === 1 ? 'active' : ''}`}
                 onClick={() => setSide(1)}
               >
-                MUA (quét ask)
+                MUA (khớp vào bán)
               </button>
             </div>
           </div>
@@ -930,7 +932,7 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
               <label className="field-label" htmlFor="exec-notional-range" style={{ margin: 0 }}>
                 Quy mô lệnh (VND)
               </label>
-              <span className="mono" style={{ fontSize: 13, color: '#5b8cff', fontWeight: 700 }}>
+              <span className="mono" style={{ fontSize: 13, color: '#38bdf8', fontWeight: 700 }}>
                 {fmtVnd(notional)}
               </span>
             </div>
@@ -946,7 +948,7 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginTop: 12, paddingTop: 10, borderTop: '1px solid #262b38' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, marginTop: 12, paddingTop: 10, borderTop: '1px solid rgba(148, 163, 184, 0.14)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <span className="field-label" style={{ margin: 0 }}>Nguồn sổ lệnh:</span>
             <div className="tv-seg-group" role="group" aria-label="Nguồn sổ lệnh thực thi">
@@ -956,7 +958,7 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                 className={`tv-seg-btn ${bookSource === 'historical' ? 'active' : ''}`}
                 onClick={() => setBookSource('historical')}
               >
-                Lịch sử curated (Walk-Forward + TWAP)
+                Lịch sử đã chuẩn hóa (TWAP)
               </button>
               <button
                 type="button"
@@ -965,17 +967,17 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                 disabled={!liveTick}
                 onClick={() => setBookSource('live')}
               >
-                Sổ lệnh Live SSE ({liveTick ? fmtVnHms(liveTick.ts) : '—'})
+                Sổ lệnh trực tiếp ({liveTick ? fmtVnHms(liveTick.ts) : '—'})
               </button>
             </div>
           </div>
           {liveOverlayEnabled && liveTick && (
             <div className="rt-metrics-strip" id="exec-live-dom-strip" style={{ fontSize: 11.5 }}>
-              <span>Live <strong>{sym}</strong>:</span>
-              <span>Mid <strong>{liveTick.mid != null ? `${Math.round(liveTick.mid).toLocaleString('en-US')} đ` : '—'}</strong></span>
-              <span>Spread <strong style={{ color: '#fbbf24' }}>{fmtNum(liveTick.spread_bps, 1)} bps</strong></span>
-              <span>Bid 3L <strong style={{ color: '#4dd0c1' }}>{liveTick.depth_bid_vnd != null ? fmtVnd(liveTick.depth_bid_vnd) : '—'}</strong></span>
-              <span>Ask 3L <strong style={{ color: '#ff7b78' }}>{liveTick.depth_ask_vnd != null ? fmtVnd(liveTick.depth_ask_vnd) : '—'}</strong></span>
+              <span>Trực tiếp <strong>{sym}</strong>:</span>
+              <span>Giá giữa <strong>{liveTick.mid != null ? `${Math.round(liveTick.mid).toLocaleString('en-US')} đ` : '—'}</strong></span>
+              <span>Chênh lệch <strong style={{ color: '#fbbf24' }}>{fmtNum(liveTick.spread_bps, 1)} bps</strong></span>
+              <span>Mua 3M <strong style={{ color: '#34d399' }}>{liveTick.depth_bid_vnd != null ? fmtVnd(liveTick.depth_bid_vnd) : '—'}</strong></span>
+              <span>Bán 3M <strong style={{ color: '#f87171' }}>{liveTick.depth_ask_vnd != null ? fmtVnd(liveTick.depth_ask_vnd) : '—'}</strong></span>
             </div>
           )}
         </div>
@@ -1032,7 +1034,7 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                 >
                   +1 <ChevronRight size={13} />
                 </button>
-                <span className="mono" style={{ fontSize: 12.5, color: '#29b6f6', fontWeight: 700, marginLeft: 4 }}>
+                <span className="mono" style={{ fontSize: 12.5, color: '#38bdf8', fontWeight: 700, marginLeft: 4 }}>
                   {selectedTs ? fmtVnHms(selectedTs.ts) : '—'} ({tsIdx + 1}/{timestamps.length})
                 </span>
               </div>
@@ -1061,18 +1063,17 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
           {estimate.liveSource ? (
             <div className="callout info">
               <span>
-                <strong>Sổ lệnh Live SSE ({estimate.liveTs ? fmtVnHms(estimate.liveTs) : '—'}):</strong>{' '}
-                chi phí quét sổ 3 mức (DOM), độ phủ khối lượng, check room ngoại và phí/thuế đang
-                cập nhật tự động theo nhịp tick từ server. Chuyển sang{' '}
-                <em>Lịch sử curated (Walk-Forward + TWAP)</em> để xem đầy đủ phần dư E[IS] &amp; TWAP Replay.
+                <strong>Sổ lệnh trực tiếp ({estimate.liveTs ? fmtVnHms(estimate.liveTs) : '—'}):</strong>{' '}
+                chi phí quét sổ 3 bước giá, độ phủ khối lượng, kiểm tra room ngoại và phí/thuế đang
+                cập nhật tự động theo nhịp thị trường. Chuyển sang{' '}
+                <em>Lịch sử đã chuẩn hóa (TWAP)</em> để xem đầy đủ chi phí phần dư &amp; mô phỏng chia đợt.
               </span>
             </div>
           ) : !hasFold ? (
             <div className="callout info">
               <span>
-                <strong>Chế độ quét sổ tất định:</strong> tập dữ liệu hiện tại chưa có tham số
-                walk-forward (<code>fold_params</code>) nên chưa tính phần dư &amp; IS kỳ vọng
-                ngoài mẫu. Sổ lệnh 3 mức, khớp tức thời và phí/thuế vẫn được tính chính xác.
+                <strong>Chế độ quét sổ tức thời:</strong> phiên này chưa đủ dữ liệu kiểm chứng đa kỳ
+                nên hệ thống hiển thị chi phí quét sổ 3 bước giá, tỷ lệ đáp ứng lệnh và phí/thuế chuẩn xác theo sổ lệnh thực tế.
               </span>
             </div>
           ) : null}
@@ -1127,8 +1128,8 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                 {' '}
                 · chi phí tác động ước tính ≈{' '}
                 {fmtVnd((estimate.qty * estimate.mid * estimate.full.e_is_bps) / 1e4)} đ (chưa gồm
-                phí/thuế) · cờ mô hình:{' '}
-                {estimate.full.flags?.length ? estimate.full.flags.join(', ') : 'không'}
+                phí/thuế) · lưu ý:{' '}
+                {estimate.full.flags?.length ? estimate.full.flags.join(', ') : 'không có'}
               </>
             )}
           </div>
@@ -1187,7 +1188,7 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                       }
                     >
                       <div className="ob-depth-fill ask" style={{ width: `${pct}%` }} />
-                      <span className="ob-cell" style={{ color: '#ff7b78', fontSize: 11.5 }}>
+                      <span className="ob-cell" style={{ color: '#f87171', fontSize: 11.5 }}>
                         Bán {lvl.level}
                       </span>
                       <span className="ob-cell num ob-price-ask">
@@ -1231,7 +1232,7 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                       }
                     >
                       <div className="ob-depth-fill bid" style={{ width: `${pct}%` }} />
-                      <span className="ob-cell" style={{ color: '#4dd0c1', fontSize: 11.5 }}>
+                      <span className="ob-cell" style={{ color: '#34d399', fontSize: 11.5 }}>
                         Mua {lvl.level}
                       </span>
                       <span className="ob-cell num ob-price-bid">
@@ -1371,8 +1372,8 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                 y: rows.map((r) => Number(r.estIsBps ?? 0) + Number(r.feeTaxBps ?? 0)),
                 name: 'All-in kỳ vọng (IS + Phí/Thuế)',
                 marker: {
-                  color: 'rgba(41, 182, 246, 0.28)',
-                  line: { color: '#29b6f6', width: 1 },
+                  color: 'rgba(56, 189, 248, 0.28)',
+                  line: { color: '#38bdf8', width: 1 },
                 },
               },
               {
@@ -1381,8 +1382,8 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                 x: rows.map((r) => (r.slices === 1 ? '1 lệnh' : `${r.slices} đợt`)),
                 y: rows.map((r) => Number(r.timingRiskBps ?? 0)),
                 name: `Phạt rủi ro thời gian (λ=${execRiskLambda.toFixed(2)})`,
-                line: { color: '#f59e0b', width: 2, dash: 'dot' },
-                marker: { size: 7, color: '#f59e0b' },
+                line: { color: '#fbbf24', width: 2, dash: 'dot' },
+                marker: { size: 7, color: '#fbbf24' },
               },
               {
                 type: 'scatter',
@@ -1390,12 +1391,12 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                 x: rows.map((r) => (r.slices === 1 ? '1 lệnh' : `${r.slices} đợt`)),
                 y: rows.map((r) => Number(r.objectiveBps ?? r.totalBps ?? 0)),
                 name: 'Hàm mục tiêu U-Curve (IS + Phí + Rủi ro)',
-                line: { color: '#4dd0c1', width: 2.8 },
+                line: { color: '#34d399', width: 2.8 },
                 marker: {
                   size: rows.map((r) => (r.slices === cmp.optimalSlices ? 13 : 8)),
                   symbol: rows.map((r) => (r.slices === cmp.optimalSlices ? 'diamond' : 'circle')),
-                  color: rows.map((r) => (r.slices === cmp.optimalSlices ? '#fbbf24' : '#4dd0c1')),
-                  line: { color: '#0b0f17', width: 1.5 },
+                  color: rows.map((r) => (r.slices === cmp.optimalSlices ? '#fbbf24' : '#34d399')),
+                  line: { color: '#070b14', width: 1.5 },
                 },
               },
             ];
@@ -1404,7 +1405,7 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                 <div className="h2h-header-row" style={{ marginBottom: 8 }}>
                   <div>
                     <div className="narrative-head" style={{ marginBottom: 4 }}>
-                      <span className="narrative-badge">Bloom #6 · Almgren-Chriss Frontier</span>
+                      <span className="narrative-badge">Biên tối ưu chia nhỏ lệnh</span>
                       <h4 className="narrative-title">
                         Biên Tối Ưu Chia Nhỏ Lệnh (1 / 2 / 4 / 8 / 12 đợt) · Độ nhạy Phí &amp; Rủi ro
                       </h4>
@@ -1637,7 +1638,7 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                               {r.slices === 1 || sav === null || sav === undefined ? (
                                 <span style={{ color: '#787b86' }}>Gốc (0.00)</span>
                               ) : (
-                                <span style={{ color: sav >= 0 ? '#4dd0c1' : '#ff8a80', fontWeight: 700 }}>
+                                <span style={{ color: sav >= 0 ? '#34d399' : '#f87171', fontWeight: 700 }}>
                                   {sav >= 0 ? `Giảm ${sav.toFixed(2)}` : `+${Math.abs(sav).toFixed(2)}`} bps
                                 </span>
                               )}
@@ -1676,16 +1677,15 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                     <div className="narrative-head" style={{ marginBottom: 4 }}>
                       <span className="narrative-badge">
                         <Clock size={12} style={{ marginRight: 4, verticalAlign: '-1px' }} />
-                        Bloom #5–6 · Sequential Historical TWAP Replay
+                        Mô phỏng chia đợt tuần tự trên sổ lệnh lịch sử
                       </span>
                       <h4 className="narrative-title">
-                        Replay Chia Đợt Tuần Tự Trên Sổ Lệnh Lịch Sử (t₀, t₀+Δt, t₀+2Δt…)
+                        Kiểm chứng chia đợt TWAP trên sổ lệnh thật (t₀, t₀+Δt, t₀+2Δt…)
                       </h4>
                     </div>
                     <p className="small-caption" style={{ margin: 0 }}>
-                      Khác với bảng lý tưởng phía trên (giả định hồi sổ 100%), mô phỏng TWAP thực tế bước
-                      tuần tự qua từng snapshot thật trong phiên {session}, mang theo số dư chưa khớp giữa các
-                      đợt và khấu trừ sổ khi hai đợt trùng cùng timestamp.
+                      Khác với bảng lý tưởng phía trên (giả định sổ tự hồi 100%), mô phỏng thực tế bước
+                      tuần tự qua từng mốc sổ lệnh thật trong phiên {session}, chuyển tiếp phần chưa khớp sang đợt kế tiếp.
                     </p>
                   </div>
                   <div className="tv-seg-group" role="group" aria-label="Khoảng cách bước thời gian TWAP Δt">
@@ -1720,14 +1720,14 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                         x: xCats,
                         y: twapRows.map((r) => r.idealizedIsBps ?? 0),
                         name: 'IS Lý tưởng (Cận dưới hồi 100%)',
-                        marker: { color: 'rgba(41, 182, 246, 0.35)', line: { color: '#29b6f6', width: 1 } },
+                        marker: { color: 'rgba(56, 189, 248, 0.35)', line: { color: '#38bdf8', width: 1 } },
                       },
                       {
                         type: 'bar',
                         x: xCats,
                         y: twapRows.map((r) => r.sequentialIsBps ?? 0),
                         name: `IS Thực tế TWAP (Sổ thật Δt=${twapIntervalS}s)`,
-                        marker: { color: '#f59e0b' },
+                        marker: { color: '#fbbf24' },
                       },
                       {
                         type: 'scatter',
@@ -1736,8 +1736,8 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                         y: twapRows.map((r) => r.replenishmentGapBps ?? 0),
                         name: 'Chênh lệch hồi sổ (Δ bps)',
                         yaxis: 'y2',
-                        line: { color: '#ff8a80', width: 2.2 },
-                        marker: { size: 7, color: '#ff8a80' },
+                        line: { color: '#f87171', width: 2.2 },
+                        marker: { size: 7, color: '#f87171' },
                       },
                     ]}
                     height={275}
@@ -1792,7 +1792,7 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                               <td
                                 className="num"
                                 style={{
-                                  color: gap == null ? '#787b86' : gap > 0 ? '#ff8a80' : '#4dd0c1',
+                                  color: gap == null ? '#8b99b0' : gap > 0 ? '#f87171' : '#34d399',
                                   fontWeight: 700,
                                 }}
                               >
@@ -1811,7 +1811,7 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                   <div style={{ marginTop: 12 }}>
                     <div className="h2h-header-row" style={{ marginBottom: 6 }}>
                       <span className="field-label" style={{ margin: 0 }}>
-                        Vết khớp chi tiết từng đợt trên snapshot lịch sử (Slice Trace)
+                        Chi tiết khớp từng đợt trên sổ lệnh lịch sử
                       </span>
                       <div className="tv-seg-group" role="group" aria-label="Chọn số đợt xem vết khớp">
                         {([2, 4, 8, 12] as const).map((k) => (
@@ -1833,14 +1833,14 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                           <thead>
                             <tr>
                               <th>Đợt</th>
-                              <th>Target tᵢ</th>
-                              <th>Snapshot khớp</th>
+                              <th>Mục tiêu tᵢ</th>
+                              <th>Mốc sổ khớp</th>
                               <th className="num">Mid(tᵢ)</th>
-                              <th className="num">Mục tiêu + Dồn</th>
+                              <th className="num">KL cần + dồn</th>
                               <th className="num">Khớp sổ 3M</th>
                               <th className="num">Khớp dòng KL</th>
                               <th className="num">Dồn dư</th>
-                              <th className="num">IS vs Arrival</th>
+                              <th className="num">Chi phí vs lúc đặt</th>
                             </tr>
                           </thead>
                           <tbody>
@@ -1853,7 +1853,7 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                                 <td className="num">{Math.round(Number(t.effectiveQty)).toLocaleString('en-US')} cp</td>
                                 <td className="num">{Math.round(Number(t.filledVisible)).toLocaleString('en-US')} cp</td>
                                 <td className="num">{Math.round(Number(t.filledFlow)).toLocaleString('en-US')} cp</td>
-                                <td className="num" style={{ color: t.carryOutQty > 0 ? '#fbbf24' : '#787b86' }}>
+                                <td className="num" style={{ color: t.carryOutQty > 0 ? '#fbbf24' : '#8b99b0' }}>
                                   {Math.round(Number(t.carryOutQty)).toLocaleString('en-US')} cp
                                 </td>
                                 <td
@@ -1861,10 +1861,10 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                                   style={{
                                     color:
                                       t.sliceIsVsArrBps == null
-                                        ? '#787b86'
+                                        ? '#8b99b0'
                                         : t.sliceIsVsArrBps > 0
-                                          ? '#ff8a80'
-                                          : '#4dd0c1',
+                                          ? '#f87171'
+                                          : '#34d399',
                                   }}
                                 >
                                   {t.sliceIsVsArrBps != null ? `${t.sliceIsVsArrBps.toFixed(2)} bps` : '—'}
@@ -1880,6 +1880,26 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
               </div>
             );
           })()}
+
+          <TwapBatchBenchmarkPanel
+            dataset={dataset}
+            session={session}
+            sessions={sessions}
+            sessionCapabilities={sessionCapabilities}
+            hasBookSnapshots={
+              sessionReadiness?.hasBookSnapshots ??
+              (sessionCapabilities.find((c) => c.date === session)?.hasBookSnapshots ?? true)
+            }
+            allSymbols={settings?.allSymbols?.length ? settings.allSymbols : symbols}
+            side={side}
+            notional={notional}
+            intervalS={twapIntervalS}
+            rho={execRho}
+            feeRate={execFeeRate}
+            replenishmentRate={execRepRate}
+            riskAversion={execRiskLambda}
+            onSelectSession={onSelectSession}
+          />
 
           {estimate?.slicingComparison?.rows?.length > 0 && (() => {
             const cmp = estimate.slicingComparison;
@@ -1995,9 +2015,9 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                 <div className="h2h-header-row" style={{ marginBottom: 10 }}>
                   <div>
                     <div className="narrative-head" style={{ marginBottom: 4 }}>
-                      <span className="narrative-badge">Bloom #6 · Tổng hợp Kịch bản Thực thi</span>
+                      <span className="narrative-badge">Tổng hợp kịch bản thực thi</span>
                       <h4 className="narrative-title">
-                        Execution Playbook cho {sym} · {side === -1 ? 'BÁN' : 'MUA'} {fmtVnd(notional)} đ
+                        Kế hoạch thực thi đề xuất cho {sym} · {side === -1 ? 'BÁN' : 'MUA'} {fmtVnd(notional)} đ
                       </h4>
                     </div>
                     <p className="small-caption" style={{ margin: 0 }}>
@@ -2011,7 +2031,7 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                       className="btn btn-primary"
                       onClick={downloadPlaybookMd}
                     >
-                      <FileText size={14} /> Tải Playbook (.md)
+                      <FileText size={14} /> Tải kịch bản (.md)
                     </button>
                     <button
                       type="button"
@@ -2037,7 +2057,7 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                   </div>
                   <div className="playbook-box">
                     <div className="playbook-label">Tiết kiệm so với 1 lệnh gộp</div>
-                    <div className="playbook-val" style={{ color: savBps > 0.05 ? '#4dd0c1' : '#e8f0fc' }}>
+                    <div className="playbook-val" style={{ color: savBps > 0.05 ? '#34d399' : '#e8f0fc' }}>
                       {savBps > 0 ? `${savBps.toFixed(2)} bps` : '0.00 bps'}
                     </div>
                     <div className="playbook-sub">
@@ -2045,18 +2065,18 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                     </div>
                   </div>
                   <div className="playbook-box">
-                    <div className="playbook-label">Chế độ sổ &amp; Rủi ro PI 90%</div>
+                    <div className="playbook-label">Chế độ sổ &amp; Rủi ro 90%</div>
                     <div className="playbook-val">{inBook ? 'Trong sổ' : 'Vượt sổ'}</div>
                     <div className="playbook-sub">
                       Phủ {covPct.toFixed(0)}% sổ 3 mức ·{' '}
                       {hasFold && estimate.full
-                        ? `PI90 [${estimate.full.lo_bps.toFixed(1)}, ${estimate.full.hi_bps.toFixed(1)}] bps`
-                        : 'Quét tất định'}
+                        ? `Khoảng [${estimate.full.lo_bps.toFixed(1)}, ${estimate.full.hi_bps.toFixed(1)}] bps`
+                        : 'Quét tức thời'}
                     </div>
                   </div>
                   <div className="playbook-box">
                     <div className="playbook-label">Cảnh báo phiên ({sym})</div>
-                    <div className="playbook-val" style={{ color: rareAlerts.length > 0 ? '#fbbf24' : '#4dd0c1' }}>
+                    <div className="playbook-val" style={{ color: rareAlerts.length > 0 ? '#fbbf24' : '#34d399' }}>
                       {symAlerts.length} tín hiệu
                     </div>
                     <div className="playbook-sub">
@@ -2086,10 +2106,10 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                   </div>
                   <div className="small-caption" style={{ margin: 0 }}>
                     Cùng chiều{' '}
-                    <strong style={{ color: side === -1 ? '#ff8a80' : '#4dd0c1' }}>
+                    <strong style={{ color: side === -1 ? '#f87171' : '#34d399' }}>
                       {side === -1 ? 'BÁN' : 'MUA'}
                     </strong>{' '}
-                    · Quy mô <strong>{fmtVnd(notional)} đ</strong> · Khớp cùng thời điểm snapshot{' '}
+                    · Quy mô <strong>{fmtVnd(notional)} đ</strong> · Khớp cùng thời điểm{' '}
                     <span className="mono">{selectedTs ? fmtVnHms(selectedTs.ts) : '—'} UTC+7</span>
                   </div>
                 </div>
@@ -2203,7 +2223,7 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                             </td>
                             <td
                               className="num"
-                              style={{ color: diffCov >= 0 ? '#4dd0c1' : '#ff8a80', fontWeight: 700 }}
+                              style={{ color: diffCov >= 0 ? '#34d399' : '#f87171', fontWeight: 700 }}
                             >
                               {diffCov >= 0 ? '+' : ''}
                               {diffCov.toFixed(0)} điểm %
@@ -2228,7 +2248,7 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                             </td>
                             <td
                               className="num"
-                              style={{ color: diffIs > 0 ? '#ff8a80' : '#4dd0c1', fontWeight: 700 }}
+                              style={{ color: diffIs > 0 ? '#f87171' : '#34d399', fontWeight: 700 }}
                             >
                               {diffIs >= 0 ? '+' : ''}
                               {diffIs.toFixed(2)} bps
@@ -2244,7 +2264,7 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                             </td>
                             <td
                               className="num"
-                              style={{ color: diffAllIn > 0 ? '#ff8a80' : '#4dd0c1', fontWeight: 700 }}
+                              style={{ color: diffAllIn > 0 ? '#f87171' : '#34d399', fontWeight: 700 }}
                             >
                               {diffAllIn >= 0 ? '+' : ''}
                               {diffAllIn.toFixed(2)} bps ({diffVal >= 0 ? '+' : ''}
@@ -2259,7 +2279,7 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
                             <td className="num">
                               {slice4_2?.totalBps != null ? `${slice4_2.totalBps.toFixed(2)} bps` : '—'}
                             </td>
-                            <td className="num" style={{ color: '#4dd0c1' }}>
+                            <td className="num" style={{ color: '#34d399' }}>
                               {slice4_1?.savingVsSingleBps != null &&
                               slice4_2?.savingVsSingleBps != null
                                 ? `Tiết kiệm ${slice4_1.savingVsSingleBps.toFixed(1)} vs ${slice4_2.savingVsSingleBps.toFixed(1)} bps`
@@ -2290,6 +2310,22 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
               })()}
             </div>
           )}
+
+          <SessionComparisonPanel
+            dataset={dataset}
+            sessionA={session}
+            sessions={sessions}
+            sessionCapabilities={sessionCapabilities}
+            symbol={sym}
+            side={side}
+            notional={notional}
+            targetTsMsA={selectedTs?.ts_ms}
+            feeRate={execFeeRate}
+            participationRate={execRho}
+            replenishmentRate={execRepRate}
+            riskAversion={execRiskLambda}
+            onSelectSession={onSelectSession}
+          />
 
           {hasFold && (
             <>

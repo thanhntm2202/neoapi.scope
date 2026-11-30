@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity, AlertTriangle, CheckCircle2, Database, Download, RefreshCw, ShieldCheck, Zap } from 'lucide-react';
+import { CrossSourceReconciliationPanel } from '../components/CrossSourceReconciliationPanel';
 import { PlotlyChart } from '../components/PlotlyChart';
 
 interface DataQualityPageProps {
   dataset?: string;
+  activeSession?: string;
   allSymbols?: string[];
   quality: any[];
   qualityMeta: any[];
@@ -21,6 +23,7 @@ interface DataQualityPageProps {
 
 export const DataQualityPage: React.FC<DataQualityPageProps> = ({
   dataset = '',
+  activeSession,
   allSymbols = [],
   quality,
   qualityMeta,
@@ -157,7 +160,13 @@ export const DataQualityPage: React.FC<DataQualityPageProps> = ({
           z,
           x: sessions,
           y: flags,
-          colorscale: 'YlOrRd',
+          colorscale: [
+            [0, '#0b1120'],
+            [0.25, '#152540'],
+            [0.55, '#38bdf8'],
+            [0.8, '#fbbf24'],
+            [1, '#f87171'],
+          ],
           hovertemplate: '%{y} · %{x}: %{z} bản ghi<extra></extra>',
         },
       ],
@@ -174,12 +183,10 @@ export const DataQualityPage: React.FC<DataQualityPageProps> = ({
   return (
     <div>
       <h2 className="page-subheader">
-        Dữ liệu &amp; chất lượng — mọi &apos;bẫy&apos; đều được đếm và truy vết
+        Dữ liệu &amp; chất lượng — Mọi bất thường dữ liệu đều được đếm và truy vết
       </h2>
       <p className="page-caption">
-        RAW append-only khi capture (JSONL.gz + SHA-256 manifest lúc đóng phiên) → chuẩn hóa (cờ
-        chất lượng) → CURATED Parquet. Người chấm replay toàn bộ pipeline từ RAW:{' '}
-        <code>neoscope process --force</code>.
+        Dữ liệu gốc từ sàn được lưu nguyên bản kèm chữ ký toàn vẹn, sau đó qua bộ lọc tự động gắn cờ chất lượng và loại trùng lặp trước khi hiển thị lên biểu đồ.
       </p>
 
       <div className="card-panel" id="provider-probe-panel" style={{ marginBottom: 16 }}>
@@ -188,15 +195,14 @@ export const DataQualityPage: React.FC<DataQualityPageProps> = ({
             <div className="narrative-head" style={{ marginBottom: 4 }}>
               <span className="narrative-badge">
                 <ShieldCheck size={12} style={{ marginRight: 4, verticalAlign: '-1px' }} />
-                Bảo mật &amp; Kiểm tra kết nối API
+                Bảo mật &amp; Kiểm tra kết nối dữ liệu
               </span>
               <h4 className="narrative-title">
-                Kiểm tra kết nối &amp; Tuân thủ giới hạn tần suất API (Live Probe)
+                Kiểm tra kết nối nguồn thị trường &amp; giới hạn tần suất an toàn
               </h4>
             </div>
             <p className="small-caption" style={{ margin: 0 }}>
-              Không lưu hay trả về token/secret trên trình duyệt; mọi lệnh probe thực thi qua
-              server-side với TokenBucket giới hạn tốc độ có trách nhiệm.
+              Khóa xác thực được bảo mật hoàn toàn phía máy chủ; mọi kiểm tra kết nối đều được điều tiết tốc độ tự động để không vượt hạn mức của sở giao dịch.
             </p>
           </div>
           {onRunProviderProbe && (
@@ -241,12 +247,12 @@ export const DataQualityPage: React.FC<DataQualityPageProps> = ({
                   : 'SSI FastConnect v3 → NEO (dự phòng)'}
               </div>
               <div className="probe-stat-sub">
-                Chế độ: <code>{providerStatus.mode}</code> · Giới hạn:{' '}
-                <code>{providerStatus.rateLimitRps} req/s</code>
+                Chế độ: <strong>{providerStatus.mode === 'SYNTHETIC' ? 'Mô phỏng' : providerStatus.mode}</strong> · Giới hạn:{' '}
+                <span>{providerStatus.rateLimitRps} lượt/giây</span>
               </div>
             </div>
             <div className="probe-stat-box">
-              <div className="probe-stat-label">SSI FastConnect Endpoints</div>
+              <div className="probe-stat-label">Địa chỉ kết nối SSI FastConnect</div>
               <div className="probe-stat-sub mono" style={{ marginTop: 2 }}>
                 REST: {providerStatus.apiUrl || 'https://api.ssi.com.vn'}
               </div>
@@ -255,16 +261,16 @@ export const DataQualityPage: React.FC<DataQualityPageProps> = ({
               </div>
             </div>
             <div className="probe-stat-box">
-              <div className="probe-stat-label">Biến môi trường xác thực (Server-side only)</div>
+              <div className="probe-stat-label">Trạng thái xác thực máy chủ</div>
               <div className="probe-cred-row">
                 <span className={`probe-cred-pill ${providerStatus.hasApiKey ? 'ok' : 'miss'}`}>
-                  SSI_API_KEY: {providerStatus.hasApiKey ? 'Đã nạp' : 'Thiếu'}
+                  Khóa API SSI: {providerStatus.hasApiKey ? 'Đã sẵn sàng' : 'Chưa cấu hình'}
                 </span>
                 <span className={`probe-cred-pill ${providerStatus.hasApiSecret ? 'ok' : 'miss'}`}>
-                  SSI_API_SECRET: {providerStatus.hasApiSecret ? 'Đã nạp' : 'Thiếu'}
+                  Mã bí mật SSI: {providerStatus.hasApiSecret ? 'Đã sẵn sàng' : 'Chưa cấu hình'}
                 </span>
                 <span className={`probe-cred-pill ${providerStatus.neoBackupReady ? 'ok' : 'miss'}`}>
-                  NEO Backup: {providerStatus.neoBackupReady ? 'Sẵn sàng' : 'Chưa cấu hình'}
+                  Kênh NEO dự phòng: {providerStatus.neoBackupReady ? 'Sẵn sàng' : 'Chưa cấu hình'}
                 </span>
               </div>
             </div>
@@ -320,14 +326,14 @@ export const DataQualityPage: React.FC<DataQualityPageProps> = ({
             <div className="narrative-head" style={{ marginBottom: 4 }}>
               <span className="narrative-badge">
                 <Database size={12} style={{ marginRight: 4, verticalAlign: '-1px' }} />
-                SSI REST Securities &amp; DailyOHLCHistory
+                Hồ sơ niêm yết &amp; Lịch sử phiên SSI
               </span>
               <h4 className="narrative-title">
-                Truy vấn Ngữ cảnh Niêm yết &amp; Lịch sử Phiên (Rate-limited REST)
+                Truy vấn Ngữ cảnh Niêm yết &amp; Lịch sử Phiên (Điều tiết an toàn)
               </h4>
             </div>
             <p className="small-caption" style={{ margin: 0 }}>
-              Kiểm chứng danh mục cổ phiếu trên bảng niêm yết SSI và lấy dữ liệu OHLC gần nhất qua <code>TokenBucketLimiter</code>. Nếu chưa nạp khóa trên server, trả fallback an toàn.
+              Kiểm chứng danh mục cổ phiếu trên bảng niêm yết SSI và lấy dữ liệu giá lịch sử gần nhất với cơ chế tự động giới hạn tần suất an toàn; trả dữ liệu dự phòng nếu máy chủ chưa bật kết nối.
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' }}>
@@ -423,57 +429,63 @@ export const DataQualityPage: React.FC<DataQualityPageProps> = ({
         )}
       </div>
 
+      <CrossSourceReconciliationPanel
+        dataset={dataset}
+        sessions={sessions}
+        activeSession={activeSession}
+      />
+
       <div className="card-panel" id="chaos-demo-card" style={{ marginBottom: 16 }}>
         <div className="narrative-head" style={{ marginBottom: 6 }}>
-          <span className="narrative-badge">
-            <Zap size={12} style={{ marginRight: 4, verticalAlign: '-1px' }} />
-            Kiểm thử chịu lỗi (Chaos Lab)
-          </span>
-          <h4 className="narrative-title">
-            Mô phỏng lỗi mạng, gián đoạn WebSocket &amp; 6 bẫy dữ liệu thị trường Việt Nam
-          </h4>
-        </div>
-        <p className="small-caption" style={{ marginTop: 0 }}>
-          Bấm từng kịch bản để quan sát cơ chế phòng vệ thực tế của NeoScope (TokenBucket, Watchdog Stale Gap, chuẩn hóa Null-preserving, và hạ cấp tất định).
-        </p>
-        <div className="chaos-btn-grid">
-          <button
-            type="button"
-            id="chaos-btn-429"
-            className="btn"
-            disabled={chaosLoading}
-            onClick={() => runChaosScenario('RATE_LIMIT_429')}
-          >
-            <AlertTriangle size={14} /> HTTP 429 &amp; TokenBucket
-          </button>
-          <button
-            type="button"
-            id="chaos-btn-stale"
-            className="btn"
-            disabled={chaosLoading}
-            onClick={() => runChaosScenario('STALE_GAP_30S')}
-          >
-            <AlertTriangle size={14} /> Stale Gap &gt;30s WS
-          </button>
-          <button
-            type="button"
-            id="chaos-btn-dirty"
-            className="btn"
-            disabled={chaosLoading}
-            onClick={() => runChaosScenario('DIRTY_DATA_TRAPS')}
-          >
-            <AlertTriangle size={14} /> 6 Bẫy dữ liệu thô
-          </button>
-          <button
-            type="button"
-            id="chaos-btn-fold"
-            className="btn"
-            disabled={chaosLoading}
-            onClick={() => runChaosScenario('MISSING_FOLD_PARAMS')}
-          >
-            <AlertTriangle size={14} /> Thiếu fold_params
-          </button>
-        </div>
+            <span className="narrative-badge">
+              <Zap size={12} style={{ marginRight: 4, verticalAlign: '-1px' }} />
+              Kiểm thử chịu lỗi hệ thống
+            </span>
+            <h4 className="narrative-title">
+              Mô phỏng lỗi mạng, gián đoạn kết nối &amp; 6 tình huống nhiễu dữ liệu
+            </h4>
+          </div>
+          <p className="small-caption" style={{ marginTop: 0 }}>
+            Chọn từng tình huống để quan sát cơ chế tự phòng vệ của NeoScope: điều tiết khi quá tải, tự kết nối lại khi mất nhịp và lọc sạch dữ liệu lỗi.
+          </p>
+          <div className="chaos-btn-grid">
+            <button
+              type="button"
+              id="chaos-btn-429"
+              className="btn"
+              disabled={chaosLoading}
+              onClick={() => runChaosScenario('RATE_LIMIT_429')}
+            >
+              <AlertTriangle size={14} /> Quá tải truy vấn (429)
+            </button>
+            <button
+              type="button"
+              id="chaos-btn-stale"
+              className="btn"
+              disabled={chaosLoading}
+              onClick={() => runChaosScenario('STALE_GAP_30S')}
+            >
+              <AlertTriangle size={14} /> Mất tín hiệu quá 30s
+            </button>
+            <button
+              type="button"
+              id="chaos-btn-dirty"
+              className="btn"
+              disabled={chaosLoading}
+              onClick={() => runChaosScenario('DIRTY_DATA_TRAPS')}
+            >
+              <AlertTriangle size={14} /> 6 Bẫy dữ liệu thô
+            </button>
+            <button
+              type="button"
+              id="chaos-btn-fold"
+              className="btn"
+              disabled={chaosLoading}
+              onClick={() => runChaosScenario('MISSING_FOLD_PARAMS')}
+            >
+              <AlertTriangle size={14} /> Thiếu tham số kiểm chứng
+            </button>
+          </div>
 
         {chaosResult && (
           <div style={{ marginTop: 12 }}>
@@ -511,7 +523,7 @@ export const DataQualityPage: React.FC<DataQualityPageProps> = ({
                               </span>
                             ))
                           ) : (
-                            <span style={{ color: '#4dd0c1', fontSize: 11.5 }}>CLEAN</span>
+                            <span style={{ color: '#34d399', fontSize: 11.5 }}>SẠCH</span>
                           )}
                         </div>
                       </td>
@@ -895,8 +907,8 @@ export const DataQualityPage: React.FC<DataQualityPageProps> = ({
                   style={{
                     color:
                       Number(auditEvidence.foreignContractProbe.outOfBoundsRoomCount ?? 0) === 0
-                        ? '#26a69a'
-                        : '#ef5350',
+                        ? '#34d399'
+                        : '#f87171',
                   }}
                 >
                   {auditEvidence.foreignContractProbe.outOfBoundsRoomCount} lỗi cấu trúc
@@ -929,15 +941,15 @@ export const DataQualityPage: React.FC<DataQualityPageProps> = ({
               <div className="narrative-head" style={{ marginBottom: 4 }}>
                 <span className="narrative-badge">
                   <CheckCircle2 size={12} style={{ marginRight: 4, verticalAlign: '-1px' }} />
-                  Kiểm toán Hệ thống &amp; Bảo mật ({selfCheck.passCount}/{selfCheck.totalCount} PASS)
+                  Kiểm toán hệ thống &amp; An toàn vận hành ({selfCheck.passCount}/{selfCheck.totalCount} Đạt)
                 </span>
                 <h4 className="narrative-title">
-                  Tự kiểm tra an toàn vận hành, khóa truy cập &amp; tái lập nghiên cứu
+                  Tự kiểm tra an toàn vận hành, bảo mật khóa &amp; khả năng tái lập
                 </h4>
               </div>
               <div className="small-caption" style={{ margin: 0 }}>
                 Kiểm tra lúc <span className="mono">{selfCheck.checkedAtVn}</span> ·{' '}
-                <code>config_hash={selfCheck.configHash}</code>
+                <code>Mã cấu hình: {selfCheck.configHash}</code>
               </div>
             </div>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -949,7 +961,7 @@ export const DataQualityPage: React.FC<DataQualityPageProps> = ({
                 onClick={downloadAuditEvidence}
               >
                 <Download size={13} />{' '}
-                {auditDownloading ? 'Đang đóng gói…' : 'Tải Audit Evidence (.json)'}
+                {auditDownloading ? 'Đang đóng gói…' : 'Tải báo cáo kiểm toán (.json)'}
               </button>
               <button
                 type="button"

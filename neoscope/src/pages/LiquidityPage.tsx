@@ -359,11 +359,11 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
         return {
           type: 'histogram',
           x: g.map((r: any) => r.lhs),
-          name: `Nhóm ${grp} (n=${g.length.toLocaleString('en-US')} bar)`,
+          name: `${grp === 'large' ? 'Nhóm VN30 lớn' : 'Nhóm Midcap mỏng'} (${g.length.toLocaleString('en-US')} nến)`,
           marker: { color: grp === 'thin' ? C_THIN : C_LARGE },
           opacity: 0.6,
           nbinsx: 30,
-          hovertemplate: 'LHS %{x:.0f}: %{y} bar<extra></extra>',
+          hovertemplate: 'LHS %{x:.0f}: %{y} nến 1 phút<extra></extra>',
         };
       })
       .filter(Boolean) as any[];
@@ -379,44 +379,101 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
     const colorscale =
       heatmapMetric === 'lhs'
         ? [
-            [0, '#ef5350'],
-            [0.45, '#f59e0b'],
-            [0.75, '#29b6f6'],
-            [1, '#26a69a'],
+            [0, '#450a0a'],
+            [0.25, '#991b1b'],
+            [0.5, '#b45309'],
+            [0.75, '#0284c7'],
+            [1, '#10b981'],
           ]
         : heatmapMetric === 'spread_bps'
           ? [
-              [0, '#26a69a'],
-              [0.5, '#f59e0b'],
-              [1, '#ef5350'],
+              [0, '#064e3b'],
+              [0.32, '#0c2d48'],
+              [0.64, '#d97706'],
+              [1, '#dc2626'],
             ]
           : [
-              [0, '#1e293b'],
-              [0.5, '#29b6f6'],
-              [1, '#26a69a'],
+              [0, '#070b14'],
+              [0.28, '#0f294a'],
+              [0.58, '#0284c7'],
+              [0.82, '#10b981'],
+              [1, '#f59e0b'],
             ];
 
     const unit = heatmapMetric === 'lhs' ? 'điểm' : heatmapMetric === 'spread_bps' ? 'bps' : 'tỷ đ';
+    const textMatrix = heatmapMatrix.z.map((row) =>
+      row.map((val) => {
+        if (val === null || val === undefined || !Number.isFinite(val)) return '';
+        if (heatmapMetric === 'lhs') return `${Math.round(val)}`;
+        if (heatmapMetric === 'spread_bps') return val >= 10 ? val.toFixed(0) : val.toFixed(1);
+        return val >= 10 ? val.toFixed(0) : val.toFixed(1);
+      }),
+    );
+
     return [
       {
         type: 'heatmap',
         x: heatmapMatrix.xLabels,
         y: heatmapMatrix.ySymbols,
         z: heatmapMatrix.z,
+        text: textMatrix,
+        texttemplate: '%{text}',
+        textfont: {
+          family: 'JetBrains Mono, monospace',
+          size: 10.5,
+          color: '#f8fafc',
+        },
         zmin: heatmapMetric === 'lhs' ? 0 : undefined,
         zmax: heatmapMetric === 'lhs' ? 100 : undefined,
         colorscale,
-        xgap: 2,
-        ygap: 2,
+        xgap: 3,
+        ygap: 3,
         hoverongaps: false,
-        hovertemplate: `%{y} · %{x}<br>%{z:.2f} ${unit}<extra></extra>`,
+        hovertemplate: `%{y} · %{x} UTC+7<br>Giá trị: <b>%{z:.2f} ${unit}</b><extra></extra>`,
         colorbar: {
-          title: { text: unit, font: { size: 11, color: C_MUTED } },
-          tickfont: { size: 10, color: C_MUTED },
+          title: { text: unit, font: { size: 11, color: '#94a3b8' } },
+          tickfont: { size: 10, color: '#94a3b8' },
           thickness: 12,
+          outlinewidth: 0,
         },
       },
     ];
+  }, [heatmapMatrix, heatmapMetric]);
+
+  const heatmapSummary = useMemo(() => {
+    if (!heatmapMatrix.xLabels.length || !heatmapMatrix.ySymbols.length) return null;
+    let best: { sym: string; slot: string; val: number } | null = null;
+    let worst: { sym: string; slot: string; val: number } | null = null;
+    let sum = 0;
+    let count = 0;
+    heatmapMatrix.ySymbols.forEach((sym, rIdx) => {
+      heatmapMatrix.xLabels.forEach((slot, cIdx) => {
+        const val = heatmapMatrix.z[rIdx]?.[cIdx];
+        if (val === null || val === undefined || !Number.isFinite(val)) return;
+        sum += val;
+        count += 1;
+        // For spread_bps, lower is better; for lhs / depth, higher is better
+        const isHigherBetter = heatmapMetric !== 'spread_bps';
+        if (
+          !best ||
+          (isHigherBetter ? val > best.val : val < best.val)
+        ) {
+          best = { sym, slot, val };
+        }
+        if (
+          !worst ||
+          (isHigherBetter ? val < worst.val : val > worst.val)
+        ) {
+          worst = { sym, slot, val };
+        }
+      });
+    });
+    if (!count || !best || !worst) return null;
+    return {
+      best: best as { sym: string; slot: string; val: number },
+      worst: worst as { sym: string; slot: string; val: number },
+      mean: sum / count,
+    };
   }, [heatmapMatrix, heatmapMetric]);
 
   const sens: any[] = results?.lhs_sensitivity || [];
@@ -567,7 +624,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
           name: 'Effective Spread · 2|P_last−Mid| (bps)',
           x: xs,
           y: pts.map((p) => p.allEffectiveSpreadBps),
-          line: { color: '#26a69a', width: 2, dash: 'dot' },
+          line: { color: '#34d399', width: 2, dash: 'dot' },
         },
         {
           type: 'scatter',
@@ -729,26 +786,34 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
   }, [symbols.length, session, portWeights, portStress, runPortfolioStress]);
 
   if (!dayBars.length) {
-    return <div className="callout warning">Chưa có LHS cho phiên này — chạy `neoscope analyze`.</div>;
+    return (
+      <div className="neon-page-stack">
+        <div className="callout warning">Chưa có dữ liệu thanh khoản cho phiên này — vui lòng chọn phiên khác hoặc làm mới dữ liệu.</div>
+      </div>
+    );
   }
   if (!validBars.length) {
     return (
-      <div className="callout warning">
-        Phiên này chưa có LHS hợp lệ (cần ≥5 bar liên tiếp để dựng cửa sổ trượt 15&apos;).
+      <div className="neon-page-stack">
+        <div className="callout warning">
+          Phiên này chưa đủ dữ liệu liên tục để tính chỉ số thanh khoản (cần tối thiểu 5 nến 1 phút).
+        </div>
       </div>
     );
   }
 
   return (
-    <div>
-      <h2 className="page-subheader">Thanh khoản · Mã này khỏe đến đâu, so với nhóm?</h2>
-      <p className="page-caption">
-        LHS = 100 × trung bình có trọng số của <strong>hạng percentile chéo mã</strong> trên 5 cấu
-        phần (độ chặt, độ sâu, tức thời, ổn định, cân bằng) — cửa sổ trượt 15 phút. Điểm 80 là điểm
-        tổng hợp tương đối, không phải percentile của LHS hay xác suất khỏe hơn 80% mã.
-      </p>
+    <div className="neon-page-stack">
+      <header className="neon-page-header">
+        <h2 className="page-subheader">Thanh khoản · Mã này khỏe đến đâu, so với nhóm?</h2>
+        <p className="page-caption">
+          LHS = 100 × trung bình có trọng số của <strong>hạng percentile chéo mã</strong> trên 5 cấu
+          phần (độ chặt, độ sâu, tức thời, ổn định, cân bằng) — cửa sổ trượt 15 phút. Điểm 80 là điểm
+          tổng hợp tương đối, không phải percentile của LHS hay xác suất khỏe hơn 80% mã.
+        </p>
+      </header>
 
-      <div className="card-panel" style={{ marginBottom: 14 }}>
+      <div className="card-panel">
         <div
           style={{
             display: 'flex',
@@ -799,7 +864,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
             >
               +1 <ChevronRight size={13} />
             </button>
-            <span className="mono" style={{ fontSize: 12.5, color: '#29b6f6', fontWeight: 700, marginLeft: 4 }}>
+            <span className="mono" style={{ fontSize: 12.5, color: '#38bdf8', fontWeight: 700, marginLeft: 4 }}>
               {selectedTime ? fmtVnHm(selectedTime.iso) : '—'} ({timeIdx + 1}/{times.length})
             </span>
           </div>
@@ -818,7 +883,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
       </div>
 
       <div className="grid-2-weighted">
-        <div>
+        <div className="card-panel" style={{ margin: 0 }}>
           <PlotlyChart
             data={rankingData}
             height={360}
@@ -830,7 +895,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
             alt="Xếp hạng điểm sức khỏe thanh khoản giữa các mã tại thời điểm đã chọn."
           />
         </div>
-        <div>
+        <div className="card-panel" style={{ margin: 0 }}>
           <div style={{ maxWidth: 260, marginBottom: 8 }}>
             <label className="field-label">Soi cấu phần mã</label>
             <select
@@ -848,17 +913,17 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
           <div className="grid-2" style={{ alignItems: 'center' }}>
             <PlotlyChart
               data={gaugeData}
-              height={240}
-              layout={{ margin: { l: 24, r: 24, t: 42, b: 10 } }}
+              height={250}
+              layout={{ margin: { l: 36, r: 36, t: 46, b: 16 } }}
               alt={`Đồng hồ LHS của ${selectedSym} tại thời điểm đã chọn.`}
             />
             <PlotlyChart
               data={breakdownData}
-              height={320}
+              height={330}
               title={`Cấu phần LHS của ${pickedRow?.symbol || ''}`}
               layout={{
-                yaxis: { range: [0, 112], title: 'Percentile chéo watchlist (%)' },
-                margin: { l: 48, r: 14, t: 52, b: 68 },
+                yaxis: { range: [0, 112], title: 'Hạng percentile (%)' },
+                margin: { l: 48, r: 16, t: 52, b: 78 },
               }}
               alt="Năm cấu phần percentile giải thích điểm LHS của mã đã chọn."
             />
@@ -867,12 +932,12 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
       </div>
 
       {spreadWatchlistSummary.rows.length > 0 && (
-        <div className="card-panel" id="liquidity-spread-watchlist" style={{ marginTop: 18 }}>
+        <div className="card-panel neon-dual-glow" id="liquidity-spread-watchlist">
           <div className="probe-header-row" style={{ marginBottom: 8 }}>
             <div>
               <h3 className="sec-title" style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-                <Layers size={15} color="#29b6f6" />
-                Watchlist Thanh khoản · So sánh Spread 3 mức (L1 / L2 / L3) &amp; Chi phí kỳ vọng
+                <Layers size={15} color="#38bdf8" />
+                Bảng so sánh Chênh lệch 3 bước giá (B1 / B2 / B3) &amp; Chi phí kỳ vọng
               </h3>
               <div className="sec-note" style={{ margin: '2px 0 0 0' }}>
                 Chênh lệch chào mua/bán tại 3 mức giá tốt nhất ((Askᵢ − Bidᵢ) / Mid × 10,000 bps) và độ giãn L3 − L1 giúp ước lượng chi phí trượt giá khi lệnh ăn sâu qua nhiều tầng sổ.
@@ -1078,7 +1143,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
                       <td className="num">
                         {r.midLast != null ? Math.round(r.midLast).toLocaleString('en-US') : '—'}
                       </td>
-                      <td className="num" style={{ fontWeight: 700, color: '#4dd0c1' }}>
+                      <td className="num" style={{ fontWeight: 700, color: '#34d399' }}>
                         {fmtNum(r.spreadL1Bps, 1)}
                       </td>
                       <td className="num" style={{ color: '#e2e8f0' }}>
@@ -1104,7 +1169,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
                         {r.depthBidB != null ? `${r.depthBidB.toFixed(2)} tỷ` : '—'}
                       </td>
                       <td className="num">{fmtNum(r.obi, 2)}</td>
-                      <td className="num" style={{ fontWeight: 700, color: '#29b6f6' }}>
+                      <td className="num" style={{ fontWeight: 700, color: '#38bdf8' }}>
                         {r.lhsLast != null ? Number(r.lhsLast).toFixed(1) : '—'}
                       </td>
                       <td style={{ whiteSpace: 'nowrap' }}>
@@ -1119,75 +1184,81 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
         </div>
       )}
 
-      <SectionHeading
-        title="Liquidity Radar · so 'chân dung' thanh khoản giữa hai mã"
-        note="Cùng một điểm LHS có thể đến từ hình dáng rất khác nhau — radar cho thấy mã nào chắc ở đâu, yếu ở đâu (hạng percentile chéo watchlist, càng rộng càng khỏe)."
-      />
-      <div className="grid-2" style={{ maxWidth: 520, marginBottom: 8 }}>
-        <div>
-          <label className="field-label">Mã A</label>
-          <select className="select-input" value={symA} onChange={(e) => setSymA(e.target.value)}>
-            {symOptions.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div>
-          <label className="field-label">Mã B</label>
-          <select className="select-input" value={symB} onChange={(e) => setSymB(e.target.value)}>
-            {symOptions
-              .filter((x) => x !== symA)
-              .map((s) => (
+      <div className="card-panel neon-dual-glow">
+        <SectionHeading
+          title="Biểu đồ Radar · So sánh cấu trúc thanh khoản giữa hai mã"
+          note="Cùng một điểm LHS có thể đến từ hình dáng rất khác nhau — biểu đồ radar cho thấy mã nào khỏe ở mặt nào, yếu ở mặt nào."
+        />
+        <div className="grid-2" style={{ maxWidth: 520, margin: '10px 0 10px' }}>
+          <div>
+            <label className="field-label">Mã A</label>
+            <select className="select-input" value={symA} onChange={(e) => setSymA(e.target.value)}>
+              {symOptions.map((s) => (
                 <option key={s} value={s}>
                   {s}
                 </option>
               ))}
-          </select>
+            </select>
+          </div>
+          <div>
+            <label className="field-label">Mã B</label>
+            <select className="select-input" value={symB} onChange={(e) => setSymB(e.target.value)}>
+              {symOptions
+                .filter((x) => x !== symA)
+                .map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+            </select>
+          </div>
+        </div>
+        {radarData.length >= 2 ? (
+          <PlotlyChart
+            data={radarData}
+            height={410}
+            layout={{
+              margin: { l: 76, r: 76, t: 54, b: 42 },
+              legend: { orientation: 'h', yanchor: 'bottom', y: 1.04, x: 0 },
+              polar: {
+                bgcolor: 'rgba(0,0,0,0)',
+                radialaxis: {
+                  range: [0, 100],
+                  gridcolor: C_GRID,
+                  tickfont: { size: 9.5, color: C_MUTED },
+                  tickvals: [25, 50, 75, 100],
+                },
+                angularaxis: { gridcolor: C_GRID, tickfont: { size: 10.5, color: C_TEXT } },
+              },
+              showlegend: true,
+            }}
+            alt="Radar so sánh năm cấu phần LHS của hai mã đã chọn."
+          />
+        ) : (
+          <div className="callout info">Chọn hai mã khác nhau để so radar.</div>
+        )}
+      </div>
+
+      <div className="card-panel">
+        <SectionHeading
+          title="Diễn biến LHS trong phiên"
+          note="Cửa sổ trượt 15 phút; nét liền = nhóm thanh khoản cao, nét chấm = nhóm midcap mỏng."
+        />
+        <div style={{ marginTop: 10 }}>
+          <PlotlyChart
+            data={timeseriesData}
+            height={405}
+            crosshair
+            layout={{
+              margin: { l: 44, r: 48, t: 18, b: 114 },
+              legend: { orientation: 'h', yanchor: 'top', y: -0.24, x: 0 },
+              yaxis: { side: 'right', range: [0, 100], title: 'LHS' },
+              xaxis: { title: 'Giờ phiên (UTC+7)' },
+            }}
+            alt="Diễn biến điểm LHS trong ngày của các mã được chọn."
+          />
         </div>
       </div>
-      {radarData.length >= 2 ? (
-        <PlotlyChart
-          data={radarData}
-          height={440}
-          title="Radar 5 cấu phần thanh khoản — hình dáng quan trọng hơn điểm tổng"
-          layout={{
-            margin: { l: 48, r: 48, t: 82, b: 36 },
-            legend: { orientation: 'h', yanchor: 'bottom', y: 1.06, x: 0 },
-            polar: {
-              bgcolor: 'rgba(0,0,0,0)',
-              radialaxis: {
-                range: [0, 100],
-                gridcolor: C_GRID,
-                tickfont: { size: 10, color: C_MUTED },
-                tickvals: [25, 50, 75, 100],
-              },
-              angularaxis: { gridcolor: C_GRID, tickfont: { size: 11.5, color: C_TEXT } },
-            },
-            showlegend: true,
-          }}
-          alt="Radar so sánh năm cấu phần LHS của hai mã đã chọn."
-        />
-      ) : (
-        <div className="callout info">Chọn hai mã khác nhau để so radar.</div>
-      )}
-
-      <SectionHeading
-        title="Diễn biến LHS trong phiên"
-        note="Cửa sổ trượt 15 phút; nét liền = nhóm thanh khoản cao, nét chấm = nhóm midcap mỏng."
-      />
-      <PlotlyChart
-        data={timeseriesData}
-        height={360}
-        crosshair
-        title="Diễn biến LHS trong phiên (cửa sổ trượt 15 phút)"
-        layout={{
-          yaxis: { side: 'right', range: [0, 100], title: 'LHS' },
-          xaxis: { title: 'Giờ phiên (UTC+7)' },
-        }}
-        alt="Diễn biến điểm LHS trong ngày của các mã được chọn."
-      />
 
       <LhsHistoryAreaPanel
         dataset={dataset}
@@ -1197,7 +1268,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
       />
 
       {heatmapData.length > 0 && (
-        <div className="card-panel" style={{ marginTop: 16 }}>
+        <div id="liquidity-15m-heatmap-card" className="card-panel neon-dual-glow heatmap-neon-shell">
           <div
             style={{
               display: 'flex',
@@ -1205,15 +1276,15 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
               justifyContent: 'space-between',
               flexWrap: 'wrap',
               gap: 10,
-              marginBottom: 8,
+              marginBottom: 10,
             }}
           >
             <div>
               <h3 className="sec-title" style={{ margin: 0 }}>
-                Bản đồ nhiệt thanh khoản theo khung 15′ (Mã × Giờ trong phiên)
+                Bản đồ nhiệt thanh khoản 15′ (Mã × Khung giờ trong phiên)
               </h3>
               <div className="sec-note" style={{ margin: '2px 0 0 0' }}>
-                Quét nhanh thời điểm thị trường hụt độ sâu hoặc giãn spread giữa các mã trong phiên.
+                Hiển thị giá trị trực tiếp trong từng ô: nhận diện tức thì thời điểm hụt độ sâu sổ hoặc giãn chênh lệch mua–bán.
               </div>
             </div>
             <div className="tv-seg-group" role="group" aria-label="Chỉ số bản đồ nhiệt thanh khoản">
@@ -1222,34 +1293,68 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
                 className={`tv-seg-btn ${heatmapMetric === 'lhs' ? 'active' : ''}`}
                 onClick={() => setHeatmapMetric('lhs')}
               >
-                LHS (0–100)
+                Điểm LHS (0–100)
               </button>
               <button
                 type="button"
                 className={`tv-seg-btn ${heatmapMetric === 'spread_bps' ? 'active' : ''}`}
                 onClick={() => setHeatmapMetric('spread_bps')}
               >
-                Spread (bps)
+                Chênh lệch (bps)
               </button>
               <button
                 type="button"
                 className={`tv-seg-btn ${heatmapMetric === 'depth_bid_vnd' ? 'active' : ''}`}
                 onClick={() => setHeatmapMetric('depth_bid_vnd')}
               >
-                Depth Bid (tỷ đ)
+                Độ sâu Mua (tỷ đ)
               </button>
             </div>
           </div>
-          <PlotlyChart
-            data={heatmapData}
-            height={Math.max(260, heatmapMatrix.ySymbols.length * 34 + 92)}
-            layout={{
-              xaxis: { type: 'category', title: 'Khung 15 phút (UTC+7)' },
-              yaxis: { type: 'category', automargin: true },
-              margin: { l: 58, r: 72, t: 24, b: 46 },
-            }}
-            alt="Bản đồ nhiệt thanh khoản nội phiên theo mã cổ phiếu và khung giờ 15 phút."
-          />
+
+          {heatmapSummary && (
+            <div className="heatmap-summary-strip" style={{ marginBottom: 10 }}>
+              <div className="heatmap-summary-pill">
+                <span>Ô thanh khoản tốt nhất</span>
+                <strong className="mono" style={{ color: '#34d399' }}>
+                  {heatmapSummary.best.sym} ({heatmapSummary.best.slot}) ·{' '}
+                  {heatmapMetric === 'lhs'
+                    ? `${Math.round(heatmapSummary.best.val)} điểm`
+                    : `${heatmapSummary.best.val.toFixed(1)} ${heatmapMetric === 'spread_bps' ? 'bps' : 'tỷ'}`}
+                </strong>
+              </div>
+              <div className="heatmap-summary-pill">
+                <span>Ô căng thẳng / mỏng nhất</span>
+                <strong className="mono" style={{ color: '#f87171' }}>
+                  {heatmapSummary.worst.sym} ({heatmapSummary.worst.slot}) ·{' '}
+                  {heatmapMetric === 'lhs'
+                    ? `${Math.round(heatmapSummary.worst.val)} điểm`
+                    : `${heatmapSummary.worst.val.toFixed(1)} ${heatmapMetric === 'spread_bps' ? 'bps' : 'tỷ'}`}
+                </strong>
+              </div>
+              <div className="heatmap-summary-pill">
+                <span>Trung bình toàn ma trận</span>
+                <strong className="mono" style={{ color: '#38bdf8' }}>
+                  {heatmapMetric === 'lhs'
+                    ? `${heatmapSummary.mean.toFixed(1)} / 100`
+                    : `${heatmapSummary.mean.toFixed(2)} ${heatmapMetric === 'spread_bps' ? 'bps' : 'tỷ đ'}`}
+                </strong>
+              </div>
+            </div>
+          )}
+
+          <div className="heatmap-matrix-frame">
+            <PlotlyChart
+              data={heatmapData}
+              height={Math.max(280, heatmapMatrix.ySymbols.length * 36 + 96)}
+              layout={{
+                xaxis: { type: 'category', title: 'Khung 15 phút (UTC+7)' },
+                yaxis: { type: 'category', automargin: true },
+                margin: { l: 58, r: 72, t: 18, b: 46 },
+              }}
+              alt="Bản đồ nhiệt thanh khoản nội phiên theo mã cổ phiếu và khung giờ 15 phút."
+            />
+          </div>
         </div>
       )}
 
@@ -1262,26 +1367,31 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
         liveOverlayEnabled={liveOverlayEnabled}
       />
 
-      <SectionHeading
-        title="Phân phối LHS trong phiên"
-        note="Hai nhóm thanh khoản tách bạch đến đâu trong cùng một phiên — khoảng cách giữa hai phân phối chính là 'phí' rủi ro thanh khoản của nhóm midcap mỏng."
-      />
-      <PlotlyChart
-        data={distData}
-        height={300}
-        title="Phân phối LHS nội phiên theo nhóm thanh khoản"
-        layout={{
-          barmode: 'overlay',
-          xaxis: { title: 'LHS (0–100)', range: [0, 100] },
-          yaxis: { title: 'Số bar 1 phút' },
-        }}
-        alt="Phân phối điểm LHS của từng nhóm thanh khoản trong phiên."
-      />
+      <div className="card-panel">
+        <SectionHeading
+          title="Phân phối LHS trong phiên"
+          note="Hai nhóm thanh khoản tách bạch đến đâu trong cùng một phiên — khoảng cách giữa hai phân phối chính là 'phí' rủi ro thanh khoản của nhóm midcap mỏng."
+        />
+        <div style={{ marginTop: 10 }}>
+          <PlotlyChart
+            data={distData}
+            height={335}
+            layout={{
+              barmode: 'overlay',
+              margin: { l: 52, r: 24, t: 18, b: 92 },
+              legend: { orientation: 'h', yanchor: 'top', y: -0.24, x: 0 },
+              xaxis: { title: 'LHS (0–100)', range: [0, 100] },
+              yaxis: { title: 'Số nến 1 phút' },
+            }}
+            alt="Phân phối điểm LHS của từng nhóm thanh khoản trong phiên."
+          />
+        </div>
+      </div>
 
       {sens.length > 0 && (
-        <div style={{ marginTop: 18 }}>
+        <div className="card-panel">
           <SectionHeading title="Độ nhạy trọng số (kiểm tra robustness)" />
-          <div className="table-wrap">
+          <div className="table-wrap" style={{ marginTop: 10 }}>
             <table className="neo-table">
               <thead>
                 <tr>
@@ -1302,7 +1412,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
             </table>
           </div>
           {meanRho !== null && minRho !== null && (
-            <div className="small-caption">
+            <div className="small-caption" style={{ marginBottom: 0 }}>
               Khi nhân đôi từng trọng số, Spearman trung bình theo cấu hình hiện tại là{' '}
               {meanRho.toFixed(3)}; giá trị thấp nhất theo thời điểm là {minRho.toFixed(3)}. Đây
               chỉ là độ nhạy thứ hạng với lựa chọn trọng số, không chứng minh LHS đo đúng thanh
@@ -1313,7 +1423,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
       )}
 
       {weightedSandbox.items.length > 0 && (
-        <div className="card-panel" style={{ marginTop: 18 }} aria-label="Phòng thí nghiệm trọng số LHS">
+        <div className="card-panel" aria-label="Phòng thí nghiệm trọng số LHS">
           <div
             style={{
               display: 'flex',
@@ -1326,8 +1436,8 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
           >
             <div>
               <h3 className="sec-title" style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-                <SlidersHorizontal size={15} color="#29b6f6" />
-                Phòng thí nghiệm trọng số LHS (What-If Sandbox · lúc{' '}
+                <SlidersHorizontal size={15} color="#38bdf8" />
+                Thử nghiệm thay đổi trọng số LHS (lúc{' '}
                 {selectedTime ? fmtVnHm(selectedTime.iso) : '—'})
               </h3>
               <div className="sec-note" style={{ margin: '2px 0 0 0' }}>
@@ -1364,7 +1474,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
                 <div key={f.key} className="sandbox-slider-row">
                   <div className="sandbox-slider-top">
                     <label htmlFor={`lhs-w-${f.key}`}>{f.label}</label>
-                    <span className="mono" style={{ color: '#29b6f6', fontWeight: 700 }}>
+                    <span className="mono" style={{ color: '#38bdf8', fontWeight: 700 }}>
                       ×{weights[f.key].toFixed(1)}
                     </span>
                   </div>
@@ -1425,7 +1535,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
                         {item.group === 'thin' ? 'Midcap mỏng' : 'VN30 lớn'}
                       </td>
                       <td className="num">{item.baselineLhs.toFixed(1)}</td>
-                      <td className="num" style={{ fontWeight: 700, color: '#29b6f6' }}>
+                      <td className="num" style={{ fontWeight: 700, color: '#38bdf8' }}>
                         {item.customLhs.toFixed(1)}
                       </td>
                     </tr>
@@ -1438,7 +1548,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
       )}
 
       {/* Intraday U-Shape 15m Profile & Effective vs Quoted Spread */}
-      <div className="card-panel" id="intraday-ushape-card" style={{ marginTop: 18 }}>
+      <div className="card-panel" id="intraday-ushape-card">
         <div
           style={{
             display: 'flex',
@@ -1451,8 +1561,8 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
         >
           <div>
             <h3 className="sec-title" style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-              <Activity size={15} color="#29b6f6" />
-              Hồ sơ thanh khoản chữ U nội ngày (15′) &amp; Effective vs Quoted Spread
+              <Activity size={15} color="#38bdf8" />
+              Nhịp thanh khoản chữ U trong ngày (15′) &amp; Chênh lệch niêm yết vs thực khớp
             </h3>
             <div className="sec-note" style={{ margin: '2px 0 0 0' }}>
               Tổng hợp trên {profileData?.sessionsAnalyzed ?? 0} phiên (giờ HOSE UTC+7): chứng minh spread thường giãn khi mở/đóng cửa và vì sao cần chuẩn hóa cảnh báo theo khung giờ.
@@ -1513,7 +1623,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
 
       {/* Liquidity Beta Commonality */}
       {profileData && Array.isArray(profileData.liquidityBeta) && profileData.liquidityBeta.length > 0 && (
-        <div className="card-panel" id="liquidity-beta-card" style={{ marginTop: 18 }}>
+        <div className="card-panel" id="liquidity-beta-card">
           <h3 className="sec-title" style={{ marginTop: 0 }}>
             Liquidity Beta · Độ nhạy thanh khoản hệ thống (Commonality, Chordia et al. 2000)
           </h3>
@@ -1571,12 +1681,12 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
       )}
 
       {/* Portfolio Liquidity & Exit Stress Check */}
-      <div className="card-panel" id="portfolio-stress-card" style={{ marginTop: 18 }}>
+      <div className="card-panel neon-bear-glow" id="portfolio-stress-card">
         <div className="probe-header-row">
           <div>
             <h3 className="sec-title" style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-              <ShieldAlert size={15} color="#f59e0b" />
-              Kiểm tra Stress Thanh khoản &amp; Thoát Danh Mục (Portfolio Stress Check)
+              <ShieldAlert size={15} color="#fbbf24" />
+              Kiểm tra sức chịu đựng thanh khoản &amp; chi phí thoát danh mục
             </h3>
             <div className="sec-note" style={{ margin: '2px 0 0 0' }}>
               Mô phỏng chi phí thoát đồng thời toàn danh mục ở kịch bản bình thường vs căng thẳng (độ sâu giảm 50%, spread giãn ×2).
@@ -1649,7 +1759,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
             <div key={s} className="portfolio-weight-chip">
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5 }}>
                 <strong className="mono" style={{ color: '#f0f3fa' }}>{s}</strong>
-                <span className="mono" style={{ color: '#29b6f6' }}>{Number(portWeights[s] ?? 0).toFixed(0)}%</span>
+                <span className="mono" style={{ color: '#38bdf8' }}>{Number(portWeights[s] ?? 0).toFixed(0)}%</span>
               </div>
               <input
                 type="range"
@@ -1669,7 +1779,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
         {portStress && (
           <div style={{ marginTop: 12 }}>
             <div className="metric-grid">
-              <div className="metric-card">
+              <div className="metric-card" data-neon="bull">
                 <div className="m-label">LHS danh mục (gia quyền)</div>
                 <div className="m-val">
                   {portStress.weightedLhs != null ? `${Number(portStress.weightedLhs).toFixed(1)}/100` : '—'}
@@ -1682,14 +1792,14 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
                   <span style={{ color: '#fbbf24' }}>{Number(portStress.stressedCoveragePct).toFixed(0)}%</span>
                 </div>
               </div>
-              <div className="metric-card">
+              <div className="metric-card" data-neon="bull">
                 <div className="m-label">Tổng chi phí bình thường</div>
                 <div className="m-val">{fmtVnd(portStress.normalTotalVnd)} đ</div>
                 <div className="m-delta">{Number(portStress.normalTotalBps).toFixed(1)} bps (gồm phí/thuế)</div>
               </div>
-              <div className="metric-card">
+              <div className="metric-card" data-neon="bear">
                 <div className="m-label">Tổng chi phí Stress (×2 Spread, ½ Depth)</div>
-                <div className="m-val" style={{ color: '#ff8a80' }}>{fmtVnd(portStress.stressedTotalVnd)} đ</div>
+                <div className="m-val" style={{ color: '#f87171' }}>{fmtVnd(portStress.stressedTotalVnd)} đ</div>
                 <div className="m-delta">
                   +{fmtVnd(portStress.stressDeltaVnd)} đ ({Number(portStress.stressedTotalBps).toFixed(1)} bps)
                 </div>
@@ -1727,7 +1837,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
                         {Number(r.normalCoveragePct).toFixed(0)}% → {Number(r.stressedCoveragePct).toFixed(0)}%
                       </td>
                       <td className="num">{fmtNum(r.normalTotalBps, 2)}</td>
-                      <td className="num" style={{ color: '#ff8a80', fontWeight: 700 }}>
+                      <td className="num" style={{ color: '#f87171', fontWeight: 700 }}>
                         {fmtNum(r.stressedTotalBps, 2)}
                       </td>
                       <td className="num">{Number(r.stressedCostSharePct).toFixed(1)}%</td>
@@ -1866,18 +1976,18 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
               symbols={enriched.map((w) => String(w.symbol))}
               onChangeSymbol={(sym) => setRadarSym(sym)}
             />
-            <div className="card-panel" id="foreign-room-radar-card" style={{ marginTop: 18 }}>
+            <div className="card-panel neon-dual-glow" id="foreign-room-radar-card">
             <div className="h2h-header-row" style={{ marginBottom: 8 }}>
               <div>
                 <div className="narrative-head" style={{ marginBottom: 4 }}>
-                  <span className="narrative-badge">Bloom #4 · Giám sát Dư địa Ngoại 10 Phiên</span>
+                  <span className="narrative-badge">Giám sát dư địa khối ngoại 10 phiên</span>
                   <h4 className="narrative-title">
-                    Radar Room Ngoại, Chuỗi Mua/Bán &amp; Kỷ luật Provenance ({provider})
+                    Theo dõi Room ngoại &amp; Chuỗi mua/bán ròng ({provider})
                   </h4>
                 </div>
                 <p className="small-caption" style={{ margin: 0 }}>
-                  Theo dõi <code>f_remain / f_room</code> kèm sức chứa VND, biến động room 10 phiên gần nhất và phân tầng cảnh báo{' '}
-                  <strong>&lt;5% (Critical)</strong> · <strong>&lt;10% (Low)</strong> · <strong>&lt;20% (Watch)</strong>.
+                  Theo dõi tỷ lệ room ngoại còn lại kèm giá trị quy đổi VND, biến động 10 phiên gần nhất và phân tầng cảnh báo{' '}
+                  <strong>&lt;5% (Cạn room)</strong> · <strong>&lt;10% (Thấp)</strong> · <strong>&lt;20% (Theo dõi)</strong>.
                 </p>
               </div>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -1950,7 +2060,16 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
                       : '—'}
                 </div>
               </div>
-              <div className="metric-card">
+              <div
+                className="metric-card"
+                data-neon={
+                  histSummary?.avgDailyRoomDecayPctPts == null
+                    ? undefined
+                    : histSummary.avgDailyRoomDecayPctPts > 0.2
+                      ? 'bear'
+                      : 'bull'
+                }
+              >
                 <div className="m-label">Tốc độ dùng Room ({foreignHistory?.sessionsEvaluated || 10}p)</div>
                 <div
                   className="m-val"
@@ -1973,7 +2092,16 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
                     : `Δ ${foreignHistory?.sessionsEvaluated || 10}p: ${histSummary?.roomDelta10sPctPts != null ? `${histSummary.roomDelta10sPctPts >= 0 ? '+' : ''}${histSummary.roomDelta10sPctPts.toFixed(2)} đpt` : '—'}`}
                 </div>
               </div>
-              <div className="metric-card">
+              <div
+                className="metric-card"
+                data-neon={
+                  (histSummary?.consecutiveBuyStreak ?? 0) > 0
+                    ? 'bull'
+                    : (histSummary?.consecutiveSellStreak ?? 0) > 0
+                      ? 'bear'
+                      : undefined
+                }
+              >
                 <div className="m-label">MA10 Ròng &amp; Chuỗi ({activeRadarSym})</div>
                 <div className="m-val" style={{ fontSize: 15.5, color: streakColor }}>
                   {histSummary?.netFlowMa10Vnd != null
@@ -1986,9 +2114,9 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
                     : 'Chưa có flow'}
                 </div>
               </div>
-              <div className="metric-card">
+              <div className="metric-card" data-neon={criticalOrLow.length > 0 ? 'bear' : 'bull'}>
                 <div className="m-label">Mã cảnh báo cạn room (&lt;10%)</div>
-                <div className="m-val" style={{ color: criticalOrLow.length > 0 ? '#fbbf24' : '#4dd0c1' }}>
+                <div className="m-val" style={{ color: criticalOrLow.length > 0 ? '#fbbf24' : '#34d399' }}>
                   {criticalOrLow.length}
                 </div>
                 <div className="m-delta">
@@ -2021,7 +2149,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
                             w.band === 'CRITICAL'
                               ? C_BAD
                               : w.band === 'LOW'
-                                ? '#f59e0b'
+                                ? '#fbbf24'
                                 : w.band === 'WATCH'
                                   ? '#38bdf8'
                                   : C_GOOD,
@@ -2031,12 +2159,12 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
                       },
                     ]}
                     height={255}
-                    title="Cross-section % Room ngoại còn lại (Ngưỡng 5% / 10% / 20%)"
+                    title="Tỷ lệ % Room ngoại còn lại theo mã (Ngưỡng 5% / 10% / 20%)"
                     layout={{
                       yaxis: { title: '% Room còn lại', rangemode: 'tozero' },
                       shapes: [
                         { type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 5, y1: 5, line: { color: C_BAD, width: 1.2, dash: 'dash' } },
-                        { type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 10, y1: 10, line: { color: '#f59e0b', width: 1.2, dash: 'dot' } },
+                        { type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 10, y1: 10, line: { color: '#fbbf24', width: 1.2, dash: 'dot' } },
                         { type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 20, y1: 20, line: { color: '#38bdf8', width: 1.1, dash: 'dot' } },
                       ],
                       margin: { l: 48, r: 22, t: 54, b: 38 },
@@ -2060,7 +2188,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
                               name: 'Mua/bán ròng (tỷ đ)',
                               marker: {
                                 color: trajNets.map((v) =>
-                                  (v ?? 0) >= 0 ? 'rgba(38, 166, 154, 0.34)' : 'rgba(239, 83, 80, 0.34)',
+                                  (v ?? 0) >= 0 ? 'rgba(52, 211, 153, 0.34)' : 'rgba(248, 113, 113, 0.34)',
                                 ),
                               },
                               yaxis: 'y2',
@@ -2115,7 +2243,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
                       legend: { orientation: 'h', y: 1.18, x: 0 },
                       shapes: [
                         { type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 5, y1: 5, line: { color: C_BAD, width: 1.1, dash: 'dash' } },
-                        { type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 10, y1: 10, line: { color: '#f59e0b', width: 1.1, dash: 'dot' } },
+                        { type: 'line', xref: 'paper', x0: 0, x1: 1, y0: 10, y1: 10, line: { color: '#fbbf24', width: 1.1, dash: 'dot' } },
                       ],
                       margin: { l: 48, r: 58, t: 74, b: 38 },
                     }}
@@ -2222,7 +2350,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
                                 style={{
                                   marginLeft: 6,
                                   fontSize: 10,
-                                  color: w.foreignNetRawUninferred || w.foreignFlowSource === 'DERIVED_ROOM' ? '#fbbf24' : '#4dd0c1',
+                                  color: w.foreignNetRawUninferred || w.foreignFlowSource === 'DERIVED_ROOM' ? '#fbbf24' : '#34d399',
                                   opacity: 0.92,
                                 }}
                                 title={

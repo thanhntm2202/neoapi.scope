@@ -202,6 +202,15 @@ export async function testNeoApiConnection(
 }
 
 let sharedRestLimiter: TokenBucketLimiter | null = null;
+const cachedRestOhlcBySymbol = new Map<string, SsiRestContextResult['ohlcRows']>();
+
+export function getCachedRestOhlcBySymbol(): Record<string, SsiRestContextResult['ohlcRows']> {
+  const out: Record<string, SsiRestContextResult['ohlcRows']> = {};
+  for (const [k, v] of cachedRestOhlcBySymbol.entries()) {
+    out[k] = v;
+  }
+  return out;
+}
 
 function formatDdMmYyyy(isoDate: string): string {
   const [y, m, d] = isoDate.split('-');
@@ -398,6 +407,10 @@ export async function fetchSsiRestContext(
       }
     }
 
+    if (ohlcRows.length > 0) {
+      cachedRestOhlcBySymbol.set(symbol, ohlcRows);
+    }
+
     const latencyMs = Date.now() - t0;
     return {
       ok: true,
@@ -434,6 +447,151 @@ export async function fetchSsiRestContext(
       },
       ohlcRows: [],
       message: `Lỗi mạng SSI REST (${msg}) — giữ an toàn ứng dụng.`,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function fetchSsiDailyOhlcBatch(
+  settings: NeoScopeSettings,
+  params: {
+    symbols: string[];
+    sessionDate: string;
+    market?: string;
+  },
+  fetchImpl: typeof fetch = fetch,
+): Promise<{
+  restSource: 'LIVE_SSI_REST' | 'SAFE_FALLBACK';
+  checkedAtVn: string;
+  message: string;
+  ohlcBySymbol: Record<string, SsiRestContextResult['ohlcRows']>;
+}> {
+  const t0 = Date.now();
+  const checkedAtVn = vnNowString(t0);
+  const market = String(params.market || 'HOSE').trim().toUpperCase();
+  const sessionDate = String(params.sessionDate || '').trim();
+  const cleanSymbols = Array.from(
+    new Set(params.symbols.map((s) => String(s).trim().toUpperCase()).filter((s) => /^[A-Z0-9]{1,6}$/.test(s))),
+  );
+
+  const apiKey = process.env.SSI_API_KEY?.trim() || '';
+  const apiSecret = process.env.SSI_API_SECRET?.trim() || '';
+  const cached = getCachedRestOhlcBySymbol();
+
+  if (!apiKey || !apiSecret) {
+    return {
+      restSource: 'SAFE_FALLBACK',
+      checkedAtVn,
+      message:
+        'Chưa cấu hình SSI_API_KEY / SSI_API_SECRET trên server — dùng kiểm tra nội bộ WS curated ↔ Bars 1m.',
+      ohlcBySymbol: cached,
+    };
+  }
+
+  const ssiCfg = (settings.data.ssi_api || {}) as Record<string, any>;
+  const rateLimitRps = Number(ssiCfg.rate_limit_rps || 5);
+  if (!sharedRestLimiter) sharedRestLimiter = new TokenBucketLimiter(rateLimitRps);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Number(ssiCfg.timeout_ms || 12000));
+  const ohlcBySymbol: Record<string, SsiRestContextResult['ohlcRows']> = { ...cached };
+
+  try {
+    const authOutcome = await authenticateSsiToken(settings, fetchImpl, controller.signal);
+    if (!authOutcome.ok || !authOutcome.accessToken) {
+      return {
+        restSource: 'SAFE_FALLBACK',
+        checkedAtVn,
+        message: authOutcome.message,
+        ohlcBySymbol,
+      };
+    }
+
+    const token = authOutcome.accessToken;
+    const baseUrl = String(ssiCfg.api_url || 'https://api.ssi.com.vn').replace(/\/+$/, '');
+    const effBaseUrl = (authOutcome.baseUrl || baseUrl).replace(/\/+$/, '');
+    const isV2 = authOutcome.apiVersion === 'v2';
+    const restCfg = (ssiCfg.rest || {}) as Record<string, any>;
+    const ohlcPath = isV2
+      ? 'api/v2/Market/DailyOhlc'
+      : String(restCfg.ohlc_path || 'api/v3/data/ohlc').replace(/^\/+/, '');
+    const headers = { Authorization: `Bearer ${String(token)}`, Accept: 'application/json' };
+
+    const fromIso = /^\d{4}-\d{2}-\d{2}$/.test(sessionDate)
+      ? new Date(Date.parse(`${sessionDate}T00:00:00Z`) - 3 * 86400 * 1000).toISOString().slice(0, 10)
+      : sessionDate;
+    const toIso = sessionDate;
+    const fromSlash = fromIso.replace(/-/g, '/');
+    const toSlash = toIso.replace(/-/g, '/');
+
+    let fetchedCount = 0;
+    for (const sym of cleanSymbols) {
+      if (!sharedRestLimiter.tryConsume(1)) {
+        await new Promise((r) => setTimeout(r, Math.ceil(1000 / Math.max(1, rateLimitRps))));
+        sharedRestLimiter.tryConsume(1);
+      }
+      const q = isV2
+        ? new URLSearchParams({
+            symbol: sym,
+            market,
+            fromDate: formatDdMmYyyy(fromIso),
+            toDate: formatDdMmYyyy(toIso),
+            pageIndex: '1',
+            pageSize: '20',
+            ascending: 'true',
+          })
+        : new URLSearchParams({
+            symbol: sym,
+            from: `${fromSlash} 00:00:00`,
+            to: `${toSlash} 23:59:59`,
+            timeFrame: '1d',
+            pageIndex: '1',
+            pageSize: '20',
+          });
+
+      const ohlcRes = await fetchImpl(`${effBaseUrl}/${ohlcPath}?${q.toString()}`, {
+        headers,
+        signal: controller.signal,
+      });
+      if (!ohlcRes.ok) continue;
+      const ohlcJson = (await ohlcRes.json()) as any;
+      const items = Array.isArray(ohlcJson)
+        ? ohlcJson
+        : Array.isArray(ohlcJson?.data)
+          ? ohlcJson.data
+          : ohlcJson?.data?.items || ohlcJson?.data?.rows || [];
+      if (Array.isArray(items) && items.length > 0) {
+        const rows: SsiRestContextResult['ohlcRows'] = [];
+        for (const it of items) {
+          rows.push({
+            tradingDate: String(it.TradingDate || it.tradingDate || it.trading_date || it.Date || ''),
+            open: Number.isFinite(Number(it.Open ?? it.open)) ? Number(it.Open ?? it.open) : null,
+            high: Number.isFinite(Number(it.High ?? it.high)) ? Number(it.High ?? it.high) : null,
+            low: Number.isFinite(Number(it.Low ?? it.low)) ? Number(it.Low ?? it.low) : null,
+            close: Number.isFinite(Number(it.Close ?? it.close)) ? Number(it.Close ?? it.close) : null,
+            volume: Number.isFinite(Number(it.Volume ?? it.volume)) ? Number(it.Volume ?? it.volume) : null,
+          });
+        }
+        ohlcBySymbol[sym] = rows;
+        cachedRestOhlcBySymbol.set(sym, rows);
+        fetchedCount += 1;
+      }
+    }
+
+    return {
+      restSource: 'LIVE_SSI_REST',
+      checkedAtVn,
+      message: `Đã đồng bộ DailyOHLC REST SSI (${authOutcome.apiVersion}) cho ${fetchedCount}/${cleanSymbols.length} mã trong ${Date.now() - t0} ms.`,
+      ohlcBySymbol,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      restSource: 'SAFE_FALLBACK',
+      checkedAtVn,
+      message: `Lỗi truy vấn hàng loạt SSI REST (${msg}) — giữ an toàn bằng đối chiếu nội bộ.`,
+      ohlcBySymbol,
     };
   } finally {
     clearTimeout(timer);

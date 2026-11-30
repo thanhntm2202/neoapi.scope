@@ -172,25 +172,25 @@ export const PriceTierHeatmapPanel: React.FC<PriceTierHeatmapPanelProps> = ({
     const colorscale =
       effectiveMetric === 'total'
         ? [
-            [0, '#161b26'],
-            [0.25, '#1e3a8a'],
-            [0.55, '#29b6f6'],
-            [0.8, '#26a69a'],
+            [0, '#070b14'],
+            [0.24, '#0c2344'],
+            [0.52, '#0284c7'],
+            [0.78, '#10b981'],
             [1, '#fbbf24'],
           ]
         : effectiveMetric === 'net'
           ? [
-              [0, '#ef5350'],
-              [0.35, '#991b1b'],
-              [0.5, '#1e2433'],
-              [0.65, '#115e59'],
-              [1, '#26a69a'],
+              [0, '#dc2626'],
+              [0.32, '#7f1d1d'],
+              [0.5, '#0b1222'],
+              [0.68, '#0f766e'],
+              [1, '#34d399'],
             ]
           : [
-              [0, '#161b26'],
-              [0.35, '#1d4ed8'],
-              [0.7, '#29b6f6'],
-              [1, '#f59e0b'],
+              [0, '#070b14'],
+              [0.32, '#1e3a8a'],
+              [0.65, '#38bdf8'],
+              [1, '#fbbf24'],
             ];
 
     let zmin: number | undefined = undefined;
@@ -224,14 +224,15 @@ export const PriceTierHeatmapPanel: React.FC<PriceTierHeatmapPanelProps> = ({
         zmin,
         zmax,
         colorscale,
-        xgap: 1.5,
-        ygap: 1.5,
+        xgap: 2.5,
+        ygap: 2.5,
         hoverongaps: false,
-        hovertemplate: `Khoảng giá %{y}<br>Khung %{x} UTC+7<br>${metricLabel}: %{z:,.0f} CP<extra></extra>`,
+        hovertemplate: `Khoảng giá %{y}<br>Khung %{x} UTC+7<br>${metricLabel}: <b>%{z:,.0f} CP</b><extra></extra>`,
         colorbar: {
           title: { text: 'CP', font: { size: 11, color: C_MUTED } },
           tickfont: { size: 10, color: C_MUTED },
           thickness: 12,
+          outlinewidth: 0,
         },
       },
     ];
@@ -248,7 +249,10 @@ export const PriceTierHeatmapPanel: React.FC<PriceTierHeatmapPanelProps> = ({
           name: 'Khối lượng khớp (CP)',
           y: tiers.map((t) => t.label),
           x: tiers.map((t) => Math.round(t.tradeQty)),
-          marker: { color: '#29b6f6', opacity: 0.85 },
+          marker: {
+            color: 'rgba(56, 189, 248, 0.78)',
+            line: { color: '#38bdf8', width: 1 },
+          },
           hovertemplate: '%{y}<br>KL khớp: %{x:,.0f} CP<extra></extra>',
         },
       ];
@@ -260,7 +264,10 @@ export const PriceTierHeatmapPanel: React.FC<PriceTierHeatmapPanelProps> = ({
         name: 'Chờ mua (Bid · Hỗ trợ)',
         y: tiers.map((t) => t.label),
         x: tiers.map((t) => Math.round(t.avgBidQty)),
-        marker: { color: C_GOOD, opacity: 0.85 },
+        marker: {
+          color: 'rgba(52, 211, 153, 0.78)',
+          line: { color: C_GOOD, width: 1 },
+        },
         hovertemplate: '%{y}<br>Bid TB: %{x:,.0f} CP<extra></extra>',
       },
       {
@@ -269,7 +276,10 @@ export const PriceTierHeatmapPanel: React.FC<PriceTierHeatmapPanelProps> = ({
         name: 'Chờ bán (Ask · Kháng cự)',
         y: tiers.map((t) => t.label),
         x: tiers.map((t) => -Math.round(t.avgAskQty)),
-        marker: { color: C_BAD, opacity: 0.85 },
+        marker: {
+          color: 'rgba(248, 113, 113, 0.78)',
+          line: { color: C_BAD, width: 1 },
+        },
         hovertemplate: '%{y}<br>Ask TB: %{customdata:,.0f} CP<extra></extra>',
         customdata: tiers.map((t) => Math.round(t.avgAskQty)),
       },
@@ -288,7 +298,7 @@ export const PriceTierHeatmapPanel: React.FC<PriceTierHeatmapPanelProps> = ({
         x1: 1,
         y0: data.supportZone.label,
         y1: data.supportZone.label,
-        line: { color: '#26a69a', width: 1.6, dash: 'dot' },
+        line: { color: '#34d399', width: 2, dash: 'dot' },
       });
     }
     if (data.resistanceZone) {
@@ -300,27 +310,64 @@ export const PriceTierHeatmapPanel: React.FC<PriceTierHeatmapPanelProps> = ({
         x1: 1,
         y0: data.resistanceZone.label,
         y1: data.resistanceZone.label,
-        line: { color: '#ef5350', width: 1.6, dash: 'dot' },
+        line: { color: '#f87171', width: 2, dash: 'dot' },
       });
     }
     return shapes;
   }, [data]);
 
+  const heatmapAnnotations = useMemo(() => {
+    const ann: any[] = [];
+    if (data?.supportZone) {
+      ann.push({
+        xref: 'paper',
+        yref: 'y',
+        x: 0.99,
+        y: data.supportZone.label,
+        xanchor: 'right',
+        yanchor: 'bottom',
+        text: 'Hỗ trợ Bid',
+        showarrow: false,
+        font: { size: 10, color: '#6ee7b7', family: 'JetBrains Mono, monospace' },
+        bgcolor: 'rgba(7, 11, 20, 0.86)',
+        bordercolor: 'rgba(52, 211, 153, 0.6)',
+        borderpad: 3,
+      });
+    }
+    if (data?.resistanceZone) {
+      ann.push({
+        xref: 'paper',
+        yref: 'y',
+        x: 0.99,
+        y: data.resistanceZone.label,
+        xanchor: 'right',
+        yanchor: 'top',
+        text: 'Kháng cự Ask',
+        showarrow: false,
+        font: { size: 10, color: '#fca5a5', family: 'JetBrains Mono, monospace' },
+        bgcolor: 'rgba(7, 11, 20, 0.86)',
+        bordercolor: 'rgba(248, 113, 113, 0.6)',
+        borderpad: 3,
+      });
+    }
+    return ann;
+  }, [data]);
+
   return (
-    <div className="card-panel" id="price-tier-heatmap-card" style={{ marginTop: 18 }}>
+    <div className="card-panel neon-dual-glow" id="price-tier-heatmap-card">
       <div className="probe-header-row" style={{ marginBottom: 10 }}>
         <div>
           <div className="narrative-head" style={{ marginBottom: 4 }}>
             <span className="narrative-badge">
               {liveResult
                 ? hasBookData
-                  ? 'Live WS · Sổ lệnh & Khớp'
-                  : 'Live · Phân bổ KL khớp theo giá'
-                : 'Vi cấu trúc 3 mức Bid/Ask'}
+                  ? 'Trực tiếp · Sổ lệnh & Khớp'
+                  : 'Trực tiếp · Phân bổ KL khớp theo giá'
+                : 'Sổ lệnh 3 bước giá (Mua/Bán)'}
             </span>
             <h3 className="sec-title" style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-              <Layers size={15} color="#29b6f6" />
-              Heatmap thanh khoản · Mật độ khối lượng theo khoảng giá (Price Tiers)
+              <Layers size={15} color="#38bdf8" />
+              Phân bổ thanh khoản theo từng vùng giá
             </h3>
           </div>
           <div className="sec-note" style={{ margin: '2px 0 0 0' }}>
@@ -409,20 +456,20 @@ export const PriceTierHeatmapPanel: React.FC<PriceTierHeatmapPanelProps> = ({
       {!loading && !err && data && data.snapCount > 0 && (
         <>
           <div className="metric-grid" style={{ marginBottom: 12 }}>
-            <div className="metric-card">
-              <div className="m-label">Hỗ trợ vi cấu trúc (Tường Bid mạnh nhất)</div>
-              <div className="m-val" style={{ color: '#26a69a', fontSize: 17 }}>
+            <div className="metric-card" data-neon="bull">
+              <div className="m-label">Hỗ trợ gần nhất (Vùng chờ mua dày)</div>
+              <div className="m-val" style={{ color: '#34d399', fontSize: 17 }}>
                 {data.supportZone ? `${data.supportZone.label} đ` : '—'}
               </div>
               <div className="m-delta">
                 {data.supportZone
-                  ? `Bid TB ${Math.round(data.supportZone.avgBidQty).toLocaleString('en-US')} CP · Độ phủ ${data.supportZone.densityScore.toFixed(0)}/100`
+                  ? `Mua TB ${Math.round(data.supportZone.avgBidQty).toLocaleString('en-US')} CP · Độ phủ ${data.supportZone.densityScore.toFixed(0)}/100`
                   : 'Chưa xác định'}
               </div>
             </div>
             <div className="metric-card">
-              <div className="m-label">POC · Vùng thanh khoản tập trung nhất</div>
-              <div className="m-val" style={{ color: '#29b6f6', fontSize: 17 }}>
+              <div className="m-label">Vùng tập trung thanh khoản nhất (POC)</div>
+              <div className="m-val" style={{ color: '#38bdf8', fontSize: 17 }}>
                 {data.pocTier ? `${data.pocTier.label} đ` : '—'}
               </div>
               <div className="m-delta">
@@ -431,14 +478,14 @@ export const PriceTierHeatmapPanel: React.FC<PriceTierHeatmapPanelProps> = ({
                   : 'Chưa xác định'}
               </div>
             </div>
-            <div className="metric-card">
-              <div className="m-label">Kháng cự vi cấu trúc (Tường Ask mạnh nhất)</div>
-              <div className="m-val" style={{ color: '#ef5350', fontSize: 17 }}>
+            <div className="metric-card" data-neon="bear">
+              <div className="m-label">Kháng cự gần nhất (Vùng chờ bán dày)</div>
+              <div className="m-val" style={{ color: '#f87171', fontSize: 17 }}>
                 {data.resistanceZone ? `${data.resistanceZone.label} đ` : '—'}
               </div>
               <div className="m-delta">
                 {data.resistanceZone
-                  ? `Ask TB ${Math.round(data.resistanceZone.avgAskQty).toLocaleString('en-US')} CP · Độ phủ ${data.resistanceZone.densityScore.toFixed(0)}/100`
+                  ? `Bán TB ${Math.round(data.resistanceZone.avgAskQty).toLocaleString('en-US')} CP · Độ phủ ${data.resistanceZone.densityScore.toFixed(0)}/100`
                   : 'Chưa xác định'}
               </div>
             </div>
@@ -478,6 +525,7 @@ export const PriceTierHeatmapPanel: React.FC<PriceTierHeatmapPanelProps> = ({
                 xaxis: { type: 'category', title: 'Khung 15 phút (UTC+7)' },
                 yaxis: { type: 'category', automargin: true, title: 'Khoảng giá (VND)' },
                 shapes: heatmapShapes,
+                annotations: heatmapAnnotations,
                 margin: { l: 108, r: 64, t: 48, b: 48 },
               }}
               alt={`Bản đồ nhiệt mật độ thanh khoản theo khoảng giá và khung giờ của ${sym}.`}
@@ -517,8 +565,8 @@ export const PriceTierHeatmapPanel: React.FC<PriceTierHeatmapPanelProps> = ({
           >
             <div className="small-caption" style={{ margin: 0 }}>
               {!hasBookData && hasTradeData
-                ? `Nguồn live chưa có sổ lệnh L1–L3 nên đang hiển thị phân bổ khối lượng khớp thực tế · Tính từ ${data.snapCount.toLocaleString('en-US')} snapshot phiên ${displaySession}.`
-                : `Đường chấm xanh = vùng hỗ trợ Bid lớn nhất · Đường chấm đỏ = vùng kháng cự Ask lớn nhất · Tính từ ${data.snapCount.toLocaleString('en-US')} snapshot phiên ${displaySession}.`}
+                ? `Nguồn trực tiếp chưa có sổ lệnh 3 bước nên đang hiển thị phân bổ khối lượng khớp thực tế · Tính từ ${data.snapCount.toLocaleString('en-US')} bước sổ lệnh phiên ${displaySession}.`
+                : `Đường chấm xanh ngọc = vùng hỗ trợ mua lớn nhất · Đường chấm đỏ cam = vùng kháng cự bán lớn nhất · Tính từ ${data.snapCount.toLocaleString('en-US')} bước sổ lệnh phiên ${displaySession}.`}
             </div>
             <button
               type="button"

@@ -8,7 +8,8 @@
     "build": "vite build",
     "start": "NODE_ENV=production tsx server.ts",
     "lint": "tsc --noEmit",
-    "test": "tsx --test server/*.test.ts src/server/*.test.ts src/lib/*.test.ts",
+    "test": "tsx --test server/*.test.ts src/server/*.test.ts src/lib/*.test.ts src/news/*.test.ts",
+    "news:fetch": "tsx scripts/news-fetch.ts",
     "build:live-results": "tsx server/generateLiveResults.ts"
   },
   "dependencies": {

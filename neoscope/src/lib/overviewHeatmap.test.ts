@@ -202,3 +202,25 @@ test('overviewHeatmap falls back to d_vol * midLast when d_val is 0 and honors d
   assert.deepEqual(mat.z[0], [2.8]);
 });
 
+test('buildWatchlistHeatmapCells computes intensityDeltaPct, liquidityTier, and estimatedImpactBps', () => {
+  const cells = buildWatchlistHeatmapCells({
+    symbols: ['HPG', 'DIG'],
+    watchlist: SAMPLE_WATCHLIST,
+    barsLhs: SAMPLE_BARS,
+    sortBy: 'flow',
+  });
+  const hpg = cells.find((c) => c.symbol === 'HPG')!;
+  const dig = cells.find((c) => c.symbol === 'DIG')!;
+
+  // HPG intensityRatio = 3 -> +200% vs median
+  assert.equal(hpg.intensityDeltaPct, 200);
+  assert.equal(hpg.liquidityTier, 'emerald-surge');
+  assert.ok(hpg.estimatedImpactBps !== null && hpg.estimatedImpactBps > 0);
+
+  // DIG negative flowRatioPct (-100%) and wide spread (52 bps) -> red-outflow and higher impact than HPG
+  assert.equal(dig.liquidityTier, 'red-outflow');
+  assert.ok(dig.estimatedImpactBps !== null && hpg.estimatedImpactBps !== null && dig.estimatedImpactBps > hpg.estimatedImpactBps);
+  assert.ok(dig.liquidityImpactLabel.length > 0);
+});
+
+

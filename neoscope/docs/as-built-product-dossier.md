@@ -41,10 +41,10 @@ Các mức ưu tiên được xếp từ percentile đuôi lịch sử (99%, 99,
 |---|---|
 | Nhớ | Modal Từ điển Vi cấu trúc (`GlossaryModal`, phím tắt `?`) + Từ điển dữ liệu & Bảng đối chiếu hợp đồng `VPBankS NEO vs SSI FastConnect v3` (tên trường, đơn vị, quy ước bps, dữ liệu thiếu). |
 | Hiểu | Hướng dẫn quy trình 3 bước, tài liệu phương pháp, và biểu đồ **Hồ sơ thanh khoản chữ U theo khung 15 phút** (so sánh Quoted Spread vs Effective Spread, độ sâu và tỷ trọng KL). |
-| Vận dụng | Ghi dữ liệu, replay RAW→curated, **Dual API Probe (SSI + NEO)**, **SSI REST Context (`Securities` + `DailyOHLCHistory`)**, và buồng thử khớp lệnh giấy. |
-| Phân tích | Phân rã 5 cấu phần LHS, **Radar Room Ngoại & Provenance Dòng Vốn (5%/10%/20%)**, **Liquidity Beta Commonality** (Chordia et al. 2000), **Portfolio Liquidity & Exit Stress Check**, đối chứng trực tiếp 2 mã, và **Failure Case Explorer** Top 10 ca sai số OOS. |
-| Đánh giá | Walk-forward 5 folds, cluster bootstrap, **Post-Alert Event Study** (`ΔSpread`, `% Depth`, `|Ret|` hoạt động trên cả `SYNTHETIC` và `LIVE`), **Đường cong hiệu chỉnh đa mức tin cậy (50/80/90/95%)**, **Chaos Fault Injection Lab**, **System Self-Check**, và nút xuất **`neoscope_audit_evidence.json`**. |
-| Sáng tạo | **Optimal Execution Frontier (Almgren-Chriss U-Curve `1/2/4/8/12` đợt + trượt phí/ρ/hồi sổ/λ)**, **Execution Playbook Synthesizer** (xuất `.md`/`.csv`), và **Alert Rule & Threshold Lab** (quét `z`/percentile/dai dẳng/cooldown + xuất giao thức `.json`). |
+| Vận dụng | Ghi dữ liệu, replay RAW→curated, **Dual API Probe (SSI + NEO)**, **SSI REST Context (`Securities` + `DailyOHLCHistory`)**, **Đối chiếu chéo WS Curated vs REST DailyOHLC**, **Luồng Tin tức RSS SSE (`/api/news/stream`)**, và buồng thử khớp lệnh giấy. |
+| Phân tích | Phân rã 5 cấu phần LHS, **So sánh trực quan 2 phiên giao dịch**, **Radar Room Ngoại & Provenance Dòng Vốn (5%/10%/20%)**, **Tóm tắt tâm lý & Xu hướng 7 ngày tin tức (Recharts)**, **Liquidity Beta Commonality** (Chordia et al. 2000), **Portfolio Liquidity & Exit Stress Check**, đối chứng trực tiếp 2 mã, và **Failure Case Explorer** Top 10 ca sai số OOS. |
+| Đánh giá | Walk-forward 5 folds, cluster bootstrap, **Batch TWAP Benchmark đa thời điểm (30–50 điểm `LO_AM`/`LO_PM`, phân phối `replenishmentGapBps` median/p90 & tỷ lệ chưa khớp)**, **Cross-Source Reconciliation (`Δ Price bps`, `% Volume Coverage`)**, **Post-Alert Event Study** (`ΔSpread`, `% Depth`, `|Ret|` hoạt động trên cả `SYNTHETIC` và `LIVE`), **Đường cong hiệu chỉnh đa mức tin cậy (50/80/90/95%)**, **Chaos Fault Injection Lab**, **System Self-Check**, và nút xuất **`neoscope_audit_evidence.json`**. |
+| Sáng tạo | **Optimal Execution Frontier (Almgren-Chriss U-Curve `1/2/4/8/12` đợt + trượt phí/ρ/hồi sổ/λ)**, **Execution Playbook Synthesizer** (xuất `.md`/`.csv`), **Custom Alerts (`localStorage` + `POST /api/alerts/custom-eval`)**, và **Alert Rule & Threshold Lab** (quét `z`/percentile/dai dẳng/cooldown + xuất giao thức `.json`). |
 
 Liên hệ rubric học phần: vấn đề và người dùng được nêu tại §1–2; kỹ thuật dữ liệu tại §4–5; phương pháp và giả định tại §6; trải nghiệm tại giao diện web React + Express (cùng bản Streamlit gốc); kiểm chứng tại §7; tài liệu và quy trình chạy tại `README.md` cùng các tài liệu trong `docs/`. Phần nguồn dữ liệu phải được giải thích cùng bằng chứng giảng viên duyệt vì dùng SSI thay thế cho NEO-core mặc định theo quy chế đề bài.
 
@@ -52,12 +52,12 @@ Liên hệ rubric học phần: vấn đề và người dùng được nêu t�
 
 | Tiêu chí | Điểm tối đa | Bằng chứng trong sản phẩm | Bằng chứng cần đưa vào bài nộp / bảo vệ |
 |---|---:|---|---|
-| Vấn đề và giá trị FinTech | 15 | Nhu cầu 3 nhóm người dùng, quy trình 3 bước, Portfolio Stress Check & Execution Playbook giải quyết trực tiếp bài toán thoát lệnh tại VN. | Trình diễn tình huống hoàn chỉnh; sử dụng *User Testing Protocol & Observation Template* khi thu thập phản hồi thật (không tự bịa số liệu khảo sát). |
-| Nguồn API và kỹ thuật dữ liệu | 20 | SSI FastConnect v3 (WebSocket + REST `Securities`/`DailyOHLCHistory` + TokenBucket 5 RPS), VPBankS NEO adapter & Dual Probe, **Bảng đối chiếu hợp đồng NEO vs SSI**, RAW append-only, cờ chất lượng, SHA-256 manifest. | Minh chứng duyệt SSI thay NEO; ảnh chụp probe/REST context hoặc manifest capture live khi được cấp quyền; không công bố credentials. |
-| Phương pháp tài chính và phân tích | 20 | LHS 5 cấu phần, Intraday U-Shape, **Foreign Room Radar**, Liquidity Beta, **Optimal Execution Frontier (Almgren-Chriss)**, **Post-Alert Event Study**, giả định & giới hạn công khai. | Báo cáo đầy đủ kết quả, benchmark, Calibration Curve, Event Study, Failure Cases và sensitivity; tách bạch synthetic với live. |
-| Triển khai kỹ thuật | 20 | Song song Python pipeline (`src/neoscope/`) + Web Terminal Node.js/Express + React/TypeScript (`server.ts`, `server/`, `src/`); secrets strictly server-side; 173 Python pytest + **117 TypeScript unit test (`117/117 PASS`)**. | Ảnh chạy test (`pytest` & `npm test`), System Self-Check `PASS`, tệp `neoscope_audit_evidence.json`, mã nguồn & hướng dẫn chạy sạch. |
-| Sản phẩm và trải nghiệm | 10 | Giao diện dark fintech 7 trang chuẩn TradingView, phím tắt `/` & `?` (Từ điển & Quy trình), Replay thanh trượt, Frontier sliders, Stress Danh mục, Chaos Banner và xử lý lỗi an toàn. | Ảnh chụp/video 1440×900 đầy đủ trạng thái bình thường, mô phỏng lỗi Chaos Lab và thiếu dữ liệu/khóa. |
-| Kiểm thử và kiểm chứng | 10 | Walk-forward 5 folds (`SYNTHETIC`) & 4 folds trên 6 phiên `LIVE_SSI` thật (`327,002` snapshots), bootstrap cụm phiên, Wilson CI 50–95%, Post-Alert Event Study, Failure Case Explorer, Chaos Lab, Bảng đối chiếu Synthetic vs Live readiness. | Đính kèm kết quả chạy `npm test` + `pytest`, `neoscope_audit_evidence.json`, `neoscope_oos_report.csv` và `neoscope_alert_protocol.json`. |
+| Vấn đề và giá trị FinTech | 15 | Nhu cầu 3 nhóm người dùng, quy trình 3 bước, Portfolio Stress Check, So sánh 2 phiên & Execution Playbook giải quyết trực tiếp bài toán thoát lệnh tại VN; tab Tin tức SSE + Xu hướng tâm lý 7 ngày bổ trợ ngữ cảnh vĩ mô/mã CK. | Trình diễn tình huống hoàn chỉnh; sử dụng *User Testing Protocol & Observation Template* khi thu thập phản hồi thật (không tự bịa số liệu khảo sát). |
+| Nguồn API và kỹ thuật dữ liệu | 20 | SSI FastConnect v3 (WebSocket + REST `Securities`/`DailyOHLCHistory` + TokenBucket 5 RPS), VPBankS NEO adapter & Dual Probe, **Bảng Cross-Source Reconciliation (WS Curated vs REST DailyOHLC)**, **Bảng đối chiếu hợp đồng NEO vs SSI**, RSS News collector an toàn SSRF (`ETag`/`Last-Modified`), RAW append-only, cờ chất lượng, SHA-256 manifest. | Minh chứng duyệt SSI thay NEO; ảnh chụp probe/reconciliation hoặc manifest capture live khi được cấp quyền; không công bố credentials. |
+| Phương pháp tài chính và phân tích | 20 | LHS 5 cấu phần, Intraday U-Shape, **Foreign Room Radar**, Liquidity Beta, **Optimal Execution Frontier (Almgren-Chriss)**, **Sequential & Batch TWAP Benchmark**, **Post-Alert Event Study**, giả định & giới hạn công khai. | Báo cáo đầy đủ kết quả, benchmark đa thời điểm, Calibration Curve, Event Study, Failure Cases và sensitivity; tách bạch synthetic với live. |
+| Triển khai kỹ thuật | 20 | Song song Python pipeline (`src/neoscope/`) + Web Terminal Node.js/Express + React/TypeScript (`server.ts`, `server/`, `server/news/`, `src/`); secrets strictly server-side; 173 Python pytest + **154 TypeScript unit test (`154/154 PASS`)**. | Ảnh chạy test (`pytest` & `npm test`), System Self-Check `PASS`, tệp `neoscope_audit_evidence.json`, mã nguồn & hướng dẫn chạy sạch. |
+| Sản phẩm và trải nghiệm | 10 | Giao diện dark neon-tech 8 trang chuẩn TradingView/FireAnt, logo nến Bull/Bear neon cách điệu, Heatmap thanh khoản & watchlist mật độ cao có tooltip, phím tắt `/` & `?` (Từ điển & Quy trình), So sánh 2 phiên, Tin tức realtime SSE + tìm kiếm tức thời + biểu đồ 7 ngày Recharts, Chaos Banner và xử lý lỗi an toàn. | Ảnh chụp/video 1440×900 & 390×844 đầy đủ trạng thái bình thường, mô phỏng lỗi Chaos Lab và thiếu dữ liệu/khóa. |
+| Kiểm thử và kiểm chứng | 10 | Walk-forward 5 folds (`SYNTHETIC`) & 4 folds trên 6 phiên `LIVE_SSI` thật (`327,002` snapshots), **Batch TWAP Benchmark (30–50 điểm `LO_AM`/`LO_PM`)**, **Cross-Source Reconciliation (`Δ Price bps`, `% Volume Coverage`)**, bootstrap cụm phiên, Wilson CI 50–95%, Post-Alert Event Study, Failure Case Explorer, Chaos Lab. | Đính kèm kết quả chạy `npm test` + `pytest`, `neoscope_audit_evidence.json`, `neoscope_oos_report.csv` và `neoscope_alert_protocol.json`. |
 | Tài liệu và trình bày | 5 | `README.md`, hồ sơ sản phẩm, kiến trúc, phương pháp, mapping API, ngưỡng, giới hạn, báo cáo cuối kỳ + Protocol kiểm thử người dùng & Checklist bảo vệ. | Hoàn thiện báo cáo, thông tin sinh viên, ảnh/video bảo vệ và trích dẫn học thuật chuẩn mực. |
 
 Không suy ra điểm tuyệt đối chỉ từ việc có nhiều chức năng hoặc test pass. Phần chấm phụ thuộc chất lượng bằng chứng thực tế (bao gồm phiên LIVE tự capture) và trình bày trung thực giới hạn mô hình.
@@ -68,9 +68,10 @@ Không suy ra điểm tuyệt đối chỉ từ việc có nhiều chức năng 
 SSI FastConnect v3 (mặc định) ─┐
 NEO API (backup chọn chủ động) ─┼─> recorder -> RAW có manifest và SHA-256
 Synthetic xác định theo seed ──┘                  -> normalize + quality flags
-                                                  -> curated Parquet (SYNTHETIC / LIVE_SSI / LIVE_NEO)
+                                                  -> curated Parquet + WS-vs-REST Reconciliation
                                                   -> Python analytics & validation / Node.js Express API (:3000)
-                                                  -> React + TypeScript + Plotly Research Terminal
+                                                  -> RSS News SSE Hub (/api/news/stream)
+                                                  -> React + TypeScript + Recharts + Plotly Terminal (8 Tabs)
 ```
 
 - **SSI:** SDK Python cho luồng WebSocket + client REST TypeScript & Python cho `Securities`, `DailyOHLCHistory`, `AccessToken` dưới TokenBucket 5 req/s.
@@ -111,7 +112,12 @@ Baseline expanding theo symbol và bucket 15 phút, chỉ lấy các phiên trư
 
 Ước tính IS tách chi phí quét sổ hiển thị, phần dư tham gia theo volume profile, drift liên hệ OBI và timing-risk interval. Các tham số volume, drift và risk được hiệu chỉnh trên các phiên huấn luyện. Ba comparator là `naive_mid`, `ladder_only`, `full`.
 
-Paper simulator giả định có thể tiếp cận toàn bộ lượng hiển thị trong ba mức; phần dư lấy tỷ lệ volume quan sát ở giá best hiện hành, phần chưa khớp đánh dấu theo mid cuối horizon. Nó không mô phỏng queue position, hidden liquidity, phản hồi own-impact, latency hay đầy đủ quy tắc sàn. IS mô hình là trước phí/thuế; phí và thuế được hiển thị riêng theo cấu hình. Đây là mô phỏng nghiên cứu, không phải báo giá thực thi.
+Paper simulator giả định có thể tiếp cận toàn bộ lượng hiển thị trong ba mức; phần dư lấy tỷ lệ volume quan sát ở giá best hiện hành, phần chưa khớp đánh dấu theo mid cuối horizon. Nó không mô phỏng queue position, hidden liquidity, phản hồi own-impact, latency hay đầy đủ quy tắc sàn. IS mô hình là trước phí/thuế; phí và thuế được hiển thị riêng theo cấu hình. Bên cạnh kiểm tra tại một thời điểm, hệ thống hỗ trợ **So sánh trực quan 2 phiên giao dịch** và **Batch TWAP Benchmark đa thời điểm** (30–50 mẫu `LO_AM`/`LO_PM` cho VN30 và Midcap) để đo phân phối `replenishmentGapBps`. Đây là mô phỏng nghiên cứu, không phải báo giá thực thi.
+
+### 6.5 Đối chiếu đa nguồn & Tin tức thị trường realtime (SSE)
+
+- **Cross-Source Reconciliation (`GET /api/data-quality/reconciliation`):** Tự động đối chiếu giá cuối phiên và tổng khối lượng tích lũy (`cum_vol` sau dedup & guard `LATE_ARRIVAL`) từ luồng WS curated với thanh `DailyOHLCHistory` chính thức từ SSI REST (`Δ Price bps`, `% Volume Coverage`).
+- **Tin tức & Xu hướng tâm lý 7 ngày (`NewsPanel` + `/api/news/stream`):** Thu thập RSS tài chính Việt Nam từ máy chủ (VnExpress, CafeF, Tuổi Trẻ, VietnamNet) với kiểm tra SSRF và cache điều kiện `ETag`/`Last-Modified`, đẩy tự động mỗi 30 giây qua SSE. Bảng tin tính tóm tắt sắc thái 25 tiêu đề mới nhất và vẽ biểu đồ Recharts xu hướng tâm lý 7 ngày dựa trên heuristic cường độ từ khóa tài chính; đây chỉ là ngữ cảnh thông tin định tính, không phải tín hiệu giao dịch tự động.
 
 ## 7. Giao thức kiểm chứng và khả năng tái lập
 
@@ -127,7 +133,15 @@ Quy trình và trường bắt buộc báo cáo nằm tại [validation_protocol
 
 ## 8. Hướng dẫn chạy demo
 
-Chạy synthetic để xem sản phẩm trước khi có quyền API:
+Chạy giao diện web Full-Stack (`Node.js` + `Express` + `React` trên `:3000`):
+
+```bash
+npm install
+npm run dev
+npm test
+```
+
+Hoặc chạy Python pipeline & Streamlit dashboard gốc trước khi có quyền API:
 
 ```powershell
 pip install -e .
@@ -152,6 +166,8 @@ neoscope app
 - Không có dữ liệu cấp lệnh, queue position hoặc hidden liquidity; visible depth không phải guaranteed executable liquidity.
 - Lịch sử synthetic và live hiện hữu chưa đủ để khẳng định khả năng tổng quát qua nhiều regime. Thêm lịch sử và thực hiện shadow evaluation trước khi diễn giải như bằng chứng vận hành.
 - Chuyển đổi đơn vị SSI dựa trên tài liệu/ví dụ chính thức; cần spot-check với SSI tại đúng entitlement/environment trước khi dùng live.
+- Đối chiếu WS Curated vs REST `DailyOHLCHistory` phản ánh mức độ bao phủ phiên thực tế; tỷ lệ `< 100%` cho biết cửa sổ ghi nhận thiếu hoặc ngắt kết nối chứ không tự điền bù dữ liệu.
+- Sắc thái tiêu đề tin tức RSS và biểu đồ 7 ngày dùng heuristic từ khóa định sẵn nên có thể bỏ sót ngữ cảnh ẩn dụ; tuyệt đối không dùng làm khuyến nghị mua/bán.
 - Quyền lưu trữ, xử lý và trình chiếu dữ liệu phụ thuộc hợp đồng/entitlement của nhà cung cấp.
 - Sản phẩm không phải hệ thống suitability, tư vấn đầu tư, tuân thủ, quản lý rủi ro công ty chứng khoán, hay order-management system.
 - Trước khi nộp: lưu bằng chứng giảng viên phê duyệt thay đổi nguồn; cài môi trường sạch; chạy test suite; kiểm tra demo không có credentials; lưu ảnh chụp UI, manifest và kết quả đầy đủ kể cả kết quả yếu.

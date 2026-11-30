@@ -20,6 +20,8 @@ export interface LiquidityHeatmapWatchlistInput {
   midLast?: number | null;
 }
 
+export type LiquidityImpactTier = 'low' | 'moderate' | 'elevated' | 'severe';
+
 export interface BivariateCell {
   symbol: string;
   slot: string;
@@ -28,6 +30,11 @@ export interface BivariateCell {
   signedFlowPerMinB: number; // Signed directional Value / Time in tỷ VND / phút
   microVolBps: number; // Sample std of 1-min ret_bps (or mean |ret_bps|) in bps
   meanSpreadBps: number | null;
+  pctVsRowAvg: number; // % difference vs symbol session average Value/Time
+  flowSharePct: number; // Directional signed flow ratio (-100..+100%)
+  estimatedImpactBps: number; // Estimated slippage/liquidity impact in bps
+  liquidityImpactTier: LiquidityImpactTier;
+  liquidityImpactText: string;
   hueDeg: number; // Color hue encoding Money Flow Intensity / Direction
   saturationPct: number; // Color saturation (18..94%) encoding Micro-volatility
   lightnessPct: number; // Lightness (22..48%) encoding Value/Time magnitude
@@ -285,12 +292,20 @@ export function buildLiquidityHeatmap2D(params: {
       let sumValRate = 0;
       let sumVol = 0;
       let activeSlots = 0;
-      const cells: (BivariateCell | null)[] = xSlots.map((slot) => {
+      const rawSlots = xSlots.map((slot) => {
         const raw = rawByKey.get(`${sym}|${slot}`);
+        if (raw) {
+          sumValRate += raw.valuePerMinB;
+          sumVol += raw.microVolBps;
+          activeSlots += 1;
+        }
+        return raw ?? null;
+      });
+      const avgValuePerMinB = activeSlots > 0 ? sumValRate / activeSlots : 0;
+      const avgMicroVolBps = activeSlots > 0 ? sumVol / activeSlots : 0;
+
+      const cells: (BivariateCell | null)[] = rawSlots.map((raw) => {
         if (!raw) return null;
-        sumValRate += raw.valuePerMinB;
-        sumVol += raw.microVolBps;
-        activeSlots += 1;
         const hsl = computeBivariateHsl({
           valuePerMinB: raw.valuePerMinB,
           signedFlowPerMinB: raw.signedFlowPerMinB,
@@ -299,8 +314,36 @@ export function buildLiquidityHeatmap2D(params: {
           maxMicroVolBps,
           colorMode,
         });
+        const pctVsRowAvg =
+          avgValuePerMinB > 1e-9 ? ((raw.valuePerMinB / avgValuePerMinB) - 1) * 100 : 0;
+        const flowSharePct =
+          raw.valuePerMinB > 1e-9
+            ? Math.max(-100, Math.min(100, (raw.signedFlowPerMinB / raw.valuePerMinB) * 100))
+            : 0;
+        const rawImpact =
+          (raw.meanSpreadBps !== null ? raw.meanSpreadBps / 2 : 0) + raw.microVolBps * 0.35;
+        const estimatedImpactBps = Math.round(rawImpact * 10) / 10;
+
+        let liquidityImpactTier: LiquidityImpactTier = 'low';
+        let liquidityImpactText = 'Êm · Trượt giá thấp';
+        if (estimatedImpactBps >= 36) {
+          liquidityImpactTier = 'severe';
+          liquidityImpactText = 'Căng thẳng cao · Dễ trượt giá';
+        } else if (estimatedImpactBps >= 20) {
+          liquidityImpactTier = 'elevated';
+          liquidityImpactText = 'Giãn sổ / Rung lắc tăng';
+        } else if (estimatedImpactBps >= 10) {
+          liquidityImpactTier = 'moderate';
+          liquidityImpactText = 'Trung bình · Khớp ổn';
+        }
+
         return {
           ...raw,
+          pctVsRowAvg,
+          flowSharePct,
+          estimatedImpactBps,
+          liquidityImpactTier,
+          liquidityImpactText,
           ...hsl,
           isHighVol: raw.microVolBps >= volThreshold && raw.microVolBps > 0,
         };
@@ -309,8 +352,8 @@ export function buildLiquidityHeatmap2D(params: {
       return {
         symbol: sym,
         group: grpMap.get(sym) || 'large',
-        avgValuePerMinB: activeSlots > 0 ? sumValRate / activeSlots : 0,
-        avgMicroVolBps: activeSlots > 0 ? sumVol / activeSlots : 0,
+        avgValuePerMinB,
+        avgMicroVolBps,
         cells,
       };
     })

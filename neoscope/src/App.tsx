@@ -9,6 +9,7 @@ import {
   Database,
   LayoutDashboard,
   Menu,
+  Newspaper,
   Pause,
   Play,
   Radio,
@@ -55,6 +56,7 @@ import { LiquidityPage } from './pages/LiquidityPage';
 import { MethodologyPage } from './pages/MethodologyPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { ValidationPage } from './pages/ValidationPage';
+import { NewsPanel } from './news/NewsPanel';
 
 type PageId =
   | 'overview'
@@ -62,6 +64,7 @@ type PageId =
   | 'execution-cost'
   | 'alerts'
   | 'validation'
+  | 'news'
   | 'data-quality'
   | 'methodology';
 
@@ -71,6 +74,7 @@ const PAGE_ORDER: PageId[] = [
   'execution-cost',
   'alerts',
   'validation',
+  'news',
   'data-quality',
   'methodology',
 ];
@@ -81,6 +85,7 @@ const PAGE_TITLES: Record<PageId, string> = {
   'execution-cost': 'Mô phỏng chi phí thực thi',
   alerts: 'Cảnh báo bất thường',
   validation: 'Kiểm chứng ngoài mẫu',
+  news: 'Tin tức & Sự kiện thị trường RSS',
   'data-quality': 'Dữ liệu & chất lượng',
   methodology: 'Phương pháp & giới hạn',
 };
@@ -91,11 +96,12 @@ const NAV_ANALYSIS: { id: PageId; label: string; icon: React.ReactNode; kbd: str
   { id: 'execution-cost', label: 'Mô phỏng chi phí', icon: <CandlestickChart size={15} />, kbd: '3' },
   { id: 'alerts', label: 'Cảnh báo', icon: <BellRing size={15} />, kbd: '4' },
   { id: 'validation', label: 'Kiểm chứng', icon: <CheckSquare size={15} />, kbd: '5' },
+  { id: 'news', label: 'Tin tức', icon: <Newspaper size={15} />, kbd: '6' },
 ];
 
 const NAV_ADMIN: { id: PageId; label: string; icon: React.ReactNode; kbd: string }[] = [
-  { id: 'data-quality', label: 'Dữ liệu & chất lượng', icon: <Database size={15} />, kbd: '6' },
-  { id: 'methodology', label: 'Phương pháp & giới hạn', icon: <BookOpen size={15} />, kbd: '7' },
+  { id: 'data-quality', label: 'Dữ liệu & chất lượng', icon: <Database size={15} />, kbd: '7' },
+  { id: 'methodology', label: 'Phương pháp & giới hạn', icon: <BookOpen size={15} />, kbd: '8' },
 ];
 
 export function App() {
@@ -322,7 +328,7 @@ export function App() {
     };
   }, [session, symbolsKey, bootLoaded, bootFreshness, bootDatasetMode, boot?.sessions, dataset, manualSessionTick]);
 
-  // Global TradingView keyboard shortcuts: / or Cmd/Ctrl+K opens symbol jump; 1..7 switches tab
+  // Global TradingView keyboard shortcuts: / or Cmd/Ctrl+K opens symbol jump; 1..8 switches tab
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -750,17 +756,17 @@ export function App() {
       const isActivelyStreaming = rtConnected && realtime.running;
       items.push({
         label: isActivelyStreaming
-          ? `SSE LIVE · ${realtime.speed}× · ${realtime.stats.rawCount.toLocaleString('en-US')} gói`
-          : `SSE TẠM DỪNG · ${realtime.stats.rawCount.toLocaleString('en-US')} gói`,
+          ? `Đang phát trực tiếp · ${realtime.speed}× · ${realtime.stats.rawCount.toLocaleString('en-US')} nhịp`
+          : `Tạm dừng luồng trực tiếp · ${realtime.stats.rawCount.toLocaleString('en-US')} nhịp`,
         color: isActivelyStreaming ? 'green' : 'amber',
-        tip: realtime.apiNote || 'Luồng giám sát thời gian thực tự động do server điều phối',
+        tip: realtime.apiNote || 'Luồng giám sát thời gian thực tự động',
         isLiveStream: true,
       });
     } else if (mode === 'SYNTHETIC') {
       items.push({
-        label: 'DỮ LIỆU MÔ PHỎNG · SYNTHETIC',
+        label: 'Chế độ mô phỏng (dữ liệu thử nghiệm)',
         color: 'amber',
-        tip: 'Bộ sinh dữ liệu có seed; không phải thị trường thật',
+        tip: 'Bộ dữ liệu mô phỏng phục vụ kiểm chứng cơ chế; không phải dữ liệu thị trường thật',
         isLiveStream: false,
       });
     } else {
@@ -768,25 +774,25 @@ export function App() {
       const msgCount = liveStatus?.messages;
       const wsColor: PillItem['color'] =
         wsState === 'connected' ? 'green' : wsState === 'reconnecting' ? 'amber' : 'gray';
-      const msgSuffix = typeof msgCount === 'number' ? ` · ${msgCount.toLocaleString('en-US')} msg` : '';
+      const msgSuffix = typeof msgCount === 'number' ? ` · ${msgCount.toLocaleString('en-US')} gói` : '';
       items.push({
-        label: `WebSocket · ${wsState}${msgSuffix}`,
+        label: `Kết nối sàn · ${wsState === 'connected' ? 'Đã kết nối' : wsState === 'reconnecting' ? 'Đang kết nối lại' : 'Ngoại tuyến'}${msgSuffix}`,
         color: wsColor,
-        tip: 'Trạng thái luồng dữ liệu thời gian thực của recorder',
+        tip: 'Trạng thái luồng dữ liệu thời gian thực từ sở giao dịch',
         isLiveStream: true,
       });
     }
     if (isLiveOverride && realtime) {
       items.push({
-        label: `LIVE ${realtime.provider} API · TỰ ĐỘNG 24/7`,
+        label: `Dữ liệu thật ${realtime.provider} · Trực tiếp`,
         color: 'green',
-        tip: realtime.apiNote || 'Dữ liệu thị trường thật lấy tự động từ SSI FastConnect API v3',
+        tip: realtime.apiNote || 'Dữ liệu thị trường thật từ SSI FastConnect API v3',
       });
     }
     items.push({
       label: `Nguồn · ${effectiveProvider}`,
       color: 'blue',
-      tip: 'SSI FastConnect API v3 là nguồn cốt lõi; NEO là dự phòng',
+      tip: 'SSI FastConnect API v3 là nguồn chính; VPBankS NEO là nguồn dự phòng',
     });
     items.push({
       label: `Phiên · ${effectiveSessionLabel}`,
@@ -796,7 +802,7 @@ export function App() {
     items.push({
       label: `Cập nhật · ${realtime?.latestEventTsVn && liveOverlayEnabled ? realtime.latestEventTsVn.slice(11, 19) : boot?.freshness || '—'}`,
       color: 'gray',
-      tip: 'Thời điểm sự kiện gần nhất trong dữ liệu (UTC+7)',
+      tip: 'Thời điểm dữ liệu gần nhất (UTC+7)',
     });
     return items;
   }, [realtime, rtConnected, liveOverlayEnabled, mode, isLiveOverride, effectiveProvider, effectiveSessionLabel, boot?.freshness, liveStatus]);
@@ -804,7 +810,7 @@ export function App() {
   if (bootErr) {
     return (
       <div style={{ padding: 32, maxWidth: 720, margin: '40px auto' }}>
-        <div className="callout error">Không đọc được dữ liệu curated: {bootErr}</div>
+        <div className="callout error">Không đọc được dữ liệu đã chuẩn hóa: {bootErr}</div>
       </div>
     );
   }
@@ -817,12 +823,12 @@ export function App() {
           minHeight: '100vh',
           alignItems: 'center',
           justifyContent: 'center',
-          color: '#787b86',
+          color: '#8b99b0',
           gap: 10,
         }}
       >
-        <Activity size={20} color="#2962ff" />
-        <span>Đang nạp dữ liệu curated NeoScope…</span>
+        <Activity size={20} color="#38bdf8" />
+        <span>Đang tải dữ liệu phân tích NeoScope…</span>
       </div>
     );
   }
@@ -853,8 +859,8 @@ export function App() {
             <NeoScopeLogo variant="sidebar" />
             <NeoScopeWordmark variant="sidebar" />
           </div>
-          <span className="tv-kbd" title="Phím tắt đổi trang 1–7">
-            1-7
+          <span className="tv-kbd" title="Phím tắt đổi trang 1–8">
+            1-8
           </span>
         </div>
 
@@ -933,15 +939,23 @@ export function App() {
                 value={datasetMode}
                 onChange={(e) => handleDatasetChange(e.target.value)}
               >
-                {availableDatasets.map((ds) => (
-                  <option
-                    key={ds.id}
-                    value={ds.id}
-                    disabled={ds.sessions === 0 && ds.id !== datasetMode}
-                  >
-                    {ds.label} ({ds.sessions} phiên)
-                  </option>
-                ))}
+                {availableDatasets.map((ds) => {
+                  const displayName =
+                    ds.id === 'SYNTHETIC'
+                      ? 'Mô phỏng chuẩn hóa'
+                      : ds.id === 'LIVE_SSI'
+                        ? 'Dữ liệu thực SSI'
+                        : ds.label;
+                  return (
+                    <option
+                      key={ds.id}
+                      value={ds.id}
+                      disabled={ds.sessions === 0 && ds.id !== datasetMode}
+                    >
+                      {displayName} ({ds.sessions} phiên)
+                    </option>
+                  );
+                })}
               </select>
             </div>
           )}
@@ -964,7 +978,7 @@ export function App() {
                   </option>
                 ))
               ) : (
-                <option value="">Chưa có phiên curated</option>
+                <option value="">Chưa có phiên dữ liệu</option>
               )}
             </select>
           </div>
@@ -1209,23 +1223,23 @@ export function App() {
             <summary>Trạng thái kết nối &amp; tái lập</summary>
             <div className="expander-body">
               <div className="small-caption" style={{ margin: '6px 0 0 0' }}>
-                Múi giờ: Asia/Ho_Chi_Minh · config_hash: <code>{chash}</code>
+                Múi giờ Việt Nam (UTC+7) · Mã cấu hình: <code>{chash}</code>
               </div>
               {liveStatus && (
                 <div className="live-status-card">
                   <div>
-                    <strong>{liveStatus.provider || provider}</strong> · trạng thái:{' '}
+                    <strong>{liveStatus.provider || provider}</strong> · Trạng thái:{' '}
                     <code>{liveStatus.state || '—'}</code>
                   </div>
                   <div>
-                    Messages: <strong>{(liveStatus.messages ?? 0).toLocaleString('en-US')}</strong> ·
-                    Queue: {liveStatus.queue_depth ?? 0} · Lỗi: {liveStatus.callback_errors ?? 0}
+                    Số gói tin: <strong>{(liveStatus.messages ?? 0).toLocaleString('en-US')}</strong> ·
+                    Hàng đợi: {liveStatus.queue_depth ?? 0} · Lỗi: {liveStatus.callback_errors ?? 0}
                   </div>
                   {(ssiReconnecting || liveIsOffline) && (
                     <div style={{ marginTop: 4, color: '#fbbf24', fontSize: 11 }}>
                       {ssiReconnecting
                         ? 'Đang tự động kích hoạt lại kết nối SSI API…'
-                        : `Phát hiện offline · tự kích hoạt lại SSI sau ${Math.round(
+                        : `Mất kết nối · tự kích hoạt lại SSI sau ${Math.round(
                             computeOfflineReconnectDelayMs(offlineRetryAttempt) / 1000,
                           )}s`}
                     </div>
@@ -1236,7 +1250,7 @@ export function App() {
                 <div className="live-status-card">
                   <div>
                     REST SSI: <strong>{providerStatus.readyForLiveRest ? 'Đủ khóa' : 'Chưa có khóa'}</strong> ·
-                    Rate limit: <code>{providerStatus.rateLimitRps} req/s</code>
+                    Giới hạn: <code>{providerStatus.rateLimitRps} lượt/giây</code>
                   </div>
                   <div>
                     NEO dự phòng: <strong>{providerStatus.neoBackupReady ? 'Sẵn sàng' : 'Chưa cấu hình'}</strong>
@@ -1254,7 +1268,7 @@ export function App() {
               </button>
               {providerProbe && (
                 <div className="live-status-card" style={{ marginTop: 6 }}>
-                  <div style={{ color: providerProbe.ok ? '#4dd0c1' : '#fbbf24', fontWeight: 700 }}>
+                  <div style={{ color: providerProbe.ok ? '#34d399' : '#fbbf24', fontWeight: 700 }}>
                     {providerProbe.ok ? 'SSI OK' : `SSI · ${providerProbe.stage}`} ({providerProbe.latencyMs} ms)
                   </div>
                   <div style={{ marginTop: 2 }}>{providerProbe.message}</div>
@@ -1291,10 +1305,10 @@ export function App() {
         {page === 'overview' ? (
           <>
             <HeroBanner
-              brand={`NEOSCOPE · NGUỒN ${effectiveProvider} FASTCONNECT API v3`}
-              providerLabel={`NGUỒN ${effectiveProvider} FASTCONNECT API v3`}
-              title="Phòng phân tích thanh khoản & vi cấu trúc thị trường Việt Nam"
-              subtitle="Công cụ nghiên cứu cho nhà đầu tư, môi giới và chuyên viên phân tích: đo sức khỏe thanh khoản (LHS), ước tính chi phí thực thi lệnh giả định theo Implementation Shortfall, và truy nguyên cảnh báo bất thường bằng ngưỡng thống kê. Dữ liệu SSI FastConnect API v3 — chỉ đọc, không đặt lệnh thật, không phải khuyến nghị đầu tư."
+              brand={`NEOSCOPE · NGUỒN ${effectiveProvider} FASTCONNECT v3`}
+              providerLabel={`NGUỒN DỮ LIỆU ${effectiveProvider}`}
+              title="Phân tích thanh khoản & vi cấu trúc thị trường Việt Nam"
+              subtitle="Theo dõi sức khỏe thanh khoản (LHS), ước tính chi phí khớp lệnh thực tế theo Implementation Shortfall và phát hiện sớm tín hiệu bất thường trên sổ lệnh. Dữ liệu chỉ đọc — không đặt lệnh thật, không phải khuyến nghị đầu tư."
             />
             <PillRow items={pills} />
             {isLiveOverride && realtime ? (
@@ -1303,17 +1317,15 @@ export function App() {
                   <strong>DỮ LIỆU THỊ TRƯỜNG THẬT ({realtime.provider})</strong> ·{' '}
                   {realtime.apiNote}{' '}
                   {datasetMode === 'LIVE_SSI'
-                    ? 'Dashboard lịch sử & Walk-Forward đang dùng 6 phiên LIVE_SSI curated trên đĩa.'
-                    : 'Đang xem chế độ SYNTHETIC cho tab lịch sử — chuyển sang LIVE_SSI ở thanh bên để xem 6 phiên thực tế & kiểm chứng 4-fold.'}
+                    ? 'Bảng lịch sử & kiểm chứng đang sử dụng 6 phiên giao dịch thực tế đã lưu.'
+                    : 'Đang xem dữ liệu mô phỏng cho phân tích lịch sử — chọn "Dữ liệu thực SSI" ở thanh bên trái để xem 6 phiên thực tế & kiểm chứng 4 kỳ.'}
                 </span>
               </div>
             ) : (
               mode === 'SYNTHETIC' && (
                 <div className="callout warning">
                   <span>
-                    <strong>DỮ LIỆU MÔ PHỎNG</strong> · Kết quả chỉ kiểm chứng cơ chế trên bộ sinh
-                    synthetic, không đại diện cho thị trường thật. Seed và phiên bản generator có
-                    trong manifest.
+                    <strong>CHẾ ĐỘ MÔ PHỎNG</strong> · Kết quả dùng để kiểm chứng cơ chế trên dữ liệu thử nghiệm, không đại diện cho thị trường thật.
                   </span>
                 </div>
               )
@@ -1353,12 +1365,16 @@ export function App() {
                 aria-hidden="true"
               />
               {realtime?.apiConnected && realtime?.sourceMode !== 'AUTO_RAW_STREAM'
-                ? realtime.sourceMode
+                ? realtime.sourceMode === 'LIVE_SSI_API'
+                  ? 'Trực tiếp SSI'
+                  : realtime.sourceMode === 'LIVE_NEO_API'
+                    ? 'Trực tiếp NEO'
+                    : realtime.sourceMode
                 : rtConnecting && !realtime
-                  ? 'ĐANG KẾT NỐI SSE…'
+                  ? 'Đang kết nối luồng…'
                   : realtime?.running
-                    ? 'AUTO-LIVE ENGINE'
-                    : 'ĐÃ TẠM DỪNG'}
+                    ? 'Luồng trực tiếp tự động'
+                    : 'Đã tạm dừng'}
             </span>
             <div className="rt-metrics-strip">
               <span>
@@ -1366,26 +1382,26 @@ export function App() {
               </span>
               <span aria-hidden="true">·</span>
               <span>
-                Nhịp: <strong>{realtime ? `${realtime.tickRateMsgPerSec.toFixed(1)} msg/s` : '—'}</strong>
+                Nhịp: <strong>{realtime ? `${realtime.tickRateMsgPerSec.toFixed(1)} gói/giây` : '—'}</strong>
               </span>
               <span aria-hidden="true">·</span>
               <span>
-                Gói xử lý:{' '}
+                Đã nhận:{' '}
                 <strong id="rt-raw-count">
                   {realtime ? realtime.stats.rawCount.toLocaleString('en-US') : '0'}
                 </strong>
               </span>
               <span aria-hidden="true">·</span>
               <span>
-                Bẫy bắt được:{' '}
+                Lọc nhiễu:{' '}
                 <strong style={{ color: '#fbbf24' }}>
                   {realtime ? realtime.stats.trapCount.toLocaleString('en-US') : '0'}
                 </strong>
               </span>
               <span aria-hidden="true">·</span>
               <span>
-                Cảnh báo MAD:{' '}
-                <strong style={{ color: '#ff8a80' }}>
+                Cảnh báo bất thường:{' '}
+                <strong style={{ color: '#f87171' }}>
                   {realtime ? realtime.stats.alertCount.toLocaleString('en-US') : '0'}
                 </strong>
               </span>
@@ -1458,9 +1474,9 @@ export function App() {
                   setLiveOverlayEnabled(true);
                   void sendRtControl('use_raw_stream');
                 }}
-                title="Ngoài giờ HOSE (09:00–15:00), chuyển sang phát lại luồng RAW liên tục để quan sát dữ liệu chạy"
+                title="Ngoài giờ giao dịch (09:00–15:00), chuyển sang phát lại phiên mẫu để quan sát dữ liệu chạy"
               >
-                Chạy thử luồng RAW
+                Phát lại phiên mẫu
               </button>
             ) : providerStatus?.readyForLiveRest ? (
               <button
@@ -1480,8 +1496,8 @@ export function App() {
           </div>
           {(realtime?.sourceMode === 'LIVE_SSI_API' || realtime?.sourceMode === 'LIVE_NEO_API') &&
             realtime.tickRateMsgPerSec === 0 && (
-              <div className="small-caption" style={{ width: '100%', color: '#94a3b8', margin: 0 }}>
-                SSI đang kết nối bình thường nhưng ngoài giờ khớp lệnh HOSE (09:00–15:00 UTC+7) nên chưa có tick mới từ sàn — bấm <strong>Chạy thử luồng RAW</strong> nếu muốn xem dữ liệu chạy liên tục.
+              <div className="small-caption" style={{ width: '100%', color: '#8b99b0', margin: 0 }}>
+                SSI đang kết nối bình thường nhưng ngoài giờ khớp lệnh HOSE (09:00–15:00 UTC+7) nên chưa có tick mới từ sàn — bấm <strong>Phát lại phiên mẫu</strong> nếu muốn quan sát dữ liệu chạy liên tục.
               </div>
             )}
           {rtError && (
@@ -1585,9 +1601,20 @@ export function App() {
           {page === 'validation' && (
             <ValidationPage dataset={datasetMode} summary={boot.summary} results={boot.results} />
           )}
+          {page === 'news' && (
+            <NewsPanel
+              knownSymbols={allSymsList}
+              onSelectTicker={(sym) => {
+                ensureSymbolActive(sym);
+                setPreferredTapeSym(sym);
+                setPage('overview');
+              }}
+            />
+          )}
           {page === 'data-quality' && (
             <DataQualityPage
               dataset={datasetMode}
+              activeSession={session}
               allSymbols={allSymsList}
               quality={boot.quality || []}
               qualityMeta={boot.quality_meta || []}

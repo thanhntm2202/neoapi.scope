@@ -15,14 +15,14 @@ Trên thị trường chứng khoán Việt Nam (đặc biệt là sàn HOSE v�
 2. **Nhiễu cảnh báo thanh khoản nội ngày & thiếu ngưỡng giám sát cá nhân hóa:** Độ rộng chênh lệch giá mua/bán (spread) và độ sâu sổ lệnh trên HOSE biến thiên theo hình chữ U trong phiên và phân hóa mạnh giữa nhóm VN30 với nhóm Midcap thanh khoản mỏng. Ngưỡng cố định gây báo động giả hàng loạt, trong khi nhà quản trị rủi ro vẫn cần đặt thêm các *luật cảnh báo thủ công theo khẩu vị riêng* (ví dụ `LHS < 10`, `σ > 50 bps`, `Room < 10%`).
 3. **Điểm mù tốc độ rút cạn Room ngoại & kiểm chứng ngoài giờ giao dịch:** Chỉ xem `% room còn lại` tại một thời điểm không cho biết room đang cạn nhanh hay chậm so với trung bình 10 phiên gần nhất (`MA10`), cũng như không dự phóng được số giờ/phiên còn lại trước khi chạm ngưỡng nguy kịch (`10%`, `5%`, `0%`). Đồng thời, khi thuyết trình ngoài giờ giao dịch HOSE hoặc khi thiếu khóa API trực tiếp, hệ thống cần khả năng phát lại nguyên bản luồng RAW từng gói tin qua Server-Sent Events (SSE) để quan sát trọn vẹn pipeline nhập – bẫy dữ liệu – cập nhật sổ DOM – kích hoạt cảnh báo.
 
-**NeoScope** giải quyết trực diện các vấn đề trên bằng một bàn làm việc phân tích **chỉ đọc (read-only)** theo kiến trúc Full-Stack (Express + React/TypeScript/Plotly trên `:3000`, song hành cùng Python CLI/Pipeline `src/neoscope/`), tích hợp lớp logic tài chính định lượng gồm:
-- **Chỉ số sức khỏe thanh khoản tổng hợp LHS (0–100)** từ 5 cấu phần vi cấu trúc (`tightness`, `depth`, `immediacy`, `stability`, `balance`), kèm **What-If Sandbox** đo độ ổn định thứ hạng qua Spearman $\rho$.
-- **Mô hình Implementation Shortfall (IS) & Bộ mô phỏng TWAP Replay Tuần tự trên sổ lệnh lịch sử (`runTwapSequentialReplay`):** So sánh trực tiếp **Cận dưới lý tưởng (hồi phục 100%)** với **Khớp tuần tự qua các snapshot thật $t_0 + i\cdot\Delta t$ ($\Delta t \in \{15\text{s}, 30\text{s}, 60\text{s}\}$)**, tính phần dư mang sang đợt kế (`carryOutQty`), bảo vệ cạn sổ cùng snapshot và định lượng **khoảng cách hồi sổ (`replenishmentGapBps`)**; tích hợp cùng Biên tối ưu Almgren-Chriss (`1/2/4/8/12` đợt) và xuất **Execution Playbook (.md/.csv)**.
+**NeoScope** giải quyết trực diện các vấn đề trên bằng một bàn làm việc phân tích **chỉ đọc (read-only)** theo kiến trúc Full-Stack (Express + React/TypeScript/Recharts/Plotly trên `:3000`, song hành cùng Python CLI/Pipeline `src/neoscope/`), tích hợp lớp logic tài chính định lượng gồm:
+- **Chỉ số sức khỏe thanh khoản tổng hợp LHS (0–100)** từ 5 cấu phần vi cấu trúc (`tightness`, `depth`, `immediacy`, `stability`, `balance`), kèm **What-If Sandbox** đo độ ổn định thứ hạng qua Spearman $\rho$, và **Heatmap Thanh khoản & Watchlist mật độ cao** theo giao diện dark neon-tech 3D chuẩn TradingView/FireAnt.
+- **Mô hình Implementation Shortfall (IS), So sánh 2 phiên & Bộ mô phỏng TWAP Replay Tuần tự + Batch Benchmark (`runTwapSequentialReplay`, `POST /api/execution/twap-batch`):** So sánh trực tiếp **Cận dưới lý tưởng (hồi phục 100%)** với **Khớp tuần tự qua các snapshot thật $t_0 + i\cdot\Delta t$ ($\Delta t \in \{15\text{s}, 30\text{s}, 60\text{s}\}$)** tại từng thời điểm đơn lẻ hoặc **Batch Benchmark đa thời điểm (30–50 mẫu đều trong `LO_AM`/`LO_PM` cho cả VN30 và Midcap mỏng)** xuất thống kê phân phối `replenishmentGapBps` (trung vị, `p90`, tỷ lệ chưa khớp hết); kèm **So sánh trực quan 2 phiên giao dịch** và xuất **Execution Playbook (.md/.csv)**.
 - **Hệ thống cảnh báo hai tầng (Adaptive MAD + Custom Alerts):** Kết hợp cảnh báo thống kê bền vững theo khung 15 phút (`Robust MAD Z-score` với `persistence_n = 3`) với mô-đun **Cảnh báo tùy chỉnh (`Cảnh báo tùy chỉnh`)** cho phép tự cấu hình ngưỡng (`LHS`, `σ 1m`, `Spread`, `Depth`, `|OBI|`, `Room %`), lưu `localStorage`, quét tức thời qua `POST /api/alerts/custom-eval`, hiển thị bảng vi phạm tách biệt và gắn cầu nối `Mô phỏng →` sang chính thời điểm vi phạm.
-- **Theo dõi Dòng tiền ngoại & Tốc độ cạn Room (`Foreign Flow & Room Tracker` + `Room Exhaustion Alert`):** Kết hợp chuỗi dòng tiền ròng nội ngày và 10 phiên gần nhất đối chiếu **MA10 (`netFlowMa10Vnd`, `absNetFlowMa10Vnd`)**, tính **tốc độ tiêu thụ room (`đpt/giờ`, `cổ phiếu/giờ`)**, gia tốc cạn room và thời gian dự kiến chạm ngưỡng `10% / 5% / 0%`. Theo chuẩn `README.md`, luồng SSI trích xuất trực tiếp `buy_value`/`sell_value` lũy kế khi được xác nhận (**`CONFIRMED`**, như phiên `2026-11-27_MERGED`) và tự động quy đổi từ biến động room còn lại **`DERIVED_ROOM = -Δf_remain × Mid`** trên các phiên chỉ stream room (`2026-11-19` → `2026-11-26`), đảm bảo 100% tính liên tục của đường `MA10` và cảnh báo `FOREIGN_BURST`.
-- **Trình phát lại luồng Streaming thời gian thực qua SSE (`GET /api/stream/replay`):** Đọc trực tiếp tệp RAW nén `data/raw/<session>/stockInfo.jsonl.gz` (và định dạng tách kênh `ssi_quote`/`ssi_trade`/`ssi_room` trên `2026-11-27_MERGED`) ở tốc độ `5× / 20× / 50×`, trình diễn trực quan chuỗi **RAW Packet → 12 bẫy dữ liệu (`ATO_ATC`, `LATE_ARRIVAL`, `STALE_GAP`, …) → Sổ DOM 3 mức → Toast cảnh báo MAD (`persistence_n = 3`)**.
+- **Theo dõi Dòng tiền ngoại & Tốc độ cạn Room (`Foreign Flow & Room Tracker` + `Room Exhaustion Alert`):** Kết hợp chuỗi dòng tiền ròng nội ngày và 10 phiên gần nhất đối chiếu **MA10 (`netFlowMa10Vnd`, `absNetFlowMa10Vnd`)**, tính **tốc độ tiêu thụ room (`đpt/giờ`, `cổ phiếu/giờ`)**, gia tốc cạn room và thời gian dự kiến chạm ngưỡng `10% / 5% / 0%`. Theo chuẩn `README.md`, luồng SSI trích xuất trực tiếp `buy_value`/`sell_value` lũy kế khi được xác nhận (**`CONFIRMED`**, như phiên `2026-11-27_MERGED`) và tự động quy đổi từ biến động room còn lại **`DERIVED_ROOM = -Δf_remain × Mid`** trên các phiên chỉ stream room (`2026-11-19` → `2026-11-26`).
+- **Đối chiếu đa nguồn tự động (`Cross-Source Reconciliation`: WS Curated vs REST `DailyOHLCHistory`) & Luồng Tin tức Thị trường Realtime SSE:** Tab *Dữ liệu & chất lượng* đối chiếu giá cuối phiên và tổng KL tích lũy từ WS curated với thanh DailyOHLC chính thức từ SSI REST (`Δ Price bps`, `% Volume Coverage`); tab *Tin tức* (`NewsPanel`) thu thập RSS tài chính Việt Nam đẩy liên tục qua SSE (`/api/news/stream` mỗi 30 giây), hiển thị huy hiệu tâm lý 25 tiêu đề mới nhất, lọc đa chuyên mục (`Vĩ mô`/`Doanh nghiệp`/`Thị trường`), tìm kiếm tức thời theo từ khóa/mã CK và biểu đồ **Xu hướng tâm lý 7 ngày (Recharts)**.
 
-Trên tập kiểm chứng mô phỏng 10 phiên (`216,165` snapshot làm sạch, `1,200` lệnh OOS qua 5 folds), mô hình `full` đạt **MAE `1.92 bps`** (`-1.73 bps` ở nhóm `beyond_book`, PI90 `89.2%`). Đặc biệt, trên **6 phiên `LIVE_SSI` HOSE thật (`2026-11-19` → `2026-11-27`, `327,002` snapshots chuẩn hóa VND, `960` lệnh OOS qua 4 folds)**, mô hình `full` đạt **MAE tổng thể `1.36 bps`** (so với `1.72 bps` của `ladder_only` và `17.97 bps` của `naive_mid`), giảm sai số **`-2.19 bps`** trên tập **vượt sổ** (`n = 155`, CI95 bootstrap `[-2.65, -1.88] bps`), PI90 đạt **`85.8%`** (`[79.4%, 90.4%]`), LHS Forward IC **`-0.636`**, và bộ **117 ca kiểm thử đơn vị TypeScript (`npm test`) đạt `117/117 PASS`** với 0 lỗi biên dịch hoặc trình duyệt.
+Trên tập kiểm chứng mô phỏng 10 phiên (`216,165` snapshot làm sạch, `1,200` lệnh OOS qua 5 folds), mô hình `full` đạt **MAE `1.92 bps`** (`-1.73 bps` ở nhóm `beyond_book`, PI90 `89.2%`). Đặc biệt, trên **6 phiên `LIVE_SSI` HOSE thật (`2026-11-19` → `2026-11-27`, `327,002` snapshots chuẩn hóa VND, `960` lệnh OOS qua 4 folds)**, mô hình `full` đạt **MAE tổng thể `1.36 bps`** (so với `1.72 bps` của `ladder_only` và `17.97 bps` của `naive_mid`), giảm sai số **`-2.19 bps`** trên tập **vượt sổ** (`n = 155`, CI95 bootstrap `[-2.65, -1.88] bps`), PI90 đạt **`85.8%`** (`[79.4%, 90.4%]`), LHS Forward IC **`-0.636`**, và bộ **154 ca kiểm thử đơn vị TypeScript (`npm test`) đạt `154/154 PASS`** với 0 lỗi biên dịch hoặc trình duyệt.
 
 ---
 
@@ -49,13 +49,13 @@ Ngoài ra, khi chia nhỏ lệnh lớn thành nhiều đợt (TWAP), giả đị
 ### 3.2. Ma trận đáp ứng đầy đủ 6 bậc thang đo tư duy Bloom (10/10 Readiness)
 - **Bậc 1 (Nhớ — Remember):** Chuẩn hóa schema dữ liệu HOSE, giữ nguyên RAW bất biến (`JSONL.gz`) + manifest SHA-256, bảo mật khóa API qua `process.env`, Từ điển Dữ liệu đầy đủ và Bảng thuật ngữ `?`.
 - **Bậc 2 (Hiểu — Understand):** Tự động diễn giải trạng thái phiên bằng văn bản định lượng, trực quan hóa đường cong thanh khoản nội ngày chữ U (Effective vs Quoted Spread 15 phút) và bản đồ 12 cờ chất lượng dữ liệu.
-- **Bậc 3 (Áp dụng — Apply):** Thu thập & thăm dò song song SSI + NEO (`GET /stock/stockDetail`), **phát lại luồng RAW SSE (`5× / 20× / 50×`)** theo thời gian thực qua 4 trạm xử lý, tính 5 cấu phần LHS, biến động 1 phút $\sigma$ (bps), độ sâu 3 mức và bộ lọc tín hiệu sidebar.
-- **Bậc 4 (Phân tích — Analyze):** Phát hiện bất thường Robust Z-score (MAD 15 phút), chạy **Cảnh báo tùy chỉnh (`Cảnh báo tùy chỉnh`)** theo ngưỡng thủ công của người dùng, tính **Liquidity Beta Commonality**, kiểm tra **Portfolio Stress Check**, và phân tích dòng tiền ngoại đối chiếu **MA10 (10 phiên)**.
+- **Bậc 3 (Áp dụng — Apply):** Thu thập & thăm dò song song SSI + NEO (`GET /stock/stockDetail`), **đối chiếu WS Curated vs REST DailyOHLC**, **phát lại luồng RAW SSE (`5× / 20× / 50×`)** qua 4 trạm xử lý, nhận luồng **Tin tức RSS SSE (`/api/news/stream`)**, tính 5 cấu phần LHS, biến động $\sigma$ và lọc tín hiệu tức thời.
+- **Bậc 4 (Phân tích — Analyze):** Phát hiện bất thường Robust Z-score (MAD 15 phút), **So sánh trực quan 2 phiên giao dịch** trong Buồng thực thi, chạy **Cảnh báo tùy chỉnh**, tính **Liquidity Beta Commonality**, kiểm tra **Portfolio Stress Check**, phân tích dòng tiền ngoại đối chiếu **MA10**, và theo dõi **Xu hướng tâm lý tin tức 7 ngày (Recharts)**.
 - **Bậc 5 (Đánh giá — Evaluate):**
-  - Đánh giá **tốc độ cạn room ngoại (`Room Exhaustion Alert`)**: đo vận tốc cạn (`đpt/giờ`, `cổ phiếu/giờ`), gia tốc gần đây, phân loại 7 cấp (`EXHAUSTED` → `REFILLING`) và dự báo thời điểm chạm ngưỡng `10% / 5% / 0%`.
-  - Đánh giá **Khoảng cách hồi sổ (`replenishmentGapBps`)** giữa *TWAP Replay tuần tự ($t_0 + i\cdot\Delta t$)* và *Cận dưới lý tưởng* qua sổ lệnh thật.
-  - Kiểm chứng *walk-forward 5 folds*, *bootstrap theo cụm phiên*, Wilson CI 90% & đường chuẩn Calibration `50/80/90/95%`, *Post-Alert Event Study* trên cả `SYNTHETIC` & `LIVE`, và *Chaos Fault Injection Lab*.
-- **Bậc 6 (Sáng tạo — Create):** Thiết kế **What-If Sandbox** trọng số LHS, **Biên tối ưu Almgren-Chriss (`1/2/4/8/12` đợt)** với 4 thanh trượt độ nhạy & xuất **Execution Playbook (.md/.csv)**, **Alert Rule & Threshold Lab** (`neoscope.alert_protocol.v1` JSON), và trình dựng quy tắc **Cảnh báo tùy chỉnh** lưu trữ bền vững (`localStorage`).
+  - Đánh giá **Cross-Source Reconciliation (`GET /api/data-quality/reconciliation`)**: tự động đối chiếu giá đóng cửa (`Δ Price bps`) và tỷ lệ phủ khối lượng (`% Volume Coverage`) giữa WS curated và thanh `DailyOHLCHistory` chính thức từ SSI REST.
+  - Đánh giá **Batch TWAP Benchmark đa thời điểm (`POST /api/execution/twap-batch`)**: chạy 30–50 mẫu đều trong `LO_AM`/`LO_PM` cho nhóm VN30 & Midcap mỏng, thống kê phân phối `replenishmentGapBps` (trung vị, `p90`, tỷ lệ chưa khớp hết) để kết luận định lượng khi nào chia nhỏ lệnh bị phản tác dụng.
+  - Đánh giá **tốc độ cạn room ngoại (`Room Exhaustion Alert`)** (`đpt/giờ`, `cp/giờ`, gia tốc, ngưỡng `10%/5%/0%`), *walk-forward folds*, *cluster bootstrap*, Calibration `50–95%`, *Post-Alert Event Study*, và *Chaos Fault Injection Lab*.
+- **Bậc 6 (Sáng tạo — Create):** Thiết kế **What-If Sandbox** trọng số LHS, **Biên tối ưu Almgren-Chriss (`1/2/4/8/12` đợt)** & Batch Benchmark với xuất **Execution Playbook (.md/.csv)**, **Alert Rule & Threshold Lab** (`neoscope.alert_protocol.v1` JSON), và trình dựng **Cảnh báo tùy chỉnh** (`localStorage`).
 
 ---
 
@@ -130,46 +130,48 @@ Nhằm đáp ứng trọn vẹn bậc **Đánh giá (Evaluate)** của thang Blo
 
 ## 6. Kiến trúc hệ thống, Từ điển Dữ liệu & Quy trình xử lý
 
-Hệ thống NeoScope vận hành theo mô hình **Full-Stack 7 tầng**, cô lập hoàn toàn tầng thu thập RAW, tầng chuẩn hóa Curated Parquet, máy chủ API bảo mật `:3000` và giao diện React/Plotly 7 màn hình:
+Hệ thống NeoScope vận hành theo mô hình **Full-Stack 7 tầng**, cô lập hoàn toàn tầng thu thập RAW, tầng chuẩn hóa Curated Parquet, máy chủ API bảo mật `:3000` và giao diện neon-tech 3D chuẩn TradingView/FireAnt gồm **8 màn hình chuyên biệt** (kèm logo nến Nhật Bull/Bear neon cách điệu và heatmap mật độ cao):
 
 ```text
-[1] Ingestion (SSI FastConnect v3 Primary / VPBankS NEO Backup / Synthetic Seed)
-       │  TokenBucket 5 req/s · OAuth2 server-side · Zero order-entry
+[1] Ingestion (SSI FastConnect v3 Primary / VPBankS NEO Backup / Synthetic Seed / RSS News)
+       │  TokenBucket 5 req/s · OAuth2 server-side · SSRF guard · Zero order-entry
        ▼
 [2] Immutable RAW Archive (`data/raw/<NAMESPACE>/*.jsonl.gz` + SHA-256 `manifest.json`)
-       │  └─▶ Live SSE Replay (`GET /api/stream/replay` @ 5× / 20× / 50×)
+       │  └─▶ Live SSE Replay (`GET /api/stream/replay` @ 5× / 20× / 50×) + News SSE (`/api/news/stream`)
        ▼
 [3] Canonical Normalizer & Quality Gate (`scaleUnit ×1000`, `ATO/ATC→null`, 12 trap flags)
        │
        ▼
-[4] Curated Parquet Lake (`snapshots.parquet`, `bars.parquet`, `indices.parquet`, `quality.parquet`)
+[4] Curated Parquet Lake & Cross-Source Reconciliation (WS Curated vs SSI REST `DailyOHLCHistory`)
        │
        ▼
-[5] Quantitative Engines (`LHS`, `MAD & Custom Alerts`, `IS + Sequential TWAP`, `Foreign MA10 & Exhaustion`, `Walk-Forward`)
+[5] Quantitative Engines (`LHS`, `MAD & Custom Alerts`, `IS + Sequential & Batch TWAP`, `Session Compare`, `Foreign MA10`)
        │
        ▼
-[6] Express API Proxy (:3000) (29 REST + SSE endpoints, never leaks secrets)
+[6] Express API Proxy (:3000) (REST + 3 SSE Streams, never leaks secrets)
        │
        ▼
-[7] Interactive React + Plotly Workbench (7 Tabs · What-If · TWAP Replay · Custom Alerts · Chaos Lab · Audit Export)
+[7] Interactive React + Recharts + Plotly Workbench (8 Tabs · Heatmap · News 7D Trend · Audit Export)
 ```
 
 ### 6.0. Các nhóm API Endpoint chính của Express Server (`server.ts`)
-- **Tổng quan & Phiên:** `/api/health`, `/api/bootstrap`, `/api/trends`, `/api/session/:date`, `/api/tape/:date/:symbol`, `/api/stream/replay` (SSE).
+- **Tổng quan & Phiên:** `/api/health`, `/api/bootstrap`, `/api/trends`, `/api/session/:date`, `/api/tape/:date/:symbol`, `/api/stream/replay` (SSE), `/api/realtime/stream` (SSE), `/api/realtime/control`.
 - **Thanh khoản & Dòng tiền ngoại:** `/api/liquidity/profile`, `/api/liquidity/price-tiers`, `/api/liquidity/lhs-history`, `/api/foreign/history`, `/api/portfolio/stress`.
-- **Thực thi & TWAP Replay:** `/api/execution/timestamps`, `/api/execution/estimate`, `/api/execution/simulate`, `/api/execution/twap-replay`.
+- **Thực thi, So sánh phiên & TWAP Benchmark:** `/api/execution/timestamps`, `/api/execution/estimate`, `/api/execution/estimate-live`, `/api/execution/compare-sessions`, `/api/execution/simulate`, `/api/execution/twap-replay`, `/api/execution/twap-batch`.
 - **Cảnh báo & Event Study:** `/api/alerts/custom-eval`, `/api/alerts/lab`, `/api/alerts/context`, `/api/alerts/spread-2sigma`, `/api/alerts/event-study`.
-- **Kiểm chứng, Kết nối API & Kiểm toán:** `/api/validation/extra`, `/api/live-status`, `/api/live-sync`, `/api/provider/status`, `/api/provider/probe`, `/api/provider/rest-context`, `/api/system/chaos-demo`, `/api/system/self-check`, `/api/system/audit-evidence`.
+- **Tin tức Thị trường Realtime & Tâm lý:** `/api/news`, `/api/news/refresh`, `/api/news/health`, `/api/news/sources`, `/api/news/stream` (SSE).
+- **Kiểm chứng, Đối chiếu đa nguồn & Kiểm toán:** `/api/validation/extra`, `/api/data-quality/reconciliation`, `/api/live-status`, `/api/live-sync`, `/api/provider/status`, `/api/provider/probe`, `/api/provider/rest-context`, `/api/system/chaos-demo`, `/api/system/self-check`, `/api/system/audit-evidence`.
 
 *(Xem **Phụ lục A** cho Từ điển Dữ liệu Đầy đủ các bảng Parquet, Results JSON và Payload Web API mới).*
 
-### 6.1. Quy trình demo cho người chấm
+### 6.1. Quy trình demo 8 màn hình cho người chấm
 1. Khởi chạy Full-Stack Workbench: `npm install && npm run dev`, truy cập `http://localhost:3000`.
-2. Trên **Tổng quan**, bật **Phát lại Luồng RAW (SSE)** ở tốc độ `20×` để quan sát trực tiếp luồng dữ liệu thực thi theo 4 bước (RAW → Bẫy → DOM → MAD Toast), đồng thời kiểm tra **Foreign Flow MA10 & Room Exhaustion Alert**.
-3. Trên **Thanh khoản**, kiểm tra What-If Sandbox (Spearman $\rho$), Liquidity Beta, Portfolio Stress Check và Foreign Room Radar đa phiên.
-4. Trên **Cảnh báo**, tạo hoặc kích hoạt nhanh luật **Cảnh báo tùy chỉnh** (`+ LHS < 10`, `+ σ > 50 bps`), quan sát bảng vi phạm riêng biệt và nhấn `Mô phỏng →` để nhảy sang đúng timestamp trên buồng thực thi.
-5. Trên **Mô phỏng chi phí**, so sánh Biên tối ưu Almgren-Chriss với **TWAP Replay Tuần tự ($t_0 + i\cdot\Delta t$)** tại $\Delta t = 15\text{s}/30\text{s}/60\text{s}$, mở trace chi tiết từng đợt và xuất *Playbook* `.md`.
-6. Trên **Kiểm chứng ngoài mẫu** & **Dữ liệu & chất lượng**, kiểm tra Calibration `50–95%`, Failure Cases, chạy **Dual API Probe (SSI + NEO)**, **Chaos Lab**, và tải `neoscope_audit_evidence.json`.
+2. Trên **Tổng quan**, bật **Phát lại Luồng RAW (SSE)** ở tốc độ `20×` để quan sát trực tiếp luồng dữ liệu 4 trạm, kiểm tra **Heatmap Watchlist mật độ cao** và **Foreign Flow MA10 & Room Exhaustion Alert**.
+3. Trên **Thanh khoản**, kiểm tra What-If Sandbox (Spearman $\rho$), **Heatmap Thanh khoản đa tầng**, Liquidity Beta, Portfolio Stress Check và Foreign Room Radar đa phiên.
+4. Trên **Mô phỏng chi phí**, dùng **So sánh trực quan 2 phiên giao dịch**, so sánh Biên tối ưu Almgren-Chriss với **TWAP Replay Tuần tự ($t_0 + i\cdot\Delta t$)**, chạy **Batch TWAP Benchmark đa thời điểm (30–50 mẫu `LO_AM`/`LO_PM`)** và xuất *Playbook* `.md`.
+5. Trên **Cảnh báo**, tạo hoặc kích hoạt nhanh luật **Cảnh báo tùy chỉnh** (`+ LHS < 10`, `+ σ > 50 bps`), quan sát bảng vi phạm riêng biệt và nhấn `Mô phỏng →` sang buồng thực thi.
+6. Trên **Tin tức**, quan sát luồng **SSE Trực tiếp · Tự động mỗi 30s**, **Biểu đồ Recharts xu hướng tâm lý 7 ngày**, huy hiệu tâm lý 25 tiêu đề, lọc đa chuyên mục (`Vĩ mô`/`Doanh nghiệp`/`Thị trường`) và ô tìm kiếm tức thời theo từ khóa/mã CK.
+7. Trên **Kiểm chứng ngoài mẫu** & **Dữ liệu & chất lượng**, kiểm tra Calibration `50–95%`, Failure Cases, bảng **Cross-Source Reconciliation (WS Curated vs REST DailyOHLC)**, chạy **Dual API Probe (SSI + NEO)**, **Chaos Lab**, và tải `neoscope_audit_evidence.json`.
 
 ---
 
@@ -239,9 +241,9 @@ Các số liệu định lượng dưới đây trích xuất trực tiếp từ
 - **Phục hồi độ sâu sau cú sốc khối lượng:** VN30 (`4,540` episodes: median `5.0s`, p90 `10.0s`, chưa phục hồi **`0.44%`**) bền vững hơn Midcap (`4,283` episodes: median `5.0s`, p90 `10.0s`, chưa phục hồi **`0.51%`**).
 
 ### 8.5. Kiểm thử phần mềm tự động, Kiểm chứng trình duyệt & Bằng chứng kiểm toán
-- **117 ca kiểm thử đơn vị TypeScript (`npm test` via `tsx --test`):** Đạt **`117/117 PASS` (0 fail)**, bao phủ toàn bộ logic toán học, pipeline `LIVE_SSI` walk-forward & an toàn hệ thống (`liveValidationMath`, `liquidityMath`, `orderBookImbalance`, `symbolSignals`, `watchlistHeatmap`, `bivariateHeatmap`, `liquidityBeta`, `intradayUShape`, `portfolioStress`, `calibrationCurve`, `failureCases`, `alertLab`, `alertEventStudyMath`, `almgrenChrissFrontier`, `twapReplayMath`, `customAlerts`, `rawReplay`, `foreignFlow`, `foreignHistoryMath`, `ssiRest`, `neoProbe`, `chaosDemo`, `systemSelfCheck`, `analytics`, `store`).
+- **154 ca kiểm thử đơn vị TypeScript (`npm test` via `tsx --test`):** Đạt **`154/154 PASS` (0 fail)**, bao phủ toàn bộ logic toán học, đối chiếu đa nguồn, batch TWAP benchmark, pipeline `LIVE_SSI` walk-forward, tin tức RSS realtime & an toàn hệ thống (`reconciliationMath`, `twapBatchBenchmark`, `sessionComparisonMath`, `news`, `newsFilter`, `newsSentiment`, `overviewHeatmap`, `liquidityHeatmapMath`, `liveValidationMath`, `liquidityMath`, `orderBookImbalance`, `symbolSignals`, `watchlistHeatmap`, `bivariateHeatmap`, `liquidityBeta`, `intradayUShape`, `portfolioStress`, `calibrationCurve`, `failureCases`, `alertLab`, `alertEventStudyMath`, `almgrenChrissFrontier`, `twapReplayMath`, `customAlerts`, `rawReplay`, `foreignFlow`, `foreignHistoryMath`, `ssiRest`, `neoProbe`, `chaosDemo`, `systemSelfCheck`, `analytics`, `store`).
 - **Biên dịch & Kiểm tra tĩnh:** `npm run build` (`vite build`) và `npm run lint` (`tsc --noEmit`) đều hoàn tất với mã thoát `0` (0 lỗi, 0 cảnh báo).
-- **Kiểm chứng trình duyệt thật (`playwright-cli`, `1440×900`):** Đã kiểm tra trực quan các màn hình cốt lõi trên cả `SYNTHETIC` và `LIVE_SSI` tại `http://localhost:3000`, xác nhận **0 console error, 0 failed network request**, hiển thị chính xác SSE replay, Foreign Flow MA10 + Room Exhaustion Alert, TWAP Replay ($\Delta t = 15\text{s}$ múi giờ `UTC+7`), Demo Presets thực thi và Bảng đối chiếu Walk-Forward `SYNTHETIC` vs `LIVE_SSI` (`6` phiên).
+- **Kiểm chứng trình duyệt thật (`playwright-cli`, `1440×900` & `390×844`):** Đã kiểm tra trực quan cả 8 màn hình trên `SYNTHETIC` và `LIVE_SSI` tại `http://localhost:3000`, xác nhận **0 console error, 0 horizontal overflow**, hiển thị chính xác SSE replay, Foreign Flow MA10 + Room Exhaustion Alert, Heatmap thanh khoản neon-tech, So sánh 2 phiên, Batch TWAP Benchmark, Cross-Source Reconciliation, và tab **Tin tức Realtime SSE + Biểu đồ xu hướng tâm lý 7 ngày (Recharts)**.
 - **Bộ kiểm thử Python (`pytest` trong `/neoscope/tests/` — 18 tệp `test_*.py`):** Kiểm thử pipeline Python (`test_alerts.py`, `test_calibration.py`, `test_chaos.py`, `test_execution.py`, `test_lhs.py`, `test_liquidity.py`, `test_microstructure.py`, `test_neo_ws.py`, `test_normalize_traps.py`, `test_rate_limiter.py`, `test_replay.py`, `test_safety.py`, `test_simulator.py`, `test_ssi_adapter.py`, `test_ssi_rest.py`, `test_store_and_bars.py`, `test_synth.py`, `test_validation.py`). *(Ghi chú trung thực: Trong container Node.js đánh giá web hiện tại không cài sẵn Python `pytest`/`pandas`, nên bộ `pytest` cần được chạy lại trong môi trường `.venv` Python địa phương trước khi đóng gói hồ sơ nộp cuối cùng — xem Phụ lục B).*
 - **Gói Bằng chứng Kiểm toán (`neoscope_audit_evidence.json`):** Xuất trực tiếp từ nút **Tải Audit Evidence (.json)** (`GET /api/system/audit-evidence`).
 
@@ -305,6 +307,9 @@ NeoScope chứng minh rằng việc khai thác dữ liệu vi cấu trúc cấp 
 | `ForeignMultiSessionResult` (`GET /api/foreign/history`) | `series[].{remainPct, remainValueVnd, dailyRoomDeltaPctPts, roomDeltaMa10PctPts, foreignNetVnd, netFlowMa10Vnd, absNetFlowMa10Vnd}`, `summary.{avgDailyRoomDecayPctPts, estSessionsToCritical5Pct, estSessionsToZero, netFlowMa10Vnd, absNetFlowMa10Vnd, consecutiveBuyStreak, consecutiveSellStreak}`, `contractProbe.flowContractStatus` | `MA10` tính trượt 10 phiên; `roomDeltaMa10PctPts` tính `đpt/phiên`; `flowContractStatus ∈ {CONFIRMED, DERIVED_ROOM, MISSING}` |
 | `RoomExhaustionAlert` (`src/lib/foreignFlow.ts`) | `level`, `decaySpeedSharesPerHr`, `decaySpeedPctPtsPerHr`, `recentAccelPctPtsPerHr`, `trendDirection`, `estHoursToLow10Pct`, `estHoursToCritical5Pct`, `estHoursToZero`, `estSessionsToCritical5Pct`, `estSessionsToZero` | `level ∈ {NO_DATA, EXHAUSTED, CRITICAL, WARNING, WATCH, STABLE, REFILLING}`; quy đổi phiên theo `4.5 giờ/phiên` HOSE |
 | `TwapReplayComparison` (`POST /api/execution/twap-replay`) | `intervalS`, `midArrival`, `ts0`, `rows[].{slices, idealizedIsBps, sequentialIsBps, replenishmentGapBps, filledFrac, unfilledShares, sliceTrace[]}` | `intervalS ∈ [5, 180]` giây; `replenishmentGapBps = sequentialIsBps - idealizedIsBps`; `sliceTrace[]` lưu từng bước $t_0 + i\cdot\Delta t$ |
+| `TwapBatchBenchmark` (`POST /api/execution/twap-batch`) | `sampleCount`, `sessionWindow` (`LO_AM`/`LO_PM`), `groups.{VN30, MIDCAP}.{medianGapBps, p90GapBps, unfilledRatePct}` | Thống kê phân phối `replenishmentGapBps` qua 30–50 điểm thời gian thực tế |
+| `CrossSourceReconciliation` (`GET /api/data-quality/reconciliation`) | `rows[].{symbol, wsLastPrice, restClosePrice, deltaPriceBps, wsCumVol, restVolume, volumeCoveragePct}` | Đối chiếu WS curated (`cum_vol` sau dedup & guard `LATE_ARRIVAL`) với SSI REST `DailyOHLCHistory` |
+| `NewsStream & Trend7d` (`GET /api/news`, `/api/news/stream`) | `items[].{id, title, category, sentiment, sentimentScore, tickers, publishedAt}`, `trend.days[7]` | Đẩy realtime SSE 30s; `buildDailySentimentTrend7d` tính điểm TB theo ngày `UTC+7` cho Recharts |
 | `CustomAlertViolation` (`POST /api/alerts/custom-eval`) | `ruleId`, `ruleName`, `metric`, `operator`, `threshold`, `observedValue`, `deviationText`, `symbol`, `ts`, `ts_ms`, `priority`, `sourceKind` | `metric ∈ {lhs, volatility_bps, spread_bps, depth_vnd, abs_obi, foreign_remain_pct}`; `sourceKind ∈ {BAR_1M, SNAPSHOT_5S}` |
 | `RawReplayFrame` (`GET /api/stream/replay` SSE) | `frameIndex`, `seq`, `symbol`, `sessionPhase`, `arrivalTsVn`, `droppedDuplicate`, `traps[]`, `rawSnippet`, `normalized`, `dom.{asks, bids}`, `madAlert`, `stats` | Phát trực tiếp từ `stockInfo.jsonl.gz` / kênh tách SSI tại `5× / 20× / 50×`; `traps[]` thuộc tập 12 `RawTrapFlag` |
 
@@ -313,8 +318,11 @@ NeoScope chứng minh rằng việc khai thác dữ liệu vi cấu trúc cấp 
 ### Phụ lục B. Kết quả Kiểm thử Tự động (Automated Test Evidence)
 
 #### B.1. Kết quả chạy thực tế `npm test` (`neoscope`, Node `tsx --test`)
-- **Lệnh thực thi:** `npm test` (chạy `tsx --test server/*.test.ts src/server/*.test.ts src/lib/*.test.ts`).
-- **Kết quả ghi nhận trực tiếp:** **`117/117` test cases PASS (`0` fail)** trên toàn bộ các suite:
+- **Lệnh thực thi:** `npm test` (chạy `tsx --test server/*.test.ts src/server/*.test.ts src/lib/*.test.ts src/news/*.test.ts`).
+- **Kết quả ghi nhận trực tiếp:** **`154/154` test cases PASS (`0` fail)** trên toàn bộ các suite:
+  - `server/reconciliationMath.test.ts`, `server/twapBatchBenchmark.test.ts`, `server/sessionComparisonMath.test.ts`: Kiểm chứng đối chiếu đa nguồn WS vs REST (`Δ Price bps`, `% Volume Coverage`), thống kê phân phối Batch TWAP đa thời điểm (`LO_AM`/`LO_PM`) và so sánh 2 phiên.
+  - `server/news.test.ts`, `src/news/newsFilter.test.ts`, `src/news/newsSentiment.test.ts`: Kiểm tra thu thập RSS an toàn SSRF, khử trùng lặp SHA-256, tìm kiếm không dấu/mã CK và tính xu hướng tâm lý 7 ngày (`buildDailySentimentTrend7d`).
+  - `src/lib/overviewHeatmap.test.ts`, `src/lib/liquidityHeatmapMath.test.ts`: Kiểm chứng tính toán bậc thanh khoản và ước tính tác động chi phí trên các Heatmap mật độ cao.
   - `server/liveValidationMath.test.ts`: Kiểm tra tái tạo snapshot 5 giây chuẩn VND (từ cả `stockInfo` legacy 1000× và tách kênh `ssi_quote`/`ssi_trade`/`ssi_room`), bảo toàn khối lượng, nội suy `DERIVED_ROOM = -Δf_remain × Mid`, LHS/OBI/Resilience/Expanding Alerts và zero-leakage chronological walk-forward folds.
   - `server/twapReplayMath.test.ts`: So sánh cận dưới lý tưởng vs khớp tuần tự $t_0 + i\cdot\Delta t$, cộng dồn phần dư `carryOutQty`, chống đếm trùng cùng snapshot, tính `replenishmentGapBps` và format múi giờ `Asia/Ho_Chi_Minh`.
   - `src/lib/customAlerts.test.ts`: Kiểm tra đánh giá 6 metric (`lhs`, `volatility_bps`, `spread_bps`, `depth_vnd`, `abs_obi`, `foreign_remain_pct`), lọc theo mã/toàn danh mục, xử lý `null` và sắp xếp mức độ ưu tiên.
@@ -357,22 +365,23 @@ Danh mục 18 tệp `test_*.py` và 2 tệp hỗ trợ nằm trong `/neoscope/te
 
 ---
 
-### Phụ lục D. Danh mục Ảnh chụp Giao diện Chuẩn `1440×900` (Đã kiểm chứng trình duyệt)
-Toàn bộ các màn hình đã được kiểm tra trực quan ở độ phân giải chuẩn `1440×900` trên cả `SYNTHETIC` và `LIVE_SSI` (0 console errors, 0 failed HTTP requests):
-1. **Tổng quan (`SYNTHETIC` & `LIVE_SSI`):** Hiển thị 6 phiên `LIVE_SSI` chuẩn giá VND (`FPT` ~44–47k, `DIG` ~9.4–10k), SSE Stream Replay `20×`, **Foreign Flow & Room Tracker (`MA10` + `DERIVED_ROOM`/`CONFIRMED` + Room Exhaustion Alert)**.
-2. **Thanh khoản — LHS, What-If Sandbox & Foreign Room Radar:** Radar so sánh 2 mã, U-Shape 15', Beta Commonality, Stress Check và Foreign Room multi-session `MA10`.
-3. **Mô phỏng chi phí — Preset Demo 1 chạm, Almgren-Chriss Frontier & Sequential TWAP Replay (`Δt = 15s`):** Nút chọn nhanh `PDR · 2 tỷ · BÁN · TWAP 15s` tự chạy replay tuần tự `t₀ + i·Δt`, hiển thị khoảng cách hồi sổ `Δ bps` và slice trace theo giờ `UTC+7`.
-4. **Cảnh báo — Adaptive MAD, Custom Alerts (`Cảnh báo tùy chỉnh`) & Post-Alert Event Study:** Thanh dựng quy tắc thủ công (`+ LHS < 10`, `+ σ > 50 bps`, `+ Room < 10%`), bảng vi phạm tách biệt và đồ thị Event Study `[-5m → +10m]`.
+### Phụ lục D. Danh mục Ảnh chụp Giao diện Chuẩn `1440×900` & `390×844` (Đã kiểm chứng trình duyệt)
+Toàn bộ các màn hình đã được kiểm tra trực quan ở độ phân giải chuẩn `1440×900` (desktop) và `390×844` (mobile) trên cả `SYNTHETIC` và `LIVE_SSI` (0 console errors, 0 failed HTTP requests, 0 horizontal overflow):
+1. **Tổng quan (`SYNTHETIC` & `LIVE_SSI`):** Giao diện dark neon-tech 3D chuẩn TradingView/FireAnt, logo nến Bull/Bear cách điệu, **Heatmap Watchlist mật độ cao**, SSE Stream Replay `20×`, và **Foreign Flow & Room Tracker**.
+2. **Thanh khoản — LHS, What-If Sandbox, Heatmap Thanh khoản & Foreign Room Radar:** Radar so sánh 2 mã, U-Shape 15', Heatmap thanh khoản đa tầng có tooltip chi tiết, Beta Commonality, Stress Check và Foreign Room multi-session `MA10`.
+3. **Mô phỏng chi phí — So sánh 2 phiên, Almgren-Chriss Frontier, Sequential & Batch TWAP Replay (`Δt = 15s`):** So sánh trực quan 2 phiên giao dịch, Batch TWAP Benchmark đa thời điểm (`LO_AM`/`LO_PM` cho VN30 & Midcap), và slice trace theo giờ `UTC+7`.
+4. **Cảnh báo — Adaptive MAD, Custom Alerts (`Cảnh báo tùy chỉnh`) & Post-Alert Event Study:** Thanh dựng quy tắc thủ công, bảng vi phạm tách biệt và đồ thị Event Study `[-5m → +10m]`.
 5. **Kiểm chứng ngoài mẫu — Bảng đối chiếu `SYNTHETIC` vs `LIVE_SSI` (`6` phiên), Calibration `50/80/90/95%` & Failure Cases:** Hiển thị đồng thời `MAE full`, `ΔMAE beyond_book`, `PI90 beyond_book`, `LHS IC`, `OBI Q5−Q1` của cả 2 bộ dữ liệu.
-6. **Dữ liệu & Chất lượng — Dual Probe (SSI + NEO), Chaos Lab, Contract Matrix & Audit Evidence:** Bảng đối chiếu hợp đồng, kiểm tra chịu lỗi `RATE_LIMIT_429` và SHA-256 manifest.
+6. **Tin tức (`NewsPanel`) — RSS Realtime SSE + Xu hướng tâm lý 7 ngày (Recharts):** Huy hiệu `Trực tiếp · Tự động mỗi 30s`, tóm tắt tâm lý 25 tiêu đề mới nhất, biểu đồ Recharts 7 ngày chuyển sắc `#34d399`/`#f87171` quanh trục 0, bộ lọc đa chuyên mục và tìm kiếm tức thời theo từ khóa/mã CK.
+7. **Dữ liệu & Chất lượng — Cross-Source Reconciliation, Dual Probe (SSI + NEO), Chaos Lab, Contract Matrix & Audit Evidence:** Bảng đối chiếu WS Curated vs REST DailyOHLC (`Δ Price bps`, `% Volume Coverage`), kiểm tra chịu lỗi `RATE_LIMIT_429` và SHA-256 manifest.
 
 ---
 
 ### Phụ lục E. Checklist Đóng gói Nộp bài & Bảo vệ Cuối kỳ
-- [x] **Đồng bộ mã nguồn & Tài liệu (`README.md`, `docs/as-built-product-dossier.md` & `BaoCao_DoAn_NeoScope.md`):** Cập nhật đầy đủ 10 phần + Phụ lục A–F, khớp 100% số liệu **`117/117`** TypeScript unit tests, kết quả 6 phiên `LIVE_SSI` và hợp đồng `CONFIRMED` / `DERIVED_ROOM`.
+- [x] **Đồng bộ mã nguồn & Tài liệu (`README.md`, `docs/as-built-product-dossier.md` & `BaoCao_DoAn_NeoScope.md`):** Cập nhật đầy đủ 10 phần + Phụ lục A–F, khớp 100% số liệu **`154/154`** TypeScript unit tests, kết quả 6 phiên `LIVE_SSI`, Cross-Source Reconciliation, Batch TWAP Benchmark, Tin tức Realtime SSE + Recharts 7 ngày và hợp đồng `CONFIRMED` / `DERIVED_ROOM`.
 - [ ] **Xuất báo cáo nộp (`MSSV_HoTen_BaoCao.pdf` / cập nhật `.docx`):** *(Lưu ý: tệp `report/BaoCao_DoAn_NeoScope.md` là bản chuẩn đã đồng bộ mới nhất; cần kết xuất sang PDF/DOCX và điền bảng User Testing thực tế ở Mục 8.6, ảnh chụp `pytest` cục bộ + email xác nhận giảng viên trước khi nộp).*
 - [ ] **Mã nguồn đóng gói (`MSSV_HoTen_NEOAPI_FinTech.zip`):** Loại bỏ `node_modules`, `.venv`, `.env` (giữ `.env.example`), giữ nguyên `data/raw/`, `data/curated/`, `data/results/`.
-- [ ] **Video Demo (`MSSV_HoTen_Demo.mp4`, 3–4 phút):** Quay liên mạch 6 chặng: (1) SSE RAW Replay `20×` & Foreign MA10 + Room Exhaustion (`LIVE_SSI`) → (2) Thanh khoản & Stress Check → (3) Custom Alerts + MAD Event Study → (4) Demo preset TWAP Replay vs Almgren-Chriss + Playbook `.md` → (5) Kiểm chứng ngoài mẫu `SYNTHETIC` vs `LIVE_SSI` → (6) Dual Probe + Chaos Lab + tải `neoscope_audit_evidence.json`.
+- [ ] **Video Demo (`MSSV_HoTen_Demo.mp4`, 3–4 phút):** Quay liên mạch 7 chặng: (1) SSE RAW Replay `20×` & Heatmap Neon + Foreign MA10 (`LIVE_SSI`) → (2) Thanh khoản & Heatmap + Stress Check → (3) So sánh 2 phiên + Batch TWAP Benchmark & Sequential Playbook → (4) Custom Alerts + MAD Event Study → (5) Tin tức Realtime SSE + Tìm kiếm & Biểu đồ tâm lý 7 ngày → (6) Kiểm chứng ngoài mẫu `SYNTHETIC` vs `LIVE_SSI` → (7) Cross-Source Reconciliation + Dual Probe + Chaos Lab + tải `neoscope_audit_evidence.json`.
 
 ---
 

@@ -101,9 +101,9 @@ export const OrderBookImbalance: React.FC<OrderBookImbalanceProps> = ({
           showlegend: segIdx === 0,
           type: 'scatter',
           mode: 'lines',
-          line: { color: 'rgba(41, 98, 255, 0.52)', width: 1.3 },
+          line: { color: 'rgba(56, 189, 248, 0.55)', width: 1.4 },
           fill: 'tozeroy',
-          fillcolor: 'rgba(41, 98, 255, 0.12)',
+          fillcolor: 'rgba(56, 189, 248, 0.14)',
           hovertemplate: 'OBI 3 mức: %{y:+.3f}<br>%{x}<extra></extra>',
         },
         {
@@ -114,7 +114,7 @@ export const OrderBookImbalance: React.FC<OrderBookImbalanceProps> = ({
           showlegend: segIdx === 0,
           type: 'scatter',
           mode: 'lines',
-          line: { color: C_LARGE, width: 1.6 },
+          line: { color: C_LARGE, width: 1.8 },
           hovertemplate: 'OBI trọng số: %{y:+.3f}<br>%{x}<extra></extra>',
         },
       );
@@ -167,18 +167,17 @@ export const OrderBookImbalance: React.FC<OrderBookImbalanceProps> = ({
     return (
       <section
         id="order-book-imbalance-card"
-        className="card-panel obi-card"
+        className="card-panel neon-dual-glow obi-card"
         aria-label={`Đang nạp OrderBookImbalance cho ${symbol}`}
-        style={{ marginTop: 14 }}
       >
         <div className="obi-header-row">
           <div>
             <h3 className="sec-title" style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-              <Scale size={15} color="#26a69a" />
-              OrderBookImbalance · Áp lực sổ lệnh 3 mức ({symbol})
+              <Scale size={15} color="#34d399" />
+              Áp lực sổ lệnh 3 bước giá ({symbol})
             </h3>
             <div className="sec-note" style={{ margin: '2px 0 0 0' }}>
-              Đang tải dữ liệu 3 bước giá Bid/Ask từ NEO API snapshots…
+              Đang tải dữ liệu 3 bước giá Mua/Bán từ sổ lệnh…
             </div>
           </div>
         </div>
@@ -196,18 +195,17 @@ export const OrderBookImbalance: React.FC<OrderBookImbalanceProps> = ({
   return (
     <section
       id="order-book-imbalance-card"
-      className="card-panel obi-card"
+      className="card-panel neon-dual-glow obi-card"
       aria-label={`Phân tích mất cân bằng sổ lệnh 3 mức cho ${symbol}`}
-      style={{ marginTop: 14 }}
     >
       <div className="obi-header-row">
         <div>
           <h3 className="sec-title" style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-            <Scale size={15} color="#26a69a" />
-            OrderBookImbalance · Mất cân bằng sổ lệnh 3 mức ({symbol})
+            <Scale size={15} color="#34d399" />
+            Mất cân bằng sổ lệnh 3 bước giá ({symbol})
           </h3>
           <div className="sec-note" style={{ margin: '2px 0 0 0' }}>
-            Tính từ 3 mức giá chờ mua/bán (<code>bid1..3</code>, <code>ask1..3</code>) và độ lệch microprice để cảnh báo sớm áp lực mua/bán ngắn hạn
+            Tính từ 3 bước giá chờ mua/bán gần nhất và độ lệch giá cân bằng để nhận diện sớm áp lực mua/bán ngắn hạn
             {windowLabel ? ` · Khung: ${windowLabel}` : ''}.
           </div>
         </div>
@@ -215,7 +213,7 @@ export const OrderBookImbalance: React.FC<OrderBookImbalanceProps> = ({
         <div className="obi-status-badges">
           {latest && (
             <span className="obi-time-pill mono">
-              Tick {fmtVnHms(latest.ts)} UTC+7
+              Cập nhật {fmtVnHms(latest.ts)} (UTC+7)
             </span>
           )}
           <span className={`obi-regime-pill ${badge.cls}`}>
@@ -238,13 +236,13 @@ export const OrderBookImbalance: React.FC<OrderBookImbalanceProps> = ({
         </div>
         <div className="obi-alert-counts mono">
           <span>
-            Nhịp mua ≥ +0.42: <strong style={{ color: '#4dd0c1' }}>{analysis.buySpikeCount}</strong>
+            Nhịp mua ≥ +0.42: <strong style={{ color: '#34d399' }}>{analysis.buySpikeCount}</strong>
           </span>
           <span>
-            Nhịp bán ≤ -0.42: <strong style={{ color: '#ff8a80' }}>{analysis.sellSpikeCount}</strong>
+            Nhịp bán ≤ -0.42: <strong style={{ color: '#f87171' }}>{analysis.sellSpikeCount}</strong>
           </span>
           <span>
-            TB 10 tick gần nhất:{' '}
+            TB 10 nhịp gần nhất:{' '}
             <strong>
               {analysis.recentMeanWeightedObi !== null
                 ? `${analysis.recentMeanWeightedObi >= 0 ? '+' : ''}${analysis.recentMeanWeightedObi.toFixed(3)}`
@@ -277,7 +275,7 @@ export const OrderBookImbalance: React.FC<OrderBookImbalanceProps> = ({
                     x1: 1,
                     y0: 0.42,
                     y1: 0.42,
-                    line: { color: 'rgba(38, 166, 154, 0.65)', width: 1.2, dash: 'dash' },
+                    line: { color: 'rgba(52, 211, 153, 0.65)', width: 1.2, dash: 'dash' },
                   },
                   {
                     type: 'line',
@@ -286,7 +284,7 @@ export const OrderBookImbalance: React.FC<OrderBookImbalanceProps> = ({
                     x1: 1,
                     y0: -0.42,
                     y1: -0.42,
-                    line: { color: 'rgba(239, 83, 80, 0.65)', width: 1.2, dash: 'dash' },
+                    line: { color: 'rgba(248, 113, 113, 0.65)', width: 1.2, dash: 'dash' },
                   },
                   {
                     type: 'line',
@@ -300,7 +298,7 @@ export const OrderBookImbalance: React.FC<OrderBookImbalanceProps> = ({
                 ],
                 margin: { l: 54, r: 14, t: 18, b: 84 },
               }}
-              alt={`Biểu đồ OrderBookImbalance 3 mức giá nội phiên của ${symbol} với ngưỡng cảnh báo ±0.42.`}
+              alt={`Biểu đồ áp lực sổ lệnh 3 bước giá nội phiên của ${symbol} với ngưỡng cảnh báo ±0.42.`}
             />
           </div>
 
@@ -314,10 +312,10 @@ export const OrderBookImbalance: React.FC<OrderBookImbalanceProps> = ({
                   style={{
                     color:
                       latest && latest.obi3L >= 0.18
-                        ? '#4dd0c1'
+                        ? '#34d399'
                         : latest && latest.obi3L <= -0.18
-                          ? '#ff8a80'
-                          : '#f0f3fa',
+                          ? '#f87171'
+                          : '#f8fafc',
                   }}
                 >
                   {latest ? `${latest.obi3L >= 0 ? '+' : ''}${latest.obi3L.toFixed(3)}` : '—'}
@@ -330,10 +328,10 @@ export const OrderBookImbalance: React.FC<OrderBookImbalanceProps> = ({
                   style={{
                     color:
                       latest && latest.obiWeighted >= 0.18
-                        ? '#4dd0c1'
+                        ? '#34d399'
                         : latest && latest.obiWeighted <= -0.18
-                          ? '#ff8a80'
-                          : '#f0f3fa',
+                          ? '#f87171'
+                          : '#f8fafc',
                   }}
                 >
                   {latest
@@ -342,22 +340,22 @@ export const OrderBookImbalance: React.FC<OrderBookImbalanceProps> = ({
                 </strong>
               </div>
               <div className="obi-kpi-tile">
-                <span className="obi-kpi-label">Bid / Ask 3 mức</span>
+                <span className="obi-kpi-label">Mua / Bán 3 mức</span>
                 <strong className="obi-kpi-val mono">
                   {analysis.bidSharePct.toFixed(0)}% / {analysis.askSharePct.toFixed(0)}%
                 </strong>
               </div>
               <div className="obi-kpi-tile">
-                <span className="obi-kpi-label">Microprice skew</span>
+                <span className="obi-kpi-label">Độ lệch giá cân bằng</span>
                 <strong
                   className="obi-kpi-val mono"
                   style={{
                     color:
                       latest?.microSkewBps != null && latest.microSkewBps > 0.5
-                        ? '#4dd0c1'
+                        ? '#34d399'
                         : latest?.microSkewBps != null && latest.microSkewBps < -0.5
-                          ? '#ff8a80'
-                          : '#f0f3fa',
+                          ? '#f87171'
+                          : '#f8fafc',
                   }}
                 >
                   {latest?.microSkewBps != null
@@ -369,11 +367,11 @@ export const OrderBookImbalance: React.FC<OrderBookImbalanceProps> = ({
 
             <div className="obi-split-meter" aria-label="Tỷ trọng giá trị chờ mua và chờ bán 3 mức">
               <div className="obi-split-labels mono">
-                <span style={{ color: '#4dd0c1' }}>
-                  Bid 3 mức: {latest ? fmtVnd(latest.bidValB * 1e9) : '—'} ({analysis.bidSharePct.toFixed(0)}%)
+                <span style={{ color: '#34d399' }}>
+                  Chờ mua 3 mức: {latest ? fmtVnd(latest.bidValB * 1e9) : '—'} ({analysis.bidSharePct.toFixed(0)}%)
                 </span>
-                <span style={{ color: '#ff8a80' }}>
-                  Ask 3 mức: {latest ? fmtVnd(latest.askValB * 1e9) : '—'} ({analysis.askSharePct.toFixed(0)}%)
+                <span style={{ color: '#f87171' }}>
+                  Chờ bán 3 mức: {latest ? fmtVnd(latest.askValB * 1e9) : '—'} ({analysis.askSharePct.toFixed(0)}%)
                 </span>
               </div>
               <div className="obi-split-track">
@@ -397,14 +395,14 @@ export const OrderBookImbalance: React.FC<OrderBookImbalanceProps> = ({
                   const askPct = 100 - bidPct;
                   return (
                     <div key={lvl.level} className="obi-ladder-row">
-                      <span className="obi-lvl-badge mono">L{lvl.level}</span>
+                      <span className="obi-lvl-badge mono">B{lvl.level}</span>
 
                       <div className="obi-side-cell bid">
                         <strong className="mono">{fmtBookPrice(lvl.bidPrice)}</strong>
                         <span className="mono">{fmtBookVol(lvl.bidVol)} cp</span>
                       </div>
 
-                      <div className="obi-lvl-bar-wrap" title={`OBI L${lvl.level}: ${lvl.levelObi >= 0 ? '+' : ''}${lvl.levelObi.toFixed(2)}`}>
+                      <div className="obi-lvl-bar-wrap" title={`OBI mức ${lvl.level}: ${lvl.levelObi >= 0 ? '+' : ''}${lvl.levelObi.toFixed(2)}`}>
                         <div className="obi-lvl-bar">
                           <div className="obi-lvl-fill-bid" style={{ width: `${bidPct.toFixed(1)}%` }} />
                           <div className="obi-lvl-fill-ask" style={{ width: `${askPct.toFixed(1)}%` }} />
@@ -414,9 +412,9 @@ export const OrderBookImbalance: React.FC<OrderBookImbalanceProps> = ({
                           style={{
                             color:
                               lvl.levelObi > 0.15
-                                ? '#4dd0c1'
+                                ? '#34d399'
                                 : lvl.levelObi < -0.15
-                                  ? '#ff8a80'
+                                  ? '#f87171'
                                   : '#94a3b8',
                           }}
                         >
@@ -434,7 +432,7 @@ export const OrderBookImbalance: React.FC<OrderBookImbalanceProps> = ({
                 })
               ) : (
                 <div className="small-caption" style={{ padding: '10px 4px', margin: 0 }}>
-                  Phiên/mã này chỉ có tổng hợp <code>obi</code> — chưa có chi tiết 3 bước giá <code>bid1..3 / ask1..3</code>.
+                  Phiên/mã này chỉ có chỉ số OBI tổng hợp — chưa có chi tiết từng bước giá chờ mua/bán.
                 </div>
               )}
             </div>
@@ -442,7 +440,7 @@ export const OrderBookImbalance: React.FC<OrderBookImbalanceProps> = ({
         </div>
       ) : (
         <div className="callout info">
-          Không có dữ liệu snapshot OBI cho {symbol} trong khung thời gian đang chọn.
+          Không có dữ liệu áp lực sổ lệnh cho {symbol} trong khung thời gian đang chọn.
         </div>
       )}
     </section>

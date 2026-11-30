@@ -34,6 +34,13 @@ export interface HeatmapWatchlistInput {
   rareAlertCount?: number;
 }
 
+export type LiquidityTierKey =
+  | 'emerald-surge'
+  | 'emerald-steady'
+  | 'cyan-balanced'
+  | 'amber-tight'
+  | 'red-outflow';
+
 export interface WatchlistHeatmapCell {
   symbol: string;
   group: 'large' | 'thin';
@@ -44,6 +51,7 @@ export interface WatchlistHeatmapCell {
   flowRatioPct: number;
   foreignNetB: number;
   intensityRatio: number;
+  intensityDeltaPct: number;
   latestIntensityRatio: number;
   peakSlot: string | null;
   spreadBps: number | null;
@@ -54,6 +62,9 @@ export interface WatchlistHeatmapCell {
   depthBidB: number | null;
   obi: number | null;
   cumVolM: number | null;
+  estimatedImpactBps: number | null;
+  liquidityTier: LiquidityTierKey;
+  liquidityImpactLabel: string;
   alertCount: number;
   rareAlertCount: number;
   anomalyScore: number;
@@ -248,6 +259,42 @@ export function buildWatchlistHeatmapCells(params: {
     const grp: 'large' | 'thin' =
       w?.group === 'thin' || symBars[0]?.group === 'thin' ? 'thin' : 'large';
 
+    const flowRatioPct = totalTurnoverVnd > 0 ? (signedFlowVnd / totalTurnoverVnd) * 100 : 0;
+    const intensityDeltaPct = intensityRatio > 0 ? (intensityRatio - 1) * 100 : 0;
+
+    // Estimated execution slippage / liquidity impact (bps) for a standard 500M VND order slice
+    const depthBidB = w?.depthBidB ?? null;
+    let estimatedImpactBps: number | null = null;
+    if (latestSpread !== null && Number.isFinite(latestSpread)) {
+      const halfSpread = latestSpread / 2;
+      const depthPenalty =
+        depthBidB !== null && Number.isFinite(depthBidB) && depthBidB > 0
+          ? Math.min(55, (0.5 / Math.max(depthBidB, 0.05)) * 16)
+          : Math.max(2, (100 - (lhsLatest ?? 55)) * 0.25);
+      const volPenalty =
+        volBps !== null && Number.isFinite(volBps) ? Math.min(25, Math.max(0, volBps - 10) * 0.3) : 0;
+      estimatedImpactBps = Math.round((halfSpread + depthPenalty + volPenalty) * 10) / 10;
+    }
+
+    let liquidityImpactLabel = 'Chưa đủ dữ liệu sổ';
+    if (estimatedImpactBps !== null) {
+      if (estimatedImpactBps <= 12) liquidityImpactLabel = 'Rất thấp · Khớp mượt';
+      else if (estimatedImpactBps <= 25) liquidityImpactLabel = 'Trung bình · Ổn định';
+      else if (estimatedImpactBps <= 45) liquidityImpactLabel = 'Cao · Mỏng sổ';
+      else liquidityImpactLabel = 'Cảnh báo trượt giá lớn';
+    }
+
+    let liquidityTier: LiquidityTierKey = 'cyan-balanced';
+    if (flowRatioPct >= 28 || (flowRatioPct >= 10 && intensityRatio >= 1.6)) {
+      liquidityTier = 'emerald-surge';
+    } else if (flowRatioPct >= 6) {
+      liquidityTier = 'emerald-steady';
+    } else if (flowRatioPct <= -22 || anomalyScore >= 65) {
+      liquidityTier = 'red-outflow';
+    } else if (flowRatioPct <= -6 || isAnomalous) {
+      liquidityTier = 'amber-tight';
+    }
+
     return {
       symbol: sym,
       group: grp,
@@ -255,9 +302,10 @@ export function buildWatchlistHeatmapCells(params: {
       turnoverB: totalTurnoverVnd / 1e9,
       turnoverSharePct: 0,
       signedFlowB: signedFlowVnd / 1e9,
-      flowRatioPct: totalTurnoverVnd > 0 ? (signedFlowVnd / totalTurnoverVnd) * 100 : 0,
+      flowRatioPct,
       foreignNetB: foreignNetVnd / 1e9,
       intensityRatio,
+      intensityDeltaPct,
       latestIntensityRatio,
       peakSlot,
       spreadBps: latestSpread,
@@ -265,9 +313,12 @@ export function buildWatchlistHeatmapCells(params: {
       volatilityBps: volBps,
       lhsLatest,
       lhsSwing,
-      depthBidB: w?.depthBidB ?? null,
+      depthBidB,
       obi: lastObi,
       cumVolM: w?.cumVolM ?? null,
+      estimatedImpactBps,
+      liquidityTier,
+      liquidityImpactLabel,
       alertCount,
       rareAlertCount,
       anomalyScore,
@@ -414,23 +465,27 @@ export function buildOverviewHeatmapMatrix(params: {
       const avgSpread = e.spreadCount > 0 ? e.spreadSum / e.spreadCount : null;
       const spreadRatio = medS && medS > 0 && avgSpread !== null ? avgSpread / medS : null;
 
+      const flowPct = e.valVnd > 0 ? (e.signedFlowVnd / e.valVnd) * 100 : 0;
+      const intensityDelta = intensity !== null ? (intensity - 1) * 100 : null;
+      const spreadStr = avgSpread !== null ? `${avgSpread.toFixed(1)} bps` : '—';
+
       if (metric === 'flow') {
         const rounded = Math.round(valB * 100) / 100;
         zRow.push(rounded);
         tRow.push(
-          `${sym} · ${slot}<br>GTGD: ${valB.toFixed(2)} tỷ đ<br>Dòng tiền ròng: ${netB >= 0 ? '+' : ''}${netB.toFixed(2)} tỷ đ`,
+          `<b>${sym} · ${slot} UTC+7</b><br>Giá trị GTGD: ${valB.toFixed(2)} tỷ đ<br>Biến động dòng tiền: ${flowPct >= 0 ? '+' : ''}${flowPct.toFixed(1)}% (${netB >= 0 ? '+' : ''}${netB.toFixed(2)} tỷ)<br>Tác động thanh khoản: Spread TB ${spreadStr}`,
         );
       } else if (metric === 'intensity') {
         const rounded = intensity !== null ? Math.round(intensity * 100) / 100 : null;
         zRow.push(rounded);
         tRow.push(
-          `${sym} · ${slot}<br>Cường độ: ${intensity !== null ? `${intensity.toFixed(2)}× trung vị` : '—'}<br>GTGD: ${valB.toFixed(2)} tỷ đ`,
+          `<b>${sym} · ${slot} UTC+7</b><br>Giá trị GTGD: ${valB.toFixed(2)} tỷ đ<br>Đột biến vs trung vị: ${intensityDelta !== null ? `${intensityDelta >= 0 ? '+' : ''}${intensityDelta.toFixed(0)}%` : '—'} (${intensity !== null ? `${intensity.toFixed(2)}×` : '—'})<br>Tác động thanh khoản: Spread TB ${spreadStr}`,
         );
       } else {
         const rounded = spreadRatio !== null ? Math.round(spreadRatio * 100) / 100 : null;
         zRow.push(rounded);
         tRow.push(
-          `${sym} · ${slot}<br>Giãn spread: ${spreadRatio !== null ? `${spreadRatio.toFixed(2)}×` : '—'} (TB ${avgSpread !== null ? `${avgSpread.toFixed(1)} bps` : '—'})<br>Cường độ KL: ${intensity !== null ? `${intensity.toFixed(2)}×` : '—'}`,
+          `<b>${sym} · ${slot} UTC+7</b><br>Giá trị GTGD: ${valB.toFixed(2)} tỷ đ<br>Giãn spread vs TB: ${spreadRatio !== null ? `${((spreadRatio - 1) * 100) >= 0 ? '+' : ''}${((spreadRatio - 1) * 100).toFixed(0)}%` : '—'} (${spreadRatio !== null ? `${spreadRatio.toFixed(2)}×` : '—'})<br>Tác động thanh khoản: Spread TB ${spreadStr}`,
         );
       }
     }

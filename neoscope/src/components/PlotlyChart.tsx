@@ -47,7 +47,7 @@ export const PlotlyChart: React.FC<PlotlyChartProps> = ({
           showspikes: true,
           spikemode: 'across' as const,
           spikesnap: 'cursor' as const,
-          spikecolor: '#787b86',
+          spikecolor: 'rgba(56, 189, 248, 0.55)',
           spikethickness: 1,
           spikedash: 'dot' as const,
         }
@@ -60,7 +60,7 @@ export const PlotlyChart: React.FC<PlotlyChartProps> = ({
       height,
       margin: { l: 56, r: 28, t: hasTitle ? 76 : 34, b: 44 },
       paper_bgcolor: 'rgba(0,0,0,0)',
-      plot_bgcolor: 'rgba(0,0,0,0)',
+      plot_bgcolor: 'rgba(7, 11, 20, 0.35)',
       font: {
         family: "'Plus Jakarta Sans', 'Segoe UI', sans-serif",
         size: 12,
@@ -69,7 +69,7 @@ export const PlotlyChart: React.FC<PlotlyChartProps> = ({
       title: hasTitle
         ? {
             text: title,
-            font: { size: 13.5, color: '#f0f3fa', family: "'Plus Jakarta Sans', sans-serif" },
+            font: { size: 13.5, color: '#f8fafc', family: "'Plus Jakarta Sans', sans-serif" },
             x: 0.01,
             y: 0.97,
             yanchor: 'top',
@@ -81,15 +81,15 @@ export const PlotlyChart: React.FC<PlotlyChartProps> = ({
         yanchor: 'bottom',
         y: hasTitle ? 1.02 : 1.01,
         x: 0,
-        font: { size: 11, color: '#b8beca' },
-        bgcolor: 'rgba(19,23,34,0.72)',
-        bordercolor: 'rgba(42,46,57,0.45)',
-        borderwidth: 0,
+        font: { size: 11, color: '#cbd5e1' },
+        bgcolor: 'rgba(11, 17, 32, 0.78)',
+        bordercolor: 'rgba(56, 189, 248, 0.18)',
+        borderwidth: 1,
       },
       hoverlabel: {
-        font: { size: 11.5, color: '#f0f3fa', family: "'JetBrains Mono', monospace" },
-        bgcolor: '#181c27',
-        bordercolor: '#3b4254',
+        font: { size: 11.5, color: '#f8fafc', family: "'JetBrains Mono', monospace" },
+        bgcolor: '#0b1120',
+        bordercolor: 'rgba(56, 189, 248, 0.42)',
       },
       ...(crosshair ? { hovermode: 'x' as const } : {}),
       ...layout,
@@ -97,23 +97,23 @@ export const PlotlyChart: React.FC<PlotlyChartProps> = ({
         ? { margin: { l: 56, r: 28, t: 84, b: 44 } }
         : {}),
       xaxis: {
-        gridcolor: 'rgba(42, 46, 57, 0.72)',
+        gridcolor: 'rgba(148, 163, 184, 0.10)',
         zerolinecolor: C_GRID,
-        linecolor: '#2a2e39',
+        linecolor: 'rgba(148, 163, 184, 0.18)',
         automargin: true,
-        tickfont: { family: "'JetBrains Mono', monospace", size: 10.5, color: '#8a8f9e' },
+        tickfont: { family: "'JetBrains Mono', monospace", size: 10.5, color: '#8b99b0' },
         title: layout.xaxis?.title
-          ? { text: layout.xaxis.title, font: { size: 11.5, color: '#9aa0ae' }, standoff: 8 }
+          ? { text: layout.xaxis.title, font: { size: 11.5, color: '#94a3b8' }, standoff: 8 }
           : undefined,
         ...spikeOpts,
         ...(layout.xaxis || {}),
       },
       yaxis: {
-        gridcolor: 'rgba(42, 46, 57, 0.72)',
+        gridcolor: 'rgba(148, 163, 184, 0.10)',
         zerolinecolor: C_GRID,
-        linecolor: '#2a2e39',
+        linecolor: 'rgba(148, 163, 184, 0.18)',
         automargin: true,
-        tickfont: { family: "'JetBrains Mono', monospace", size: 10.5, color: '#8a8f9e' },
+        tickfont: { family: "'JetBrains Mono', monospace", size: 10.5, color: '#8b99b0' },
         ...spikeOpts,
         ...(layout.yaxis || {}),
       },
@@ -123,9 +123,9 @@ export const PlotlyChart: React.FC<PlotlyChartProps> = ({
       mergedLayout.yaxis2 = {
         gridcolor: C_GRID,
         zerolinecolor: C_GRID,
-        linecolor: '#2a2e39',
+        linecolor: 'rgba(148, 163, 184, 0.18)',
         automargin: true,
-        tickfont: { family: "'JetBrains Mono', monospace", size: 10.5, color: '#8a8f9e' },
+        tickfont: { family: "'JetBrains Mono', monospace", size: 10.5, color: '#8b99b0' },
         ...spikeOpts,
         ...layout.yaxis2,
       };
@@ -135,9 +135,9 @@ export const PlotlyChart: React.FC<PlotlyChartProps> = ({
       mergedLayout.yaxis3 = {
         gridcolor: C_GRID,
         zerolinecolor: C_GRID,
-        linecolor: '#2a2e39',
+        linecolor: 'rgba(148, 163, 184, 0.18)',
         automargin: true,
-        tickfont: { family: "'JetBrains Mono', monospace", size: 10.5, color: '#8a8f9e' },
+        tickfont: { family: "'JetBrains Mono', monospace", size: 10.5, color: '#8b99b0' },
         ...layout.yaxis3,
       };
     }

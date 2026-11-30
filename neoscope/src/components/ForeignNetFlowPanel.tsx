@@ -33,13 +33,13 @@ interface ForeignNetFlowPanelProps {
 }
 
 const CHART_TOOLTIP_STYLE: React.CSSProperties = {
-  background: '#131722',
-  border: '1px solid #363a45',
-  borderRadius: 6,
+  background: '#0b1120',
+  border: '1px solid rgba(56, 189, 248, 0.35)',
+  borderRadius: 7,
   padding: '8px 11px',
   fontSize: 12,
-  color: '#f0f3fa',
-  boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+  color: '#f8fafc',
+  boxShadow: '0 10px 28px rgba(2, 6, 23, 0.72)',
 };
 
 export const ForeignNetFlowPanel: React.FC<ForeignNetFlowPanelProps> = ({
@@ -148,15 +148,13 @@ export const ForeignNetFlowPanel: React.FC<ForeignNetFlowPanelProps> = ({
           : 'stable';
 
   return (
-    <div className="card-panel" id="foreign-net-flow-recharts-card" style={{ marginTop: 18 }}>
+    <div className="card-panel neon-dual-glow" id="foreign-net-flow-recharts-card">
       <div className="fnf-header-row">
         <div>
           <div className="fnf-kicker-row">
-            <span>Dòng tiền Ngoại &amp; Cảnh báo Cạn Room</span>
+            <span>Dòng tiền Khối ngoại &amp; Room ngoại</span>
             <span aria-hidden="true">·</span>
-            <span>Recharts Dual-Axis</span>
-            <span aria-hidden="true">·</span>
-            <span>{provider}</span>
+            <span>Nguồn {provider}</span>
             <span aria-hidden="true">·</span>
             <span
               style={{
@@ -164,26 +162,26 @@ export const ForeignNetFlowPanel: React.FC<ForeignNetFlowPanelProps> = ({
                   provider === 'SSI' && flowSummary.contractAudit.flowState !== 'MISSING'
                     ? '#fbbf24'
                     : flowSummary.contractAudit.flowState === 'CONFIRMED'
-                      ? '#4dd0c1'
+                      ? '#34d399'
                       : flowSummary.contractAudit.flowState === 'DERIVED_ROOM'
                         ? '#fbbf24'
                         : '#94a3b8',
               }}
             >
               {flowSummary.contractAudit.flowState === 'MISSING'
-                ? 'Chưa có Flow'
+                ? 'Chưa có dữ liệu dòng tiền'
                 : provider === 'SSI'
-                  ? 'Dữ liệu thô · chưa suy diễn semantics'
+                  ? 'Dữ liệu trực tiếp SSI'
                   : flowSummary.contractAudit.flowState === 'CONFIRMED'
-                    ? 'Buy−Sell xác nhận'
-                    : 'Nội suy ΔRoom×Mid'}
+                    ? 'Đối khớp Mua − Bán'
+                    : 'Ước tính từ biến động Room'}
             </span>
           </div>
           <h3 className="sec-title" style={{ margin: '2px 0 0 0' }}>
-            Foreign Net Flow vs. Trung bình 10 phiên (MA10) &amp; Vận tốc Cạn Room ({symbol})
+            Dòng tiền ngoại ròng so với Trung bình 10 phiên &amp; Tốc độ cạn Room ({symbol})
           </h3>
           <p className="sec-note" style={{ margin: '3px 0 0 0' }}>
-            Đối chiếu dòng tiền ngoại ròng theo thời gian thực với đường MA10 lịch sử và phát hiện sớm khi tốc độ rút room vượt ngưỡng bình quân 10 phiên.
+            Theo dõi mua/bán ròng khối ngoại trong phiên, đối chiếu mức trung bình 10 phiên và cảnh báo sớm khi tốc độ hút room tăng nhanh bất thường.
           </p>
         </div>
 
@@ -234,13 +232,13 @@ export const ForeignNetFlowPanel: React.FC<ForeignNetFlowPanelProps> = ({
         <div className="room-exhaust-top">
           <span className="room-exhaust-title">
             {exhaustionCmp.severity === 'CRITICAL' || exhaustionCmp.exceedsHistoricalSpeed ? (
-              <AlertTriangle size={15} color={alertCls === 'critical' ? '#ff8a80' : '#fbbf24'} />
+              <AlertTriangle size={15} color={alertCls === 'critical' ? '#f87171' : '#fbbf24'} />
             ) : exhaustionCmp.severity === 'WATCH' ? (
               <Gauge size={15} color="#38bdf8" />
             ) : (
-              <CheckCircle2 size={15} color="#4dd0c1" />
+              <CheckCircle2 size={15} color="#34d399" />
             )}
-            <span>Room Exhaustion Indicator · {exhaustionCmp.alertTitle}</span>
+            <span>Cảnh báo tốc độ cạn Room ngoại · {exhaustionCmp.alertTitle}</span>
           </span>
           <span
             className={`room-risk-pill ${
@@ -345,7 +343,7 @@ export const ForeignNetFlowPanel: React.FC<ForeignNetFlowPanelProps> = ({
         <div className="callout info" style={{ marginBottom: 12 }}>
           <ShieldAlert size={16} style={{ flexShrink: 0 }} />
           <span>
-            <strong>Nguồn {provider} (Room-Delta Fallback):</strong> Bản ghi hiện tại chỉ mang <code>currentRoom/totalRoom</code> nên dòng tiền ngoại được suy diễn trực tiếp theo biến động room (<code>−Δf_remain × Mid</code>) và đối chiếu đường MA10.
+            <strong>Nguồn {provider}:</strong> Dữ liệu đang ghi nhận số lượng room ngoại còn lại theo từng nhịp, nên giá trị mua/bán ròng được quy đổi trực tiếp từ mức thay đổi room nhân với giá thị trường và đối chiếu trung bình 10 phiên.
           </span>
         </div>
       )}
@@ -362,16 +360,16 @@ export const ForeignNetFlowPanel: React.FC<ForeignNetFlowPanelProps> = ({
               data={chartPoints.intradayPoints}
               margin={{ top: 18, right: 24, left: 16, bottom: 8 }}
             >
-              <CartesianGrid stroke="#2a2e39" strokeDasharray="3 3" vertical={false} />
+              <CartesianGrid stroke="rgba(148, 163, 184, 0.10)" strokeDasharray="3 3" vertical={false} />
               <XAxis
                 dataKey="label"
-                stroke="#787b86"
+                stroke="#8b99b0"
                 tick={{ fill: '#94a3b8', fontSize: 11 }}
                 minTickGap={28}
               />
               <YAxis
                 yAxisId="left"
-                stroke="#787b86"
+                stroke="#8b99b0"
                 tick={{ fill: '#94a3b8', fontSize: 11 }}
                 width={66}
                 tickFormatter={(v: number) =>
@@ -388,7 +386,7 @@ export const ForeignNetFlowPanel: React.FC<ForeignNetFlowPanelProps> = ({
               <YAxis
                 yAxisId="right"
                 orientation="right"
-                stroke="#787b86"
+                stroke="#8b99b0"
                 tick={{ fill: '#94a3b8', fontSize: 11 }}
                 width={72}
                 domain={roomAxisMeta.domain}
@@ -411,7 +409,7 @@ export const ForeignNetFlowPanel: React.FC<ForeignNetFlowPanelProps> = ({
                   if (label.includes('triệu')) return [`${n >= 0 ? '+' : ''}${n.toFixed(1)} triệu đ`, label];
                   return [`${n >= 0 ? '+' : ''}${n.toFixed(2)} tỷ đ`, label];
                 }}
-                labelFormatter={(lbl) => `Giờ phiên: ${lbl} UTC+7`}
+                labelFormatter={(lbl) => `Giờ phiên: ${lbl} (UTC+7)`}
               />
               <Legend wrapperStyle={{ fontSize: 11.5, paddingTop: 8 }} />
               {hasIntradayFlow && (
@@ -421,11 +419,11 @@ export const ForeignNetFlowPanel: React.FC<ForeignNetFlowPanelProps> = ({
                     <ReferenceLine
                       yAxisId="left"
                       y={ma10DailyB}
-                      stroke="#f59e0b"
+                      stroke="#fbbf24"
                       strokeDasharray="5 4"
                       strokeWidth={1.8}
                       label={{
-                        value: `MA10 phiên (${ma10DailyB >= 0 ? '+' : ''}${ma10DailyB.toFixed(2)} tỷ)`,
+                        value: `TB 10 phiên (${ma10DailyB >= 0 ? '+' : ''}${ma10DailyB.toFixed(2)} tỷ)`,
                         fill: '#fbbf24',
                         fontSize: 11,
                         position: 'insideTopLeft',
@@ -436,7 +434,7 @@ export const ForeignNetFlowPanel: React.FC<ForeignNetFlowPanelProps> = ({
                     yAxisId="left"
                     dataKey="cumNetBillions"
                     name="Lũy kế ròng phiên (tỷ đ)"
-                    fill="#26a69a"
+                    fill="#34d399"
                     barSize={8}
                     radius={[2, 2, 0, 0]}
                     isAnimationActive={false}
@@ -444,7 +442,7 @@ export const ForeignNetFlowPanel: React.FC<ForeignNetFlowPanelProps> = ({
                     {chartPoints.intradayPoints.map((pt, idx) => (
                       <Cell
                         key={`fnf-bar-${idx}`}
-                        fill={(pt.cumNetBillions ?? 0) >= 0 ? 'rgba(38, 166, 154, 0.78)' : 'rgba(239, 83, 80, 0.78)'}
+                        fill={(pt.cumNetBillions ?? 0) >= 0 ? 'rgba(52, 211, 153, 0.80)' : 'rgba(248, 113, 113, 0.80)'}
                       />
                     ))}
                   </Bar>
@@ -452,8 +450,8 @@ export const ForeignNetFlowPanel: React.FC<ForeignNetFlowPanelProps> = ({
                     yAxisId="left"
                     type="monotone"
                     dataKey="ma10Billions"
-                    name="Mốc MA10 10 phiên (tỷ đ)"
-                    stroke="#f59e0b"
+                    name="Mốc TB 10 phiên (tỷ đ)"
+                    stroke="#fbbf24"
                     strokeDasharray="5 4"
                     strokeWidth={2}
                     dot={false}
@@ -493,15 +491,15 @@ export const ForeignNetFlowPanel: React.FC<ForeignNetFlowPanelProps> = ({
               data={chartPoints.historyPoints}
               margin={{ top: 18, right: 24, left: 16, bottom: 8 }}
             >
-              <CartesianGrid stroke="#2a2e39" strokeDasharray="3 3" vertical={false} />
+              <CartesianGrid stroke="rgba(148, 163, 184, 0.10)" strokeDasharray="3 3" vertical={false} />
               <XAxis
                 dataKey="label"
-                stroke="#787b86"
+                stroke="#8b99b0"
                 tick={{ fill: '#94a3b8', fontSize: 11 }}
               />
               <YAxis
                 yAxisId="left"
-                stroke="#787b86"
+                stroke="#8b99b0"
                 tick={{ fill: '#94a3b8', fontSize: 11 }}
                 width={66}
                 tickFormatter={(v: number) =>
@@ -518,7 +516,7 @@ export const ForeignNetFlowPanel: React.FC<ForeignNetFlowPanelProps> = ({
               <YAxis
                 yAxisId="right"
                 orientation="right"
-                stroke="#787b86"
+                stroke="#8b99b0"
                 tick={{ fill: '#94a3b8', fontSize: 11 }}
                 width={72}
                 domain={roomAxisMeta.domain}
@@ -551,7 +549,7 @@ export const ForeignNetFlowPanel: React.FC<ForeignNetFlowPanelProps> = ({
                     yAxisId="left"
                     dataKey="sessionNetBillions"
                     name="Mua/bán ròng phiên (tỷ đ)"
-                    fill="#26a69a"
+                    fill="#34d399"
                     barSize={22}
                     radius={[3, 3, 0, 0]}
                     isAnimationActive={false}
@@ -559,7 +557,7 @@ export const ForeignNetFlowPanel: React.FC<ForeignNetFlowPanelProps> = ({
                     {chartPoints.historyPoints.map((pt, idx) => (
                       <Cell
                         key={`fnf-h-${idx}`}
-                        fill={(pt.sessionNetBillions ?? 0) >= 0 ? 'rgba(38, 166, 154, 0.8)' : 'rgba(239, 83, 80, 0.8)'}
+                        fill={(pt.sessionNetBillions ?? 0) >= 0 ? 'rgba(52, 211, 153, 0.82)' : 'rgba(248, 113, 113, 0.82)'}
                       />
                     ))}
                   </Bar>
@@ -567,10 +565,10 @@ export const ForeignNetFlowPanel: React.FC<ForeignNetFlowPanelProps> = ({
                     yAxisId="left"
                     type="monotone"
                     dataKey="ma10Billions"
-                    name="MA10 dòng tiền (tỷ đ)"
-                    stroke="#f59e0b"
+                    name="TB 10 phiên (tỷ đ)"
+                    stroke="#fbbf24"
                     strokeWidth={2.4}
-                    dot={{ r: 3, fill: '#f59e0b' }}
+                    dot={{ r: 3, fill: '#fbbf24' }}
                     connectNulls
                     isAnimationActive={false}
                   />
@@ -581,7 +579,7 @@ export const ForeignNetFlowPanel: React.FC<ForeignNetFlowPanelProps> = ({
                     yAxisId="left"
                     dataKey="dailyRoomDeltaPctPts"
                     name="Δ Room phiên (đpt)"
-                    fill="#26a69a"
+                    fill="#34d399"
                     barSize={22}
                     radius={[3, 3, 0, 0]}
                     isAnimationActive={false}
@@ -589,7 +587,7 @@ export const ForeignNetFlowPanel: React.FC<ForeignNetFlowPanelProps> = ({
                     {chartPoints.historyPoints.map((pt, idx) => (
                       <Cell
                         key={`fnf-rd-${idx}`}
-                        fill={(pt.dailyRoomDeltaPctPts ?? 0) >= 0 ? 'rgba(38, 166, 154, 0.78)' : 'rgba(239, 83, 80, 0.78)'}
+                        fill={(pt.dailyRoomDeltaPctPts ?? 0) >= 0 ? 'rgba(52, 211, 153, 0.80)' : 'rgba(248, 113, 113, 0.80)'}
                       />
                     ))}
                   </Bar>
@@ -597,10 +595,10 @@ export const ForeignNetFlowPanel: React.FC<ForeignNetFlowPanelProps> = ({
                     yAxisId="left"
                     type="monotone"
                     dataKey="roomDeltaMa10PctPts"
-                    name="MA10 Δ Room (đpt)"
-                    stroke="#f59e0b"
+                    name="TB 10 phiên Δ Room (đpt)"
+                    stroke="#fbbf24"
                     strokeWidth={2.2}
-                    dot={{ r: 3, fill: '#f59e0b' }}
+                    dot={{ r: 3, fill: '#fbbf24' }}
                     connectNulls
                     isAnimationActive={false}
                   />
@@ -621,7 +619,7 @@ export const ForeignNetFlowPanel: React.FC<ForeignNetFlowPanelProps> = ({
           </ResponsiveContainer>
         ) : (
           <div className="callout info" style={{ margin: 0 }}>
-            Chưa có đủ dữ liệu room ngoại hoặc dòng tiền để dựng biểu đồ dual-axis cho {symbol}.
+            Chưa có đủ dữ liệu room ngoại hoặc dòng tiền để dựng biểu đồ cho {symbol}.
           </div>
         )}
       </div>

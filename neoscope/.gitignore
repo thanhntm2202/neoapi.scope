@@ -29,6 +29,7 @@ data/raw/LIVE_*/
 data/curated/LIVE_*/
 data/results/SSI/
 data/results/NEO/
+data/news/
 
 # Tệp tạm
 *.tmp
