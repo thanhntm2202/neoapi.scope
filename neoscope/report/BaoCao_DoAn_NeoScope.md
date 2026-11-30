@@ -3,7 +3,7 @@
 
 **Tên sản phẩm:** NeoScope — Bàn làm việc phân tích vi cấu trúc thị trường & mô phỏng chi phí thực thi chứng khoán Việt Nam (HOSE)  
 **Chế độ mặc định hiện tại:** `SYNTHETIC` (có sẵn lớp kết nối `LIVE` cho SSI FastConnect API v3 REST + WebSocket và adapter dự phòng VPBankS NEO API)  
-**Cấu hình chuẩn tái lập (`config_hash`):** `04c3812c60446fad` · Múi giờ chuẩn: `Asia/Ho_Chi_Minh` (`UTC+7`)
+**Ngày chốt dữ liệu kiểm chứng:** `2026-11-30` · `config_hash` SYNTHETIC: `04c3812c60446fad` · LIVE_SSI: `fe65029641a10ab1` · Múi giờ: `Asia/Ho_Chi_Minh` (`UTC+7`)
 
 ---
 
@@ -18,11 +18,11 @@ Trên thị trường chứng khoán Việt Nam (đặc biệt là sàn HOSE v�
 **NeoScope** giải quyết trực diện các vấn đề trên bằng một bàn làm việc phân tích **chỉ đọc (read-only)** theo kiến trúc Full-Stack (Express + React/TypeScript/Recharts/Plotly trên `:3000`, song hành cùng Python CLI/Pipeline `src/neoscope/`), tích hợp lớp logic tài chính định lượng gồm:
 - **Chỉ số sức khỏe thanh khoản tổng hợp LHS (0–100)** từ 5 cấu phần vi cấu trúc (`tightness`, `depth`, `immediacy`, `stability`, `balance`), kèm **What-If Sandbox** đo độ ổn định thứ hạng qua Spearman $\rho$, và **Heatmap Thanh khoản & Watchlist mật độ cao** theo giao diện dark neon-tech 3D chuẩn TradingView/FireAnt.
 - **Mô hình Implementation Shortfall (IS), So sánh 2 phiên & Bộ mô phỏng TWAP Replay Tuần tự + Batch Benchmark (`runTwapSequentialReplay`, `POST /api/execution/twap-batch`):** So sánh trực tiếp **Cận dưới lý tưởng (hồi phục 100%)** với **Khớp tuần tự qua các snapshot thật $t_0 + i\cdot\Delta t$ ($\Delta t \in \{15\text{s}, 30\text{s}, 60\text{s}\}$)** tại từng thời điểm đơn lẻ hoặc **Batch Benchmark đa thời điểm (30–50 mẫu đều trong `LO_AM`/`LO_PM` cho cả VN30 và Midcap mỏng)** xuất thống kê phân phối `replenishmentGapBps` (trung vị, `p90`, tỷ lệ chưa khớp hết); kèm **So sánh trực quan 2 phiên giao dịch** và xuất **Execution Playbook (.md/.csv)**.
-- **Hệ thống cảnh báo hai tầng (Adaptive MAD + Custom Alerts):** Kết hợp cảnh báo thống kê bền vững theo khung 15 phút (`Robust MAD Z-score` với `persistence_n = 3`) với mô-đun **Cảnh báo tùy chỉnh (`Cảnh báo tùy chỉnh`)** cho phép tự cấu hình ngưỡng (`LHS`, `σ 1m`, `Spread`, `Depth`, `|OBI|`, `Room %`), lưu `localStorage`, quét tức thời qua `POST /api/alerts/custom-eval`, hiển thị bảng vi phạm tách biệt và gắn cầu nối `Mô phỏng →` sang chính thời điểm vi phạm.
+- **Hệ thống cảnh báo nhiều tầng:** Bộ phát hiện streaming dùng rolling MAD; phân tích lịch sử dùng baseline expanding theo `symbol × bucket 15 phút`, standardized score dựa trên trung bình/độ phân tán hiệu dụng và cổng percentile theo loại chỉ báo. Cả hai được bổ sung bởi **Cảnh báo tùy chỉnh** (LHS, σ, spread, depth, |OBI|, room) và bằng chứng để truy nguyên; nhãn ưu tiên không phải xác suất thua lỗ.
 - **Theo dõi Dòng tiền ngoại & Tốc độ cạn Room (`Foreign Flow & Room Tracker` + `Room Exhaustion Alert`):** Kết hợp chuỗi dòng tiền ròng nội ngày và 10 phiên gần nhất đối chiếu **MA10 (`netFlowMa10Vnd`, `absNetFlowMa10Vnd`)**, tính **tốc độ tiêu thụ room (`đpt/giờ`, `cổ phiếu/giờ`)**, gia tốc cạn room và thời gian dự kiến chạm ngưỡng `10% / 5% / 0%`. Theo chuẩn `README.md`, luồng SSI trích xuất trực tiếp `buy_value`/`sell_value` lũy kế khi được xác nhận (**`CONFIRMED`**, như phiên `2026-11-27_MERGED`) và tự động quy đổi từ biến động room còn lại **`DERIVED_ROOM = -Δf_remain × Mid`** trên các phiên chỉ stream room (`2026-11-19` → `2026-11-26`).
 - **Đối chiếu đa nguồn tự động (`Cross-Source Reconciliation`: WS Curated vs REST `DailyOHLCHistory`) & Luồng Tin tức Thị trường Realtime SSE:** Tab *Dữ liệu & chất lượng* đối chiếu giá cuối phiên và tổng KL tích lũy từ WS curated với thanh DailyOHLC chính thức từ SSI REST (`Δ Price bps`, `% Volume Coverage`); tab *Tin tức* (`NewsPanel`) thu thập RSS tài chính Việt Nam đẩy liên tục qua SSE (`/api/news/stream` mỗi 30 giây), hiển thị huy hiệu tâm lý 25 tiêu đề mới nhất, lọc đa chuyên mục (`Vĩ mô`/`Doanh nghiệp`/`Thị trường`), tìm kiếm tức thời theo từ khóa/mã CK và biểu đồ **Xu hướng tâm lý 7 ngày (Recharts)**.
 
-Trên tập kiểm chứng mô phỏng 10 phiên (`216,165` snapshot làm sạch, `1,200` lệnh OOS qua 5 folds), mô hình `full` đạt **MAE `1.92 bps`** (`-1.73 bps` ở nhóm `beyond_book`, PI90 `89.2%`). Đặc biệt, trên **6 phiên `LIVE_SSI` HOSE thật (`2026-11-19` → `2026-11-27`, `327,002` snapshots chuẩn hóa VND, `960` lệnh OOS qua 4 folds)**, mô hình `full` đạt **MAE tổng thể `1.36 bps`** (so với `1.72 bps` của `ladder_only` và `17.97 bps` của `naive_mid`), giảm sai số **`-2.19 bps`** trên tập **vượt sổ** (`n = 155`, CI95 bootstrap `[-2.65, -1.88] bps`), PI90 đạt **`85.8%`** (`[79.4%, 90.4%]`), LHS Forward IC **`-0.636`**, và bộ **164 ca kiểm thử đơn vị TypeScript (`npm test`) đạt `164/164 PASS`** với 0 lỗi biên dịch hoặc trình duyệt.
+Trên tập kiểm chứng mô phỏng 10 phiên (`216,165` snapshots làm sạch), mô hình `full` đạt **MAE `1.92 bps`**; ở nhóm vượt sổ, MAE giảm `1.73 bps` so với `ladder_only`, PI90 đạt `89.2%`. Bộ LIVE_SSI hiện có **7 phiên, 1.032.322 snapshots curated và 5 ngày OOS** đến `2026-11-30`. Trên 1.200 dự báo OOS mỗi mô hình, `full` đạt MAE `1.34 bps` (so với `1.68` của `ladder_only`, `18.06` của `naive_mid`); nhóm vượt sổ có MAE `8.35` so với `10.45 bps`, nhưng PI90 chỉ phủ **`83.9%`** (Wilson CI95 `[78.1%, 88.4%]`), thấp hơn mức danh nghĩa. Với chỉ 5 cụm phiên OOS, kết quả có lực suy luận hạn chế và không chứng minh sẵn sàng vận hành.
 
 ---
 
@@ -63,7 +63,7 @@ Ngoài ra, khi chia nhỏ lệnh lớn thành nhiều đợt (TWAP), giả đị
 
 ### 4.1. Hợp đồng dữ liệu song song (Dual-Provider Adapter)
 Theo quy định đề bài cho phép dùng **SSI FastConnect API** thay thế hoàn toàn khi VPBankS NEO API gặp gián đoạn, NeoScope duy trì kiến trúc **Dual-Provider Adapter** cấu hình trong `config/settings.yaml`:
-- **Nguồn chính hiện hành (`LIVE` — được giảng viên chấp thuận thay thế):** `SSI FastConnect API v3` (`https://api.ssi.com.vn`, WebSocket `wss://stream.ssi.com.vn/ws/v3`), gồm OAuth2 (`POST api/v3/Market/AccessToken`), `Securities`, `DailyOHLCHistory` và các kênh streaming (`ssi_quote`, `ssi_trade`, `ssi_room`, `ssi_market`, `ssi_indexsummary`).
+- **Nguồn chính hiện hành (`LIVE` — được giảng viên chấp thuận thay thế):** `SSI FastConnect API v3` (`https://api.ssi.com.vn`, WebSocket `wss://stream.ssi.com.vn/ws/v3`), gồm OAuth2 (`POST /api/v3/auth/token`), danh mục (`GET /api/v3/data/securitiesByBoard?board=HOSE`), OHLC ngày (`GET /api/v3/data/ohlc?timeFrame=1d`) và các kênh streaming (`ssi_quote`, `ssi_trade`, `ssi_room`, `ssi_market`, `ssi_indexsummary`).
 - **Nguồn dự phòng / đối ứng theo đề bài (`NEO`):** `VPBankS NEO API` (`https://external.vpbanks.com.vn/auth/token`, REST `https://neoapi.vpbanks.com.vn/neo-api/` với endpoint `GET /stock/stockDetail`, WebSocket `wss://neoapi.vpbanks.com.vn/stock-stream/broker`), xử lý các kênh `stockInfo`, `marketInfo`, `marketVolume`, `marketSession`.
 - **Cơ chế Live Probe thực tế (`POST /api/provider/probe`):** Hỗ trợ thăm dò trực tiếp **SSI FastConnect** (AccessToken + Securities), **VPBankS NEO API** (Auth token + `GET /stock/stockDetail`), hoặc chạy kiểm tra song song (`BOTH`) mà không lộ bất kỳ secret nào ra frontend.
 
@@ -114,10 +114,10 @@ Thay vì giả định sổ lệnh hồi phục 100% giữa các đợt (vốn c
 - Phần khối lượng chưa khớp ở đợt $i$ được cộng dồn vào `carryOutQty` sang đợt $i+1$, tính giá VWAP gia quyền thực hiện theo từng đợt (`sliceTrace`) và `sequentialIsBps` so với $P_{\text{mid},0}$.
 - Định lượng trực tiếp **Khoảng cách hồi sổ (`replenishmentGapBps = sequentialIsBps - idealizedIsBps`)**, giúp người dùng nhận diện rõ khi nào việc chia quá nhỏ đợt trên cổ phiếu mỏng lại làm tăng rủi ro trôi giá hoặc còn dư khối lượng chưa khớp. Toàn bộ bảng so sánh và trace từng đợt được xuất thẳng vào *Execution Playbook (.md/.csv)*.
 
-### 5.3. Cảnh báo MAD theo khung giờ 15', Event Study & Cảnh báo Tùy chỉnh
-- **Tầng 1 — Cảnh báo bất thường thích ứng (`Robust MAD Z-score`):** Chuẩn hóa theo `symbol × bucket 15 phút`:
-  $$Z_{\text{MAD}}(x) = \frac{x - \text{median}(x)}{1.4826 \times \text{median}(|x - \text{median}(x)|)}$$
-  Kích hoạt khi $|Z_{\text{MAD}}| \ge 3.0$, vượt phân vị $p_{99}$ và bền vững `persistence_n = 3` tick liên tiếp (`cooldown_s = 60s`). Kèm theo **Post-Alert Event Study (`[-5m → +10m]`)** đo $\Delta\text{Spread}$, `% Depth`, và `|log return|` trên cả `SYNTHETIC` và `LIVE`.
+### 5.3. Cảnh báo thống kê, Event Study & Cảnh báo Tùy chỉnh
+- **Streaming:** Bộ phát hiện rolling MAD dùng $z_{\text{MAD}}=(x-\mathrm{median}(x))/(1.4826\cdot\mathrm{MAD}(x))$, tối thiểu 10 quan sát lịch sử; nếu MAD suy biến thì dùng độ lệch chuẩn mẫu, nếu cả hai suy biến thì không phát cảnh báo. Ngưỡng theo chỉ báo, persistence và cooldown được áp dụng trong luồng này.
+- **Phân tích lịch sử:** Baseline expanding chỉ dùng các phiên trước, theo `symbol × bucket 15 phút` (ngoại flow được gộp theo mã). Điểm chuẩn hóa là $(x-\mu)/\sigma_{\mathrm{eff}}$, trong đó $\sigma_{\mathrm{eff}}=\max(s,\,0.05(P_{95}-P_{5}),\,10^{-9})$; phần lớn chỉ báo cần đồng thời vượt ngưỡng z và percentile thực nghiệm 99%, OBI dùng cổng percentile do bị chặn, còn ngoại flow dùng cổng đuôi khác 0. Đây **không phải MAD**; tham số/cổng theo loại được mô tả trong `src/neoscope/analytics/alerts.py` và `docs/thresholds.md`.
+- **Diễn giải:** P1/P2/P3 phản ánh độ hiếm tương đối, không phải xác suất thiệt hại. Event Study đo thay đổi sau cảnh báo, không khẳng định cảnh báo gây ra thay đổi; precision/recall chỉ có ground truth cho sự kiện synthetic.
 - **Tầng 2 — Cảnh báo tùy chỉnh (`Cảnh báo tùy chỉnh`, `src/lib/customAlerts.ts` + `POST /api/alerts/custom-eval`):** Cho phép người dùng tự tạo, bật/tắt, xóa hoặc chọn nhanh preset (`+ LHS < 10`, `+ σ > 50 bps`, `+ Room < 10%`) trên 6 chỉ số (`lhs`, `volatility_bps`, `spread_bps`, `depth_vnd`, `abs_obi`, `foreign_remain_pct`) cho toàn danh mục (`ALL`) hoặc từng mã cụ thể. Quy tắc lưu bền vững trên trình duyệt (`localStorage`), tự động quét qua `bars` (1m) và `snapshots` (5s) của phiên đang chọn, và hiển thị trong **bảng vi phạm riêng biệt** (`#custom-alerts-violations-table`) kèm độ lệch chi tiết và nút `Mô phỏng →`.
 
 ### 5.4. Theo dõi Dòng tiền ngoại, Đường MA10 & Cảnh báo Cạn Room (`Foreign Flow & Room Tracker`)
@@ -192,7 +192,7 @@ Các số liệu định lượng dưới đây trích xuất trực tiếp từ
 - **Dữ liệu mô phỏng:** `10` phiên (`2026-11-03` đến `2026-11-16`), chia thành `5` phiên tích lũy khởi tạo và `5` phiên kiểm thử ngoài mẫu (`2026-11-10` đến `2026-11-16`).
 - **Danh mục 8 mã HOSE:** Nhóm VN30 thanh khoản lớn (`HPG`, `VCB`, `FPT`, `SSI`) và nhóm Midcap mỏng (`PDR`, `DIG`, `NLG`, `HCM`).
 - **Chất lượng dữ liệu qua pipeline:** Tổng cộng **`217,049`** bản ghi RAW → **`216,165`** bản ghi Curated sạch (đã nhận diện và loại bỏ chính xác **`884`** bản ghi trùng lặp).
-- **6 phiên `LIVE_SSI` HOSE thực tế đã thu thập (`2026-11-19` → `2026-11-27`):** Gồm `2026-11-19`, `2026-11-20`, `2026-11-23`, `2026-11-25`, `2026-11-26` (stream `stockInfo.jsonl.gz` đã chuẩn hóa đơn vị 1000× sang VND canonical) và `2026-11-27_MERGED` (ghép đa kênh `ssi_quote` + `ssi_trade` + `ssi_room` với `buy_value`/`sell_value` lũy kế). Tổng hợp **984,217 bản ghi RAW → 897,065 bản ghi Curated** (khử **87,152** bản ghi lặp), dựng lại thành **327,002 snapshots 5 giây** và **10,733 bars 1 phút** chuẩn VND (`FPT` ~44–47k VND, `DIG` ~9.4–10k VND), sinh **4,085 cảnh báo MAD** và **14,319 resilience episodes**.
+- **LIVE_SSI đến `2026-11-30`:** 7 phiên (`2026-11-19`, `11-20`, `11-23`, `11-25`, `11-26`, `11-27`, `11-30`), 8 mã. Tổng cộng **1.134.780 bản ghi RAW → 1.032.322 curated**; **102.458** bản ghi bị khử trùng lặp. Kết quả hiện hành nằm tại `data/results/SSI/summary.json` (`updated_at=2026-11-30T09:12:10Z`, `config_hash=fe65029641a10ab1`). Đây là snapshot tại ngày chốt và có thể thay đổi khi đồng bộ thêm phiên.
 
 ### 8.2. Kết quả kiểm chứng mô hình Implementation Shortfall ngoài mẫu (`SYNTHETIC` vs `LIVE_SSI`)
 
@@ -207,48 +207,49 @@ Các số liệu định lượng dưới đây trích xuất trực tiếp từ
 | Giá giữa ngây thơ (`naive_mid`) | Vượt sổ (`beyond_book`) | 167 | 27.22 | 31.51 | -23.19 |
 | Tất cả (`full` / `ladder_only`) | Trong sổ (`in_book`) | 1,033 | 0.00 | 0.00 | 0.00 |
 
-#### B. Kết quả thực nghiệm trên `LIVE_SSI` (`6` phiên HOSE thật · `4` folds OOS `11-23 → 11-27` · `n = 960` lệnh test)
+#### B. Kết quả thực nghiệm trên `LIVE_SSI` (`7` phiên · `5` ngày test OOS `11-23 → 11-30` · `n = 1,200` dự báo mỗi mô hình)
 | Mô hình | Tập đánh giá | Số lệnh (n) | MAE (bps) | RMSE (bps) | Bias (bps) |
 |---|---|---:|---:|---:|---:|
-| **Mô hình đầy đủ (`full`)** | Toàn bộ (`ALL`) | 960 | **1.36** | **5.35** | **+0.13** |
-| Quét sổ tất định (`ladder_only`) | Toàn bộ (`ALL`) | 960 | 1.72 | 6.23 | +0.87 |
-| Giá giữa ngây thơ (`naive_mid`) | Toàn bộ (`ALL`) | 960 | 17.97 | 22.98 | -17.36 |
-| **Mô hình đầy đủ (`full`)** | **Vượt sổ (`beyond_book`)** | 155 | **8.43** | **13.32** | **+0.79** |
-| Quét sổ tất định (`ladder_only`) | Vượt sổ (`beyond_book`) | 155 | 10.67 | 15.52 | +5.40 |
-| Giá giữa ngây thơ (`naive_mid`) | Vượt sổ (`beyond_book`) | 155 | 20.78 | 27.14 | -17.01 |
-| **Mô hình đầy đủ (`full`)** | VN30 (`large`) / Midcap (`thin`) | 480 / 480 | **0.08 / 2.65** | **0.49 / 7.55** | **+0.03 / +0.23** |
+| **Mô hình đầy đủ (`full`)** | Toàn bộ (`ALL`) | 1,200 | **1.34** | **5.19** | **+0.18** |
+| Quét sổ tất định (`ladder_only`) | Toàn bộ (`ALL`) | 1,200 | 1.68 | 6.10 | +0.90 |
+| Giá giữa ngây thơ (`naive_mid`) | Toàn bộ (`ALL`) | 1,200 | 18.06 | 23.09 | -17.53 |
+| **Mô hình đầy đủ (`full`)** | **Vượt sổ (`beyond_book`)** | 193 | **8.35** | **12.94** | **+1.10** |
+| Quét sổ tất định (`ladder_only`) | Vượt sổ (`beyond_book`) | 193 | 10.45 | 15.22 | +5.57 |
+| Giá giữa ngây thơ (`naive_mid`) | Vượt sổ (`beyond_book`) | 193 | 20.62 | 27.10 | -17.34 |
+| **Mô hình đầy đủ (`full`)** | VN30 (`large`) / Midcap (`thin`) | 600 / 600 | **0.06 / 2.62** | **0.45 / 7.32** | **+0.03 / +0.33** |
 
 #### C. Đối chiếu trực tiếp `SYNTHETIC` vs `LIVE_SSI` (`data/results/summary.json` & `data/results/SSI/summary.json`)
-| Chỉ tiêu kiểm chứng OOS | `SYNTHETIC` (`5` folds OOS) | `LIVE_SSI` (`4` folds OOS · 6 phiên thật) |
+| Chỉ tiêu kiểm chứng OOS | `SYNTHETIC` (`5` ngày test) | `LIVE_SSI` (`5` ngày test · 7 phiên dữ liệu) |
 |---|---:|---:|
-| ΔMAE (`full − ladder_only`, `beyond_book`) | **-1.73 bps** (`CI95 [-2.26, -1.27]`, $p=0.0625$) | **-2.19 bps** (`CI95 [-2.65, -1.88]`, $p=0.125$) |
-| ΔMAE (`full − naive_mid`, `ALL`) | **-15.28 bps** (`CI95 [-15.52, -15.04]`) | **-16.61 bps** (`CI95 [-17.02, -16.06]`) |
-| Độ phủ PI90 (`beyond_book`) | **89.2%** (149/167, Wilson `[83.6%, 93.1%]`) | **85.8%** (133/155, Wilson `[79.4%, 90.4%]`) |
-| LHS Forward IC (15' Forward ILLIQ) | **-0.789** | **-0.636** (`-0.490` → `-0.714`) |
-| OBI Sức dự báo 1' (`Q5 − Q1`) | **+4.99 bps** (`-2.35` → `+2.64 bps`) | **+5.83 bps** (`-3.20` → `+2.63 bps`) |
+| ΔMAE (`full − ladder_only`, `beyond_book`) | **-1.73 bps** (`CI95 [-2.26, -1.27]`, $p=0.0625$) | **-2.06 bps** (`CI95 [-2.48, -1.67]`, $p=0.0625$) |
+| ΔMAE (`full − naive_mid`, `ALL`) | **-15.28 bps** (`CI95 [-15.52, -15.04]`) | **-16.72 bps** (`CI95 [-17.08, -16.22]`) |
+| Độ phủ PI90 (`beyond_book`) | **89.2%** (149/167, Wilson `[83.6%, 93.1%]`) | **83.9%** (162/193, Wilson `[78.1%, 88.4%]`) |
+| LHS Forward IC (15' Forward ILLIQ) | **-0.789** | **-0.649** (theo ngày: `-0.490` đến `-0.716`) |
+| OBI Sức dự báo 1' (`Q5 − Q1`) | **+4.99 bps** (`-2.35` → `+2.64 bps`) | **+5.64 bps** (`-3.08` → `+2.57 bps`) |
 | Resilience chưa phục hồi (`large` / `thin`) | `0.44%` / `0.51%` | `2.70%` / `4.84%` (`11,014` / `3,305` eps) |
 
-- **Kiểm định Bootstrap theo cụm phiên (`5` cụm test, `2,000` lần lặp):** $\Delta\text{MAE}(\text{full} - \text{ladder\_only})$ trên nhóm `beyond_book` đạt **`-1.73 bps`**, CI95 **`[-2.26, -1.27] bps`**, $p = 0.0625$ (âm đều qua cả 5 phiên test: `-0.91` đến `-2.54 bps`). So với `naive_mid` trên toàn bộ mẫu: $\Delta\text{MAE} = \mathbf{-15.28\text{ bps}}$ (`CI95 [-15.52, -15.04] bps`).
-- **Độ phủ khoảng dự báo 90%:** Nhóm `beyond_book` (`n = 167`) đạt **`89.2%`** (149/167 lệnh, Wilson CI95 **`[83.6%, 93.1%]`**), bề rộng trung bình `65.83 bps`. Toàn bộ mẫu (`ALL`) đạt `98.5%` do `1,033` lệnh trong sổ có PI bề rộng `0.00 bps`.
+- **Kiểm định bootstrap theo cụm phiên (`2,000` lần lặp):** Với `LIVE_SSI`, $\Delta\text{MAE}(\text{full} - \text{ladder\_only})$ ở nhóm `beyond_book` là **`-2.06 bps`**, CI95 **`[-2.48, -1.67]`**, kiểm định dấu chính xác $p=0.0625$ trên 5 phiên OOS. Dấu cải thiện âm ở cả năm ngày; số cụm nhỏ nên không diễn giải như bằng chứng xác nhận hiệu quả tổng quát. So với `naive_mid`, ΔMAE toàn mẫu `-16.72 bps` (CI95 `[-17.08, -16.22]`).
+- **Độ phủ khoảng dự báo 90% LIVE_SSI:** `beyond_book` (`n=193`) đạt **`83.9%`** (162/193, Wilson CI95 `[78.1%, 88.4%]`), bề rộng trung bình `44.10 bps`. Cận trên Wilson thấp hơn 90%, cho thấy thiếu phủ trên mẫu hiện tại; cần hiệu chỉnh lại chỉ trên tập huấn luyện và đánh giá bằng các phiên tương lai. Độ phủ toàn mẫu `97.4%` không đại diện cho chất lượng vượt sổ vì 1.007 lệnh trong sổ có PI suy biến bề rộng 0.
 
 ### 8.3. Giá trị chỉ số LHS, sức dự báo OBI & Độ nhạy trọng số
 - **Tương quan LHS với Forward ILLIQ 15 phút:** Spearman trung bình trên 5 phiên test đạt **`-0.789`** (từ `-0.758` đến `-0.815`).
 - **Độ ổn định khi xáo trộn trọng số LHS:** Tương quan Spearman thứ hạng giữ ở mức **`0.956 – 0.974`** trên cả 5 chiều trọng số.
 - **Sức dự báo hướng giá 1 phút của OBI (`n = 1,784` mỗi ngũ phân vị):** Đơn điệu tăng từ Q1 ($\overline{\text{OBI}} = -0.334$, **`-2.35 bps`**, $P(\text{tăng}) = 35.5\%$) lên Q5 ($\overline{\text{OBI}} = +0.339$, **`+2.64 bps`**, $P(\text{tăng}) = 44.6\%$).
+- **LIVE_SSI:** LHS Forward IC trung bình `-0.649`; OBI Q5−Q1 `+5.64 bps` (Q1 `-3.08`, Q5 `+2.57`, khoảng 1.764–1.765 quan sát mỗi phân vị). Đây là liên hệ dự báo trong 5 phiên, không phải quan hệ nhân quả.
 
 ### 8.4. Hiệu năng cảnh báo bất thường & Phục hồi thanh khoản sau cú sốc
 - **Precision / Recall theo nhãn ground-truth:** `DEPTH_EVAPORATION` (`P = 97.8%`, `R = 80.0%`), `TRADE_BURST` (`P = 100.0%`, `R = 60.0%`), `SPREAD_WIDEN` (`P = 95.4%`, `R = 53.3%`), `OBI_EXTREME` (`P = 57.1%`, `R = 70.0%`), `FOREIGN_BURST` (`P = 50.0%`, `R = 90.0%`).
 - **Phục hồi độ sâu sau cú sốc khối lượng:** VN30 (`4,540` episodes: median `5.0s`, p90 `10.0s`, chưa phục hồi **`0.44%`**) bền vững hơn Midcap (`4,283` episodes: median `5.0s`, p90 `10.0s`, chưa phục hồi **`0.51%`**).
 
 ### 8.5. Kiểm thử phần mềm tự động, Kiểm chứng trình duyệt & Bằng chứng kiểm toán
-- **173 ca kiểm thử đơn vị TypeScript (`npm test` via `tsx --test`):** Đạt **`173/173 PASS` (0 fail)**, bao phủ toàn bộ logic toán học, đối chiếu đa nguồn, batch TWAP benchmark, pipeline `LIVE_SSI` tự động walk-forward, tin tức RSS realtime, thông báo cảnh báo qua email & an toàn hệ thống (`reconciliationMath`, `twapBatchBenchmark`, `sessionComparisonMath`, `news`, `newsFilter`, `newsSentiment`, `overviewHeatmap`, `liquidityHeatmapMath`, `liveValidationMath`, `liveResultsBuilder`, `emailAlerts`, `liquidityMath`, `orderBookImbalance`, `symbolSignals`, `watchlistHeatmap`, `bivariateHeatmap`, `liquidityBeta`, `intradayUShape`, `portfolioStress`, `calibrationCurve`, `failureCases`, `alertLab`, `alertEventStudyMath`, `almgrenChrissFrontier`, `twapReplayMath`, `customAlerts`, `rawReplay`, `foreignFlow`, `foreignHistoryMath`, `ssiRest`, `neoProbe`, `chaosDemo`, `systemSelfCheck`, `analytics`, `store`).
-- **Biên dịch & Kiểm tra tĩnh:** `npm run build` (`vite build`) và `npm run lint` (`tsc --noEmit`) đều hoàn tất với mã thoát `0` (0 lỗi, 0 cảnh báo).
-- **Kiểm chứng trình duyệt thật (`playwright-cli`, `1440×900` & `390×844`):** Đã kiểm tra trực quan cả 8 màn hình trên `SYNTHETIC` và `LIVE_SSI` tại `http://localhost:3000`, xác nhận **0 console error, 0 horizontal overflow**, hiển thị chính xác SSE replay, Foreign Flow MA10 + Room Exhaustion Alert, Heatmap thanh khoản neon-tech, So sánh 2 phiên, Batch TWAP Benchmark, Cross-Source Reconciliation, và tab **Tin tức Realtime SSE + Biểu đồ xu hướng tâm lý 7 ngày (Recharts)**.
-- **Bộ kiểm thử Python (`pytest` trong `/neoscope/tests/` — 18 tệp `test_*.py`):** Kiểm thử pipeline Python (`test_alerts.py`, `test_calibration.py`, `test_chaos.py`, `test_execution.py`, `test_lhs.py`, `test_liquidity.py`, `test_microstructure.py`, `test_neo_ws.py`, `test_normalize_traps.py`, `test_rate_limiter.py`, `test_replay.py`, `test_safety.py`, `test_simulator.py`, `test_ssi_adapter.py`, `test_ssi_rest.py`, `test_store_and_bars.py`, `test_synth.py`, `test_validation.py`). *(Ghi chú trung thực: Trong container Node.js đánh giá web hiện tại không cài sẵn Python `pytest`/`pandas`, nên bộ `pytest` cần được chạy lại trong môi trường `.venv` Python địa phương trước khi đóng gói hồ sơ nộp cuối cùng — xem Phụ lục B).*
+- **Kiểm thử TypeScript (`npm test` via `tsx --test`):** Lần chạy sau thay đổi dashboard đạt **`177/177 PASS` (0 fail)**; gồm 4 test mới cho phân loại độ phủ PI90. Kết quả này là số test tại lần chạy hiện tại, sẽ thay đổi nếu suite được bổ sung.
+- **Biên dịch & kiểm tra tĩnh:** `npm run lint` (`tsc --noEmit`) đạt exit `0`. `npm run build` đạt exit `0`, nhưng Vite cảnh báo bundle JavaScript khoảng **5,97 MB** vượt ngưỡng 500 kB; cần cân nhắc code-splitting trước khi phát hành.
+- **Kiểm chứng trình duyệt:** Báo cáo kiểm thử trước ghi nhận kiểm tra ở `1440×900` và `390×844`, nhưng ảnh/log tương ứng chưa được đóng gói trong repository. Cần lưu ảnh hoặc kết quả chạy cùng ngày chốt để người chấm có thể kiểm tra lại.
+- **Bộ kiểm thử Python (`pytest` trong `/neoscope/tests/` — 18 tệp `test_*.py`):** Bộ kiểm thử đã chạy bằng `python -m pytest -q` và thoát mã `0`; suite đạt 100%. Còn NumPy `DeprecationWarning` về `timedelta` được ghi tại Phụ lục B. Khi đóng gói hồ sơ nộp, lưu log chạy gắn với đúng phiên bản mã nguồn để có thể đối chiếu.
 - **Gói Bằng chứng Kiểm toán (`neoscope_audit_evidence.json`):** Xuất trực tiếp từ nút **Tải Audit Evidence (.json)** (`GET /api/system/audit-evidence`).
 
 ### 8.6. Giao thức Kiểm thử Người dùng (User Testing Protocol & Observation Template)
-> **Cam kết trung thực học thuật:** Hệ thống đã thiết lập quy trình kiểm thử thực tế với người dùng mục tiêu; sinh viên **không tự bịa số liệu khảo sát**. Các ô `[ ]` dưới đây được ghi nhận trực tiếp từ buổi thử nghiệm thực tế trước khi xuất PDF nộp bài.
+> **Trạng thái:** Đây là kế hoạch và biểu mẫu kiểm thử người dùng, chưa phải kết quả nghiên cứu người dùng. Chỉ điền sau khi buổi thử nghiệm thực tế diễn ra và có sự đồng ý phù hợp; không tự tạo người tham gia hay số liệu.
 
 - **Đối tượng tham gia dự kiến:** 3–5 người dùng thuộc nhóm chuyên viên phân tích / môi giới thực tập / sinh viên Tài chính–Ngân hàng năm cuối.
 - **Nhiệm vụ chuẩn (5 Task kịch bản thực tế):**
@@ -268,7 +269,7 @@ Các số liệu định lượng dưới đây trích xuất trực tiếp từ
 
 ## 9. Hạn chế và rủi ro (Công bố trung thực)
 
-1. **Tách bạch `SYNTHETIC` và `LIVE_SSI` & quy mô cụm kiểm thử (`n_test = 5` / `4`):** Bộ `SYNTHETIC` mô phỏng cơ chế chuẩn hóa để kiểm tra tính đúng đắn thuật toán; trên `LIVE_SSI` thật có `6` phiên (`4` cụm OOS), phép hoán vị dấu cụm chỉ có $2^4 = 16$ cấu hình nên $p$-value hai phía tối thiểu bằng `0.125` (`0.0625` với `5` cụm `SYNTHETIC`) — lựa chọn khoa học có chủ đích để tránh giả định độc lập ngây thơ giữa các lệnh cùng phiên.
+1. **Tách bạch `SYNTHETIC` và `LIVE_SSI` & quy mô cụm kiểm thử (`5` ngày OOS mỗi bộ):** Bộ `SYNTHETIC` mô phỏng cơ chế để kiểm tra pipeline; LIVE_SSI có 7 phiên dữ liệu nhưng chỉ 5 ngày OOS. Với 5 cụm phiên, kiểm định dấu hai phía có p-value rời rạc tối thiểu `0.0625`; lực suy luận và khả năng khái quát hóa vẫn thấp. PI90 vượt sổ LIVE chỉ đạt `83.9%` (Wilson CI95 `[78.1%, 88.4%]`), không đạt mức danh nghĩa.
 2. **Hành vi sổ lệnh trong TWAP Replay & giả định không có own-impact:** Mặc dù chế độ **TWAP Replay Tuần tự ($t_0 + i\cdot\Delta t$)** đã loại bỏ giả định lạc quan *hồi phục sổ 100%* giữa các đợt và bảo vệ chống đếm trùng cùng snapshot, mô hình vẫn sử dụng sổ lệnh lịch sử bị động — chưa mô phỏng phản ứng rút thanh khoản chủ động từ nhà tạo lập (*own-impact / market reaction*) hay vị trí xếp hàng trong sổ (*queue position*).
 3. **Giới hạn của `DERIVED_ROOM = -Δf_remain × Mid` trên các phiên SSI chỉ stream room:** Khi không có bộ đếm lũy kế `buy_value`/`sell_value` (`CONFIRMED` như `2026-11-27_MERGED` hoặc REST summary), `DERIVED_ROOM` phản ánh dòng tiền *ròng* xấp xỉ từ độ hụt room còn lại nhân Mid; nó không bóc tách được doanh số mua và bán gộp đối ứng nhau trong cùng 5 giây hoặc giao dịch thỏa thuận nếu room cập nhật trễ.
 4. **Miễn trừ trách nhiệm:** NeoScope là công cụ nghiên cứu học thuật và hỗ trợ phân tích chi phí thực thi, **không** cấu thành khuyến nghị mua/bán chứng khoán hay cam kết khớp lệnh.
@@ -297,8 +298,8 @@ NeoScope chứng minh rằng việc khai thác dữ liệu vi cấu trúc cấp 
 | `bars.parquet` | `symbol`, `bar_ts`, `bar_ts_ms`, `session_date`, `group`, `bucket`, `d_vol`, `ret_bps`, `spread_bps`, `depth_bid_vnd`, `depth_ask_vnd`, `obi_last`, `illiq`, `lhs`, `r_tightness`, `r_depth`, `r_immediacy`, `r_stability`, `r_balance` | `ret/spread`: bps; `depth`: VND; `lhs`: `[0,100]`; `r_*`: `[0,1]` | Resample 60 giây; `lhs` tính trung bình trọng số 5 percentile rank trên cửa sổ 15 phút |
 | `indices.parquet` | `ts`, `ts_ms`, `index_code`, `session_date`, `value`, `change`, `change_pct`, `total_vol`, `total_val`, `advances`, `declines`, `unchanged` | `value`: điểm; `change_pct`: `%`; `total_val`: VND | Đồng bộ từ `marketInfo` / `ssi_indexsummary` theo VN30 & VNINDEX |
 | `quality.parquet` | `session_date`, `symbol`, `flag`, `count`, `pct_of_records` | `count`: nguyên; `pct`: `%` | Thống kê tỷ trọng 12 cờ chất lượng trên toàn phiên |
-| `alerts` | `session_date`, `symbol`, `group`, `ts`, `ts_ms`, `type`, `direction`, `priority`, `scale`, `value`, `signed_value`, `mu`, `sigma`, `z`, `pct`, `bucket`, `n_train` | `priority ∈ {P1,P2,P3}`; `z`: MAD Z-score | Expanding baseline theo `symbol × bucket 15m`; `persistence_n = 3`, `cooldown_s = 60` |
-| `predictions` | `order_id`, `fold`, `model`, `regime`, `coverage`, `e_is_bps`, `realized_is_bps`, `lo_bps`, `hi_bps` | `bps`; `coverage ∈ [0,1]` | Out-of-sample walk-forward 5 folds (`SYNTHETIC`) & 4 folds (`LIVE_SSI`) cho `naive_mid`, `ladder_only`, `full` |
+| `alerts` | `session_date`, `symbol`, `group`, `ts`, `ts_ms`, `type`, `direction`, `priority`, `scale`, `value`, `signed_value`, `mu`, `sigma`, `z`, `pct`, `bucket`, `n_train` | `priority ∈ {P1,P2,P3}`; `z`: standardized score của baseline lịch sử, không phải MAD | Expanding baseline theo `symbol × bucket 15m`; cổng theo loại, persistence/cooldown cấu hình |
+| `predictions` | `order_id`, `fold`, `model`, `regime`, `coverage`, `e_is_bps`, `realized_is_bps`, `lo_bps`, `hi_bps` | `bps`; `coverage ∈ [0,1]` | Out-of-sample walk-forward 5 ngày test (`SYNTHETIC` và snapshot `LIVE_SSI` chốt 2026-11-30) cho `naive_mid`, `ladder_only`, `full` |
 | `resilience` | `session_date`, `symbol`, `group`, `ts_ms`, `drop_pct`, `recovery_s`, `recovered` | `recovery_s`: giây; `recovered`: boolean | Thời gian độ sâu 3 mức phục hồi về mức nền sau cú sốc khối lượng |
 
 #### A.2. Schema các mô-đun Nâng cao Web API (TypeScript Contracts)
@@ -321,7 +322,7 @@ NeoScope chứng minh rằng việc khai thác dữ liệu vi cấu trúc cấp 
 
 #### B.1. Kết quả chạy thực tế `npm test` (`neoscope`, Node `tsx --test`)
 - **Lệnh thực thi:** `npm test` (chạy `tsx --test server/*.test.ts src/server/*.test.ts src/lib/*.test.ts src/news/*.test.ts`).
-- **Kết quả ghi nhận trực tiếp:** **`173/173` test cases PASS (`0` fail)** trên toàn bộ các suite:
+- **Kết quả ghi nhận trực tiếp ngày `2026-11-30`:** **`177/177` test cases PASS (`0` fail)** trên toàn bộ các suite:
   - `server/emailAlerts.test.ts` & `server/liveResultsBuilder.test.ts`: Kiểm tra đa người nhận, khung giờ HOSE, giới hạn ngày, mã hóa HTML chống chèn mã, kiểm tra cấu hình SMTP không lộ mật khẩu, phát hiện phiên `LIVE_SSI` mới và khóa chống chạy trùng walk-forward tự động.
   - `server/reconciliationMath.test.ts`, `server/twapBatchBenchmark.test.ts`, `server/sessionComparisonMath.test.ts`: Kiểm chứng đối chiếu đa nguồn WS vs REST (`Δ Price bps`, `% Volume Coverage`), thống kê phân phối Batch TWAP đa thời điểm (`LO_AM`/`LO_PM`) và so sánh 2 phiên.
   - `server/news.test.ts`, `src/news/newsFilter.test.ts`, `src/news/newsSentiment.test.ts`: Kiểm tra thu thập RSS an toàn SSRF, khử trùng lặp SHA-256, tìm kiếm không dấu/mã CK và tính xu hướng tâm lý 7 ngày (`buildDailySentimentTrend7d`).
@@ -329,14 +330,15 @@ NeoScope chứng minh rằng việc khai thác dữ liệu vi cấu trúc cấp 
   - `server/liveValidationMath.test.ts`: Kiểm tra tái tạo snapshot 5 giây chuẩn VND (từ cả `stockInfo` legacy 1000× và tách kênh `ssi_quote`/`ssi_trade`/`ssi_room`), bảo toàn khối lượng, nội suy `DERIVED_ROOM = -Δf_remain × Mid`, LHS/OBI/Resilience/Expanding Alerts và zero-leakage chronological walk-forward folds.
   - `server/twapReplayMath.test.ts`: So sánh cận dưới lý tưởng vs khớp tuần tự $t_0 + i\cdot\Delta t$, cộng dồn phần dư `carryOutQty`, chống đếm trùng cùng snapshot, tính `replenishmentGapBps` và format múi giờ `Asia/Ho_Chi_Minh`.
   - `src/lib/customAlerts.test.ts`: Kiểm tra đánh giá 6 metric (`lhs`, `volatility_bps`, `spread_bps`, `depth_vnd`, `abs_obi`, `foreign_remain_pct`), lọc theo mã/toàn danh mục, xử lý `null` và sắp xếp mức độ ưu tiên.
-  - `server/rawReplay.test.ts`: Giải nén `.jsonl.gz`, phát hiện 12 bẫy dữ liệu (`ATO_ATC`, `DUPLICATE`, `OUT_OF_ORDER`, `STALE_GAP`, `CROSSED_BOOK`), dựng DOM 3 mức và kích hoạt MAD `persistence_n = 3`.
+  - `server/rawReplay.test.ts`: Giải nén `.jsonl.gz`, phát hiện bẫy dữ liệu, dựng DOM 3 mức và kích hoạt rolling MAD `persistence_n = 3`.
   - `src/lib/foreignFlow.test.ts` & `server/foreignHistoryMath.test.ts`: Tính `MA10` dòng tiền ngoại, vận tốc & gia tốc cạn room (`computeRoomExhaustionAlert`), kiểm tra contract `CONFIRMED` & `DERIVED_ROOM`.
+  - `src/lib/validationReadiness.test.ts`: Phân loại độ phủ PI90 dưới mục tiêu, trường hợp CI còn chứa mục tiêu và dữ liệu không khả dụng.
   - Các suite cốt lõi khác: `analytics`, `store`, `liquidityMath`, `orderBookImbalance`, `symbolSignals`, `watchlistHeatmap`, `bivariateHeatmap`, `liquidityBeta`, `intradayUShape`, `portfolioStress`, `calibrationCurve`, `failureCases`, `alertLab`, `alertEventStudyMath`, `almgrenChrissFrontier`, `ssiRest`, `neoProbe`, `chaosDemo`, `systemSelfCheck`, `liveArchive`, `realtimeEngine`.
-- **Biên dịch & Lint:** `npm run build` (`vite build`) và `npm run lint` (`tsc --noEmit`) đều đạt **exit code `0`**.
+- **Biên dịch & Lint:** `npm run build` và `npm run lint` đạt **exit code `0`**; build có cảnh báo bundle JavaScript `5,971.06 kB` vượt ngưỡng Vite `500 kB`.
 
 #### B.2. Bộ kiểm thử Python (`pytest` trong `/neoscope/tests/`)
 Danh mục 18 tệp `test_*.py` và 2 tệp hỗ trợ nằm trong `/neoscope/tests/` (`test_alerts.py`, `test_calibration.py`, `test_chaos.py`, `test_execution.py`, `test_lhs.py`, `test_liquidity.py`, `test_microstructure.py`, `test_neo_ws.py`, `test_normalize_traps.py`, `test_rate_limiter.py`, `test_replay.py`, `test_safety.py`, `test_simulator.py`, `test_ssi_adapter.py`, `test_ssi_rest.py`, `test_store_and_bars.py`, `test_synth.py`, `test_validation.py`, cùng `chaos_scenarios.py`, `conftest.py`).  
-*(Ghi chú minh bạch: Do môi trường runtime container Web hiện tại là môi trường Node.js không cài sẵn `pytest` và `pandas`, sinh viên cần chạy `pytest` trong `.venv` Python cục bộ trước khi chụp bằng chứng đính kèm PDF nộp bài).*
+`python -m pytest -q` đã chạy trong lần cập nhật ngày `2026-11-30` và thoát mã `0`; suite đạt 100%. Còn các `DeprecationWarning` NumPy về đơn vị `timedelta` trong analytics/tests; chưa được xử lý trong thay đổi này và cần theo dõi khi nâng phiên bản NumPy.
 
 ---
 
@@ -347,7 +349,7 @@ Danh mục 18 tệp `test_*.py` và 2 tệp hỗ trợ nằm trong `/neoscope/te
    npm run dev
    ```
    Mở `http://localhost:3000` (tự động nạp 10 phiên Curated + kết quả kiểm chứng ngoài mẫu + tệp RAW cho SSE replay).
-2. **Chạy toàn bộ 173 Unit Tests TypeScript & kiểm tra build:**
+2. **Chạy toàn bộ 177 Unit Tests TypeScript & kiểm tra build:**
    ```bash
    npm test
    npm run lint
@@ -375,7 +377,7 @@ Toàn bộ các màn hình đã được kiểm tra trực quan ở độ phân 
 1. **Tổng quan (`SYNTHETIC` & `LIVE_SSI`):** Giao diện dark neon-tech 3D chuẩn TradingView/FireAnt, logo nến Bull/Bear cách điệu, **Heatmap Watchlist mật độ cao**, SSE Stream Replay `20×`, và **Foreign Flow & Room Tracker**.
 2. **Thanh khoản — LHS, What-If Sandbox, Heatmap Thanh khoản & Foreign Room Radar:** Radar so sánh 2 mã, U-Shape 15', Heatmap thanh khoản đa tầng có tooltip chi tiết, Beta Commonality, Stress Check và Foreign Room multi-session `MA10`.
 3. **Mô phỏng chi phí — So sánh 2 phiên, Almgren-Chriss Frontier, Sequential & Batch TWAP Replay (`Δt = 15s`):** So sánh trực quan 2 phiên giao dịch, Batch TWAP Benchmark đa thời điểm (`LO_AM`/`LO_PM` cho VN30 & Midcap), và slice trace theo giờ `UTC+7`.
-4. **Cảnh báo — Adaptive MAD, Custom Alerts, Trung tâm Thông báo Email & Post-Alert Event Study:** Thanh dựng quy tắc thủ công, bảng vi phạm tách biệt, **Trung tâm Email cảnh báo** 3 tab (Quy tắc & đa người nhận, Xem trước HTML thực tế, Kiểm tra SMTP & Nhật ký gửi) và đồ thị Event Study `[-5m → +10m]`.
+4. **Cảnh báo — Streaming MAD, historical baseline, Custom Alerts, Email & Event Study:** Thanh dựng quy tắc thủ công, bảng vi phạm tách biệt, **Trung tâm Email cảnh báo** 3 tab (Quy tắc & đa người nhận, Xem trước HTML thực tế, Kiểm tra SMTP & Nhật ký gửi) và đồ thị Event Study `[-5m → +10m]`.
 5. **Kiểm chứng ngoài mẫu — Bảng đối chiếu `SYNTHETIC` vs `LIVE_SSI` (`6` phiên), Calibration `50/80/90/95%` & Failure Cases:** Hiển thị đồng thời `MAE full`, `ΔMAE beyond_book`, `PI90 beyond_book`, `LHS IC`, `OBI Q5−Q1` của cả 2 bộ dữ liệu.
 6. **Tin tức (`NewsPanel`) — RSS Realtime SSE + Xu hướng tâm lý 7 ngày (Recharts):** Huy hiệu `Trực tiếp · Tự động mỗi 30s`, tóm tắt tâm lý 25 tiêu đề mới nhất, biểu đồ Recharts 7 ngày chuyển sắc `#34d399`/`#f87171` quanh trục 0, bộ lọc đa chuyên mục và tìm kiếm tức thời theo từ khóa/mã CK.
 7. **Dữ liệu & Chất lượng — Cross-Source Reconciliation, Dual Probe (SSI + NEO), Chaos Lab, Contract Matrix & Audit Evidence:** Bảng đối chiếu WS Curated vs REST DailyOHLC (`Δ Price bps`, `% Volume Coverage`), kiểm tra chịu lỗi `RATE_LIMIT_429` và SHA-256 manifest.
@@ -383,7 +385,7 @@ Toàn bộ các màn hình đã được kiểm tra trực quan ở độ phân 
 ---
 
 ### Phụ lục E. Checklist Đóng gói Nộp bài & Bảo vệ Cuối kỳ
-- [x] **Đồng bộ mã nguồn & Tài liệu (`README.md`, `docs/as-built-product-dossier.md`, `docs/architecture.md` & `BaoCao_DoAn_NeoScope.md`):** Cập nhật đầy đủ 10 phần + Phụ lục A–F, khớp 100% số liệu **`173/173`** TypeScript unit tests, kết quả 6 phiên `LIVE_SSI` (tự động đồng bộ), **Trung tâm Thông báo Email**, Cross-Source Reconciliation, Batch TWAP Benchmark, Tin tức Realtime SSE + Recharts 7 ngày và hợp đồng `CONFIRMED` / `DERIVED_ROOM`.
+- [ ] **Đồng bộ mã nguồn & tài liệu:** Báo cáo này đã cập nhật số liệu snapshot LIVE_SSI đến `2026-11-30`; trước khi nộp cần chạy lại toàn bộ test/build trên commit cuối và bảo đảm các số đếm trong README, hồ sơ sản phẩm, báo cáo, ảnh chụp và audit evidence cùng một lần chốt.
 - [ ] **Xuất báo cáo nộp (`MSSV_HoTen_BaoCao.pdf` / cập nhật `.docx`):** *(Lưu ý: tệp `report/BaoCao_DoAn_NeoScope.md` là bản chuẩn đã đồng bộ mới nhất; cần kết xuất sang PDF/DOCX và điền bảng User Testing thực tế ở Mục 8.6, ảnh chụp `pytest` cục bộ + email xác nhận giảng viên trước khi nộp).*
 - [ ] **Mã nguồn đóng gói (`MSSV_HoTen_NEOAPI_FinTech.zip`):** Loại bỏ `node_modules`, `.venv`, `.env` (giữ `.env.example`), giữ nguyên `data/raw/`, `data/curated/`, `data/results/`.
 - [ ] **Video Demo (`MSSV_HoTen_Demo.mp4`, 3–4 phút):** Quay liên mạch 7 chặng: (1) SSE RAW Replay `20×` & Heatmap Neon + Foreign MA10 (`LIVE_SSI`) → (2) Thanh khoản & Heatmap + Stress Check → (3) So sánh 2 phiên + Batch TWAP Benchmark & Sequential Playbook → (4) Custom Alerts + MAD Event Study → (5) Tin tức Realtime SSE + Tìm kiếm & Biểu đồ tâm lý 7 ngày → (6) Kiểm chứng ngoài mẫu `SYNTHETIC` vs `LIVE_SSI` → (7) Cross-Source Reconciliation + Dual Probe + Chaos Lab + tải `neoscope_audit_evidence.json`.
@@ -392,9 +394,9 @@ Toàn bộ các màn hình đã được kiểm tra trực quan ở độ phân 
 
 ### Phụ lục F. 5 Câu hỏi Phản biện Hội đồng & Trả lời dựa trên Bằng chứng Thực nghiệm
 
-1. **Câu hỏi 1: Tại sao đồ án vừa dùng `SYNTHETIC` vừa dùng `LIVE_SSI`? Kết quả trên 6 phiên `LIVE_SSI` thật có khớp hay khác biệt gì so với `SYNTHETIC`, và giới hạn thống kê hiện tại là gì?**
-   - **Trả lời thực nghiệm:** `SYNTHETIC` (10 phiên, 5 folds, `1,200` lệnh) dùng để kiểm chứng cơ chế định lượng trong điều kiện kiểm soát được ground-truth (kể cả Precision/Recall của cảnh báo cài sẵn). Trên **6 phiên `LIVE_SSI` thật** (`2026-11-19` → `2026-11-27`, `327,002` snapshots chuẩn VND, `960` lệnh OOS qua 4 folds), kết quả khẳng định tính nhất quán định hướng: mô hình `full` đạt MAE `1.36 bps` vs `17.97 bps` của `naive_mid` (`ΔMAE = -16.61 bps`), giảm sai số **`-2.19 bps`** trên nhóm `beyond_book` (`8.43` vs `10.67 bps` của `ladder_only`, `CI95 [-2.65, -1.88]`), `PI90 beyond_book = 85.8%`, `LHS Forward IC = -0.636`, và `OBI Q5−Q1 = +5.83 bps`.
-   - **Công bố trung thực giới hạn:** Vì chỉ có 4 phiên kiểm thử OOS trên `LIVE_SSI`, phép kiểm định hoán vị dấu theo cụm phiên chỉ có $2^4 = 16$ tổ hợp nên $p$-value hai phía tối thiểu bằng `0.125` dù cả 4/4 phiên đều cho `ΔMAE` âm (`-1.83` đến `-2.86 bps`). Cần thu thập ≥ 20–30 phiên liên tục để nâng lực thống kê.
+1. **Câu hỏi 1: Tại sao đồ án vừa dùng `SYNTHETIC` vừa dùng `LIVE_SSI`, và giới hạn kiểm chứng hiện tại là gì?**
+   - **Trả lời thực nghiệm:** `SYNTHETIC` (10 phiên, 5 ngày test, 1.200 dự báo mỗi mô hình) dùng để kiểm tra cơ chế có ground-truth mô phỏng. Snapshot LIVE_SSI chốt `2026-11-30` có 7 phiên, 1.032.322 snapshots và 5 ngày test OOS. `full` đạt MAE `1.34 bps` so với `18.06` của `naive_mid`; ở beyond-book, MAE `8.35` so với `10.45 bps` của `ladder_only` (Δ `-2.06`, CI95 `[-2.48, -1.67]`). PI90 beyond-book chỉ đạt **83.9%** (Wilson `[78.1%, 88.4%]`), thấp hơn mức danh nghĩa; LHS IC `-0.649`, OBI Q5−Q1 `+5.64 bps`.
+   - **Công bố trung thực giới hạn:** Năm cụm test cho kiểm định dấu hai phía $p=0.0625$ và lực suy luận thấp. Kết quả không chứng minh tính tổng quát, khả năng sinh lời hay sẵn sàng production; cần nhiều phiên tương lai hơn và đánh giá hiệu chỉnh không chạm vào tập test.
 
 2. **Câu hỏi 2: Khi chuyển sang SSI thay cho NEO, dữ liệu dòng tiền khối ngoại được xử lý ra sao để không sai lệch so với doanh số gộp?**
    - **Trả lời thực nghiệm:** Theo hợp đồng `README.md`, NeoScope tách rõ 2 trạng thái provenance: **`CONFIRMED`** khi nguồn SSI cung cấp bộ đếm lũy kế `buy_value`/`sell_value` trên kênh `ssi_room` (như phiên `2026-11-27_MERGED`) hoặc REST `DailyStockPrice`, và **`DERIVED_ROOM`** dùng công thức `-Δf_remain × Mid` trên các phiên chỉ phát `foreignRemain` (`2026-11-19` → `2026-11-26`). Dữ liệu giá legacy `×1000` được chuẩn hóa về VND canonical (`FPT` ~44–47k, `DIG` ~9.4–10k) trước khi tính toán.
@@ -407,5 +409,5 @@ Toàn bộ các màn hình đã được kiểm tra trực quan ở độ phân 
 4. **Câu hỏi 4: Biên tối ưu Almgren-Chriss (`K*`) chọn số đợt chia lệnh dựa trên cân bằng kinh tế nào? Khi nào không nên chia quá nhiều đợt?**
    - **Trả lời thực nghiệm:** Hàm mục tiêu tối ưu hóa $J(K) = E[\text{IS}(q_K, r_{\text{rep}})] + \text{Fee} + \text{Tax} + \lambda \cdot \sigma_{1\text{m}} \cdot \sqrt{T_K / 3}$ cho thấy sự đánh đổi chữ U rõ rệt: với $K = 1$ (lệnh 1 lần), chi phí quét qua 3 mức sổ lệnh tăng vọt; khi tăng $K$ lên `4–8`, quy mô mỗi lát nhỏ lại giúp giảm chi phí tác động tức thời, nhưng nếu chia quá nhỏ ($K = 12$) trong điều kiện biến động nội ngày $\sigma_{1\text{m}}$ cao, hệ số ngại rủi ro $\lambda$ lớn hoặc tỷ lệ hồi sổ $r_{\text{rep}}$ thấp (<70%), rủi ro trôi giá theo thời gian ($\propto \sqrt{T_K}$) tăng nhanh và vượt lợi ích chia nhỏ. Người dùng có thể kéo 4 thanh trượt để thấy điểm $K^*$ dịch chuyển trực tiếp và xuất thành Execution Playbook `.md`/`.csv`.
 
-5. **Câu hỏi 5: Vì sao hệ thống cảnh báo MAD lại chia bucket 15 phút, dùng chuỗi expanding và yêu cầu `persistence_n = 3` thay vì ngưỡng cố định toàn phiên?**
-   - **Trả lời thực nghiệm:** Đường cong chữ U nội ngày trên HOSE cho thấy spread và độ sâu ở khung `09:15–09:30` hay `14:15–14:30` khác biệt hoàn toàn với giữa buổi; dùng ngưỡng tĩnh toàn ngày sẽ gây báo động giả đầu phiên. NeoScope xây baseline **expanding** chỉ từ các phiên *trước ngày kiểm định* theo cặp `(symbol, bucket 15m)` (tuyệt đối chống rò rỉ tương lai), dùng **Robust MAD** kháng ngoại lai thay cho độ lệch chuẩn, kết hợp ngưỡng phân vị `p99`, điều kiện dai dẳng **`persistence_n = 3`** tick và **`cooldown_s = 60s`** (sinh `4,085` cảnh báo trên 6 phiên `LIVE_SSI`), đồng thời đối chiếu hiệu ứng thực tế bằng **Post-Alert Event Study** (`ΔSpread`, `% Depth`, `|Ret|`).
+5. **Câu hỏi 5: Vì sao baseline cảnh báo lịch sử chia bucket 15 phút và chỉ dùng các phiên quá khứ?**
+   - **Trả lời:** Spread và depth có tính mùa vụ nội ngày; baseline theo `symbol × bucket` tránh so sánh đầu phiên với giữa phiên. Pipeline lịch sử dùng expanding mean/scale và percentile, không dùng MAD; bộ MAD là detector riêng trên streaming. Event Study mô tả biến động sau cảnh báo, không chứng minh quan hệ nhân quả.

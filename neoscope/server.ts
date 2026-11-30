@@ -2546,6 +2546,7 @@ async function createServer() {
             ? s.pi_coverage
             : [];
         const covBeyond = covArr.find((c: any) => c.group === 'ALL:beyond_book') || null;
+        const testFolds = Array.isArray(s?.dataset?.test_dates) ? s.dataset.test_dates.length : 0;
         const obiArr = Array.isArray(s?.obi_direction) ? s.obi_direction : [];
         const obiQ1 = obiArr.find((o: any) => Number(o.quintile) === 1);
         const obiQ5 = obiArr.find((o: any) => Number(o.quintile) === 5);
@@ -2556,6 +2557,7 @@ async function createServer() {
           id,
           label,
           sessions,
+          testFolds,
           hasSummary: Boolean(s && Object.keys(s).length > 0),
           hasFullValidation: Boolean(fullMetric && (s?.orders?.n ?? 0) > 0),
           nOrders: s?.orders?.n ?? 0,
