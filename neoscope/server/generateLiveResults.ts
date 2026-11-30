@@ -158,7 +158,12 @@ async function main() {
     }
   }
 
-  const dirs = listSessionDirs('LIVE_SSI');
+  const dirs = listSessionDirs('LIVE_SSI').filter(
+    (d) =>
+      fs.existsSync(path.join(d.curatedDir, 'bars.parquet')) ||
+      fs.existsSync(path.join(d.curatedDir, 'snapshots.parquet')) ||
+      fs.existsSync(path.join(d.rawDir, 'ssi_quote.jsonl.gz')),
+  );
   if (dirs.length < 4) {
     throw new Error(`Expected >= 4 canonical LIVE_SSI sessions, found ${dirs.length}`);
   }

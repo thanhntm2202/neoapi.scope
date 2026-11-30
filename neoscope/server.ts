@@ -477,7 +477,7 @@ async function createServer() {
           coverageSummary: summary?.coverage ?? [],
         },
         automatedVerification: {
-          testCommand: 'npx tsx --test server/*.test.ts src/server/*.test.ts src/lib/*.test.ts',
+          testCommand: 'npx tsx --test server/*.test.ts src/server/*.test.ts src/lib/*.test.ts src/news/*.test.ts',
           pythonCommand: 'pytest',
           availableDatasets,
         },
