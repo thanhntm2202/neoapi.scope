@@ -1590,7 +1590,10 @@ export function App() {
               liveOverlayEnabled={liveOverlayEnabled}
               focusedAlert={focusedAlert}
               onConsumeFocusedAlert={() => setFocusedAlert(null)}
-              onSimulateAtAlert={(sym, tsMs) => {
+              onSimulateAtAlert={(sym, tsMs, sessionDate) => {
+                if (sessionDate && (boot.sessions || []).includes(sessionDate)) {
+                  setSession(sessionDate);
+                }
                 ensureSymbolActive(sym);
                 setPreferredSym(sym);
                 setPreferredExecTsMs(tsMs);

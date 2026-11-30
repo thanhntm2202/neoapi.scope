@@ -1,5 +1,4 @@
-import React, { useId, useState } from 'react';
-import emblemImg from '../assets/images/neoscope_neon_emblem_1795867983217.jpg';
+import React, { useId } from 'react';
 
 export interface NeoScopeLogoProps {
   variant?: 'mini' | 'sidebar' | 'hero';
@@ -7,7 +6,7 @@ export interface NeoScopeLogoProps {
 }
 
 /**
- * Fallback crisp vector emblem if image fails to load:
+ * Crisp vector emblem:
  * Neon emerald Bull (#34d399) vs neon coral-red Bear (#f87171)
  * framing 3D Japanese candlesticks on obsidian slate.
  */
@@ -65,31 +64,12 @@ const NeoScopeVectorFallback: React.FC<{ variant: 'mini' | 'sidebar' | 'hero'; c
 };
 
 /**
- * High-detail stylized Bull (#34d399) + Bear (#f87171) + 3D Japanese Candlesticks emblem
- * housed inside a 3D beveled obsidian badge, with SVG vector fallback.
+ * Stylized Bull (#34d399) + Bear (#f87171) + 3D Japanese Candlesticks vector emblem.
  */
 export const NeoScopeLogo: React.FC<NeoScopeLogoProps> = ({
   variant = 'sidebar',
   className = '',
-}) => {
-  const [imgFailed, setImgFailed] = useState(false);
-
-  if (imgFailed) {
-    return <NeoScopeVectorFallback variant={variant} className={className} />;
-  }
-
-  return (
-    <span className={`ns-logo-badge ns-logo-${variant} ${className}`.trim()}>
-      <img
-        src={emblemImg}
-        alt="NeoScope Bull Bear Candlesticks Logo"
-        className="ns-logo-img"
-        referrerPolicy="no-referrer"
-        onError={() => setImgFailed(true)}
-      />
-    </span>
-  );
-};
+}) => <NeoScopeVectorFallback variant={variant} className={className} />;
 
 export interface NeoScopeWordmarkProps {
   variant?: 'sidebar' | 'hero' | 'strip';

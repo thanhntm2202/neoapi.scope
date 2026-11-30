@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity, AlertTriangle, CheckCircle2, Database, Download, RefreshCw, ShieldCheck, Zap } from 'lucide-react';
 import { CrossSourceReconciliationPanel } from '../components/CrossSourceReconciliationPanel';
-import { PlotlyChart } from '../components/PlotlyChart';
+import { QualityFlagHeatmap } from '../components/QualityFlagHeatmap';
 
 interface DataQualityPageProps {
   dataset?: string;
@@ -131,47 +131,20 @@ export const DataQualityPage: React.FC<DataQualityPageProps> = ({
       setChaosLoading(false);
     }
   };
-  const { heatmapData, totals } = useMemo(() => {
-    if (!quality.length) return { heatmapData: [], totals: [] };
-    const flagSet = new Set<string>();
-    const map = new Map<string, number>();
+  const totals = useMemo(() => {
+    if (!quality.length) return [];
     const totalByFlag = new Map<string, number>();
 
     for (const r of quality) {
       const f = String(r.flags);
-      const sd = String(r.session_date);
       const n = Number(r.n || 0);
-      flagSet.add(f);
-      map.set(`${f}|${sd}`, (map.get(`${f}|${sd}`) || 0) + n);
       totalByFlag.set(f, (totalByFlag.get(f) || 0) + n);
     }
 
-    const flags = Array.from(flagSet).sort();
-    const z = flags.map((f) => sessions.map((s) => map.get(`${f}|${s}`) || 0));
-    const sortedTotals = Array.from(totalByFlag.entries())
+    return Array.from(totalByFlag.entries())
       .map(([flag, count]) => ({ flag, count }))
       .sort((a, b) => b.count - a.count);
-
-    return {
-      totals: sortedTotals,
-      heatmapData: [
-        {
-          type: 'heatmap',
-          z,
-          x: sessions,
-          y: flags,
-          colorscale: [
-            [0, '#0b1120'],
-            [0.25, '#152540'],
-            [0.55, '#38bdf8'],
-            [0.8, '#fbbf24'],
-            [1, '#f87171'],
-          ],
-          hovertemplate: '%{y} · %{x}: %{z} bản ghi<extra></extra>',
-        },
-      ],
-    };
-  }, [quality, sessions]);
+  }, [quality]);
 
   const channels =
     provider === 'SSI'
@@ -536,17 +509,12 @@ export const DataQualityPage: React.FC<DataQualityPageProps> = ({
         )}
       </div>
 
-      {heatmapData.length > 0 && (
+      {quality.length > 0 && (
         <>
-          <PlotlyChart
-            data={heatmapData}
-            height={380}
-            title="Bản đồ cờ chất lượng theo phiên — mọi 'bẫy' dữ liệu đều được đếm"
-            layout={{
-              yaxis: { autorange: 'reversed', automargin: true },
-              margin: { l: 130, r: 24, t: 52, b: 48 },
-            }}
-            alt="Bản đồ nhiệt các cờ chất lượng dữ liệu theo phiên."
+          <QualityFlagHeatmap
+            quality={quality}
+            sessions={sessions}
+            flagDescriptions={flagDescriptions}
           />
 
           <div className="grid-2-weighted" style={{ marginTop: 14 }}>

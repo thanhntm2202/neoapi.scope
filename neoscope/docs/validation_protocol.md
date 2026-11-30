@@ -1,39 +1,39 @@
-# Validation protocol
+# Giao thức kiểm chứng (Validation protocol)
 
-## Objective
+## Mục tiêu
 
-Estimate how well the execution-cost models generalize to later sessions, measure interval calibration, and test whether the liquidity score and alert machinery behave consistently under a stated data source and sample. This protocol does not establish profitability or live execution quality.
+Ước lượng mức độ tổng quát hóa của các mô hình chi phí thực thi sang các phiên sau, đo lường độ chuẩn xác của khoảng dự báo (interval calibration), và kiểm tra tính nhất quán của điểm thanh khoản LHS cùng cơ chế cảnh báo trên một nguồn dữ liệu và tập mẫu xác định. Giao thức này không nhằm chứng minh khả năng sinh lời hay chất lượng khớp lệnh thực tế.
 
-## Data eligibility and integrity
+## Điều kiện dữ liệu và tính toàn vẹn
 
-1. Select a single provider namespace (`SYNTHETIC`, `LIVE_SSI`, or `LIVE_NEO`) before analysis. Never concatenate vendor sessions without an independently documented reconciliation protocol.
-2. Rebuild curated tables from RAW and review manifests, session coverage, stale gaps, duplicates, out-of-order/late records, missing book levels, crossed books, counter resets, and timestamp fallback.
-3. Retain source-specific missing values. Exclude or separately report observations whose required fields or event-time quality do not support the target measure.
-4. Label every synthetic result as simulated; synthetic ground truth validates implementation pathways only.
+1. Chọn duy nhất một namespace nhà cung cấp (`SYNTHETIC`, `LIVE_SSI`, hoặc `LIVE_NEO`) trước khi phân tích. Tuyệt đối không nối ghép các phiên từ nhiều nhà cung cấp khác nhau nếu chưa có giao thức đối chiếu được lập tài liệu độc lập.
+2. Tạo lại bảng curated từ RAW và rà soát manifest, độ phủ phiên, khoảng trống dữ liệu (stale gap), bản ghi trùng lặp, bản ghi sai thứ tự/đến muộn, mức sổ thiếu, sổ bắt chéo, reset bộ đếm và trường hợp dự phòng dấu thời gian.
+3. Giữ nguyên các giá trị thiếu đặc thù theo nguồn. Loại bỏ hoặc báo cáo tách biệt các quan sát thiếu trường bắt buộc hoặc chất lượng thời gian sự kiện không đủ chuẩn cho thước đo mục tiêu.
+4. Gắn nhãn mọi kết quả synthetic là dữ liệu mô phỏng; nhãn sự kiện cấy sẵn (ground truth) trong synthetic chỉ dùng để kiểm chứng đường ống cài đặt kỹ thuật.
 
-## Walk-forward design
+## Thiết kế Walk-forward
 
-Sort sessions chronologically. For each test session (t), train only on sessions preceding (t), with the configured minimum of five training sessions. The implementation emits one expanding-window fold for each eligible later session; it does not shuffle rows or randomly split observations. Feature calibration (volume profile, OBI drift coefficient, risk scale) is fitted using training data only. The test session is never used to fit its own fold parameters.
+Sắp xếp các phiên theo thứ tự thời gian. Với mỗi phiên kiểm thử $t$, chỉ huấn luyện trên các phiên đứng trước $t$, với số phiên huấn luyện tối thiểu cấu hình là 5 phiên. Hệ thống tạo một fold cửa sổ mở rộng (expanding-window) cho mỗi phiên đủ điều kiện phía sau; tuyệt đối không xáo trộn dòng hay chia ngẫu nhiên theo quan sát. Việc hiệu chỉnh tham số đặc trưng (hồ sơ khối lượng, hệ số trôi OBI, thang đo rủi ro) chỉ được fit trên dữ liệu huấn luyện. Phiên kiểm thử không bao giờ được dùng để fit tham số cho chính fold của nó.
 
-An order cohort is generated deterministically from the configured seed, symbol, time window, side, and log-uniform notional range. The simulation horizon must remain inside the same continuous trading segment; examples near open/close and the lunch break are excluded according to the generator rules. Document the seed, config hash, code revision, input session dates, and order-generation parameters.
+Tập lệnh kiểm thử (order cohort) được sinh tất định từ seed cấu hình, mã cổ phiếu, khung thời gian, chiều mua/bán và dải giá trị lệnh phân bố log-đều (log-uniform). Chân trời mô phỏng phải nằm trọn trong cùng một phân đoạn khớp lệnh liên tục; các mẫu sát giờ mở/đóng cửa và giờ nghỉ trưa bị loại bỏ theo quy tắc của bộ sinh lệnh. Cần ghi lại seed, `config_hash`, mã phiên bản mã nguồn, ngày các phiên đầu vào và tham số sinh lệnh.
 
-## Comparators and estimands
+## Các mô hình đối chứng và đại lượng ước lượng
 
-Compare `full` against `ladder_only` and `naive_mid` on the same out-of-sample orders. Report MAE, RMSE, signed bias, nominal interval coverage, and performance by symbol group and visible-book coverage regime. Because the simulator's in-book outcome is constructed from the visible ladder, treat those results as a mechanism check, not independent proof of skill. The primary incremental-value analysis is the separately reported beyond-book cohort where it exists.
+So sánh `full` với `ladder_only` và `naive_mid` trên cùng tập lệnh ngoài mẫu (out-of-sample). Báo cáo MAE, RMSE, độ chệch có dấu (signed bias), độ phủ khoảng dự báo danh nghĩa và hiệu năng phân theo nhóm mã cũng như mức độ bao phủ của sổ hiển thị. Do kết quả khớp trong sổ (in-book) của bộ mô phỏng được dựng từ chính thang sổ hiển thị, hãy coi kết quả đó là bước kiểm tra cơ chế hoạt động chứ không phải bằng chứng độc lập về năng lực dự báo. Phân tích giá trị gia tăng trọng tâm là nhóm lệnh vượt quá sổ hiển thị (beyond-book cohort) được báo cáo tách biệt (nếu có).
 
-For model differences, resample whole test sessions (cluster bootstrap), not individual orders, because orders within a session share market conditions. Report the number of test-session clusters, the two-sided exact sign-test p-value for the session-level paired differences, and the percentile 95% cluster-bootstrap interval for the mean difference. These are distinct quantities: the bootstrap distribution estimates effect uncertainty and is not reused as a null distribution for a p-value. With few sessions, the sign test is discrete and both inferential summaries have low power; show this limitation prominently. Interval coverage is accompanied by Wilson binomial intervals, with the caveat that dependence can make the nominal binomial uncertainty optimistic.
+Để đánh giá chênh lệch giữa các mô hình, thực hiện lấy mẫu lại theo từng phiên kiểm thử trọn vẹn (cluster bootstrap) thay vì theo từng lệnh đơn lẻ, vì các lệnh trong cùng một phiên chia sẻ chung điều kiện thị trường. Báo cáo số cụm phiên kiểm thử, giá trị $p$ hai phía chính xác của kiểm định dấu (exact sign-test) trên cặp sai khác cấp phiên, và khoảng tin cậy 95% phân vị cluster-bootstrap cho sai khác trung bình. Đây là hai đại lượng khác nhau: phân phối bootstrap ước lượng độ bất định của hiệu ứng và không được tái sử dụng làm phân phối giả thuyết không (null distribution) để tính $p$-value. Khi số phiên ít, kiểm định dấu có tính rời rạc và cả hai thước đo suy luận đều có lực kiểm định thấp; cần nêu rõ giới hạn này. Độ phủ khoảng dự báo đi kèm khoảng tin cậy nhị thức Wilson, lưu ý rằng tính phụ thuộc nội phiên có thể khiến ước lượng bất định nhị thức danh nghĩa trở nên lạc quan hơn thực tế.
 
-For LHS construct validity, report session-level Spearman association with subsequent illiquidity on the held-out dates. For OBI, report the next-period return relationship by OBI quintile on held-out dates. Treat these as predictive association, not causal impact. Alert precision/recall is reported only for the simulator's explicitly generated synthetic truth events; no real-market alert truth labels are supplied.
+Đối với giá trị xây dựng (construct validity) của LHS, báo cáo hệ số tương quan hạng Spearman cấp phiên với độ kém thanh khoản kỳ tiếp theo trên các ngày kiểm thử. Đối với OBI, báo cáo mối liên hệ với lợi suất kỳ tiếp theo theo từng ngũ phân vị (quintile) OBI trên các ngày kiểm thử. Coi đây là mối liên hệ dự báo (predictive association), không phải quan hệ nhân quả. Precision/recall của cảnh báo chỉ được báo cáo cho các sự kiện mô phỏng cấy sẵn trong synthetic; không có bộ nhãn cảnh báo chuẩn thị trường thật đi kèm.
 
-## Required reporting
+## Yêu cầu báo cáo bắt buộc
 
-- Provider, API/SDK version, entitlement environment, symbols, dates, timezone, and source manifests.
-- Data-quality exclusions and coverage by symbol/session; feed gaps and event-time availability.
-- Exact configuration, code revision, dependency versions, seed, train/test boundary, and fold-specific fitted parameters.
-- Sample size by session, group, and coverage regime; complete benchmark results and uncertainty intervals.
-- Sensitivity to alert thresholds, LHS weights, participation rate, fee/tax assumptions, horizon, and source/provider.
-- All failed folds or non-estimable outputs. Do not omit weak groups or adverse regimes.
+- Nhà cung cấp, phiên bản API/SDK, môi trường quyền truy cập, danh sách mã, các ngày giao dịch, múi giờ và manifest nguồn.
+- Các quan sát bị loại vì chất lượng dữ liệu và độ phủ theo mã/phiên; khoảng trống luồng dữ liệu và tính sẵn có của thời gian sự kiện.
+- Cấu hình chính xác, mã phiên bản mã nguồn, phiên bản thư viện phụ thuộc, seed, ranh giới train/test và tham số đã fit theo từng fold.
+- Cỡ mẫu theo phiên, nhóm mã và mức độ bao phủ sổ; đầy đủ kết quả đối chứng kèm khoảng bất định.
+- Phân tích độ nhạy theo ngưỡng cảnh báo, trọng số LHS, tỷ lệ tham gia, giả định phí/thuế, chân trời thực thi và nguồn/nhà cung cấp.
+- Toàn bộ các fold thất bại hoặc đầu ra không ước lượng được. Tuyệt đối không lược bỏ các nhóm có kết quả yếu hoặc các trạng thái thị trường bất lợi.
 
-## Stop/go interpretation
+## Diễn giải quyết định dừng / tiếp tục (Stop/go)
 
-This repository's short synthetic panel and limited live history are not enough to make a production-readiness claim. Before external or operational use, extend the sample across market regimes, secure independently sourced labels, conduct a pre-registered prospective shadow evaluation, validate provider units and timestamp semantics against authoritative records, and obtain model-risk, compliance, information-security, and business-owner review. A statistically significant backtest alone is insufficient.
+Chuỗi dữ liệu synthetic ngắn và lịch sử live hạn chế trong repository này chưa đủ để đưa ra tuyên bố sẵn sàng vận hành thực tế (production-readiness). Trước khi sử dụng bên ngoài hoặc vận hành thật, cần mở rộng mẫu qua nhiều trạng thái thị trường hơn, thu thập bộ nhãn kiểm chứng từ nguồn độc lập, thực hiện đánh giá song song tiền định (pre-registered prospective shadow evaluation), xác thực lại đơn vị và ngữ nghĩa dấu thời gian của nhà cung cấp với tài liệu chính thức, đồng thời có đánh giá rủi ro mô hình, tuân thủ, an toàn thông tin và chủ sở hữu nghiệp vụ. Chỉ riêng một kết quả backtest có ý nghĩa thống kê là chưa đủ.

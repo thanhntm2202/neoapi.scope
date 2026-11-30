@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BellPlus, CandlestickChart, Download, FileCode2, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { DeepAlertCard } from '../components/DeepAlertCard';
 import { PlotlyChart } from '../components/PlotlyChart';
 import { KpiGrid } from '../components/ThemeParts';
+import { buildCustomViolationCard, buildStatisticalAlertCard } from '../lib/alertCards';
 import {
   CUSTOM_ALERT_METRIC_META,
   DEFAULT_CUSTOM_ALERT_RULES,
@@ -44,7 +46,7 @@ interface AlertsPageProps {
   liveOverlayEnabled?: boolean;
   focusedAlert?: { session_date: string; symbol: string; ts_ms: number; type?: string } | null;
   onConsumeFocusedAlert?: () => void;
-  onSimulateAtAlert?: (symbol: string, tsMs: number) => void;
+  onSimulateAtAlert?: (symbol: string, tsMs: number, sessionDate?: string) => void;
 }
 
 const PRIO_LABEL: Record<string, string> = {
@@ -174,6 +176,22 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
   }, [session, dataset, sortedForPick.length]);
 
   const pickedAlert = sortedForPick[Math.min(pickIdx, Math.max(sortedForPick.length - 1, 0))];
+  const [expandedCardIds, setExpandedCardIds] = useState<Record<string, boolean>>({});
+  const toggleDeepCard = useCallback((id: string, defaultExpanded = false) => {
+    setExpandedCardIds((prev) => {
+      const cur = prev[id] ?? defaultExpanded;
+      return { ...prev, [id]: !cur };
+    });
+  }, []);
+
+  const topDeepAlertCards = useMemo(
+    () => sortedForTable.slice(0, 6).map((a) => buildStatisticalAlertCard(a)),
+    [sortedForTable],
+  );
+  const pickedAlertCard = useMemo(
+    () => (pickedAlert ? buildStatisticalAlertCard(pickedAlert) : null),
+    [pickedAlert],
+  );
 
   const [contextRows, setContextRows] = useState<any[]>([]);
   const [truthEvents, setTruthEvents] = useState<any[]>([]);
@@ -680,9 +698,9 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
                                 type="button"
                                 className="btn"
                                 style={{ padding: '3px 8px', fontSize: 11, whiteSpace: 'nowrap' }}
-                                onClick={() => onSimulateAtAlert(a.symbol, a.ts_ms)}
+                                onClick={() => onSimulateAtAlert(a.symbol, a.ts_ms, session)}
                               >
-                                Mô phỏng →
+                                Mô phỏng khớp lệnh ngay lúc này
                               </button>
                             ) : (
                               '—'
@@ -864,6 +882,56 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
             alt="Timeline cảnh báo: thời điểm × loại, kích thước và màu theo mức ưu tiên."
           />
 
+          {topDeepAlertCards.length > 0 && (
+            <div className="card-panel" id="deep-alert-cards-panel" style={{ marginTop: 12, marginBottom: 12 }}>
+              <div className="h2h-header-row" style={{ marginBottom: 6 }}>
+                <div>
+                  <div className="narrative-head" style={{ marginBottom: 2 }}>
+                    <span className="narrative-badge">Phân tích 3 tầng</span>
+                    <h4 className="narrative-title">
+                      Card cảnh báo chuyên sâu (Sự kiện · Bằng chứng · Hành động)
+                    </h4>
+                  </div>
+                  <p className="small-caption" style={{ margin: 0 }}>
+                    Mỗi cảnh báo kèm diễn giải định lượng, đối chiếu phân vị khung giờ 15 phút và nút nhảy thẳng sang mô phỏng khớp lệnh tại đúng thời điểm xảy ra sự cố.
+                  </p>
+                </div>
+                <span className="mono" style={{ fontSize: 11.5, color: '#7dd3fc' }}>
+                  Top {topDeepAlertCards.length}/{filtered.length} sự kiện nổi bật
+                </span>
+              </div>
+              <div className="alert-deep-list" id="deep-alert-cards-list" style={{ marginBottom: 0 }}>
+                {topDeepAlertCards.map((card, idx) => {
+                  const defaultExpanded = idx === 0;
+                  const isExp = expandedCardIds[card.id] ?? defaultExpanded;
+                  return (
+                    <DeepAlertCard
+                      key={card.id}
+                      card={card}
+                      expanded={isExp}
+                      onToggle={() => toggleDeepCard(card.id, defaultExpanded)}
+                      onSimulate={onSimulateAtAlert}
+                      onInspectEvidence={() => {
+                        const matchIdx = sortedForPick.findIndex(
+                          (x) =>
+                            x.session_date === card.sessionDate &&
+                            x.symbol === card.symbol &&
+                            x.ts_ms === card.tsMs,
+                        );
+                        if (matchIdx >= 0) {
+                          setPickIdx(matchIdx);
+                          document
+                            .getElementById('alert-evidence-panel')
+                            ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <details className="expander">
             <summary>⬇ Xuất danh sách cảnh báo (CSV)</summary>
             <div className="expander-body">
@@ -980,10 +1048,10 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={() => onSimulateAtAlert(pickedAlert.symbol, pickedAlert.ts_ms)}
+                onClick={() => onSimulateAtAlert(pickedAlert.symbol, pickedAlert.ts_ms, pickedAlert.session_date)}
               >
                 <CandlestickChart size={14} />
-                Mô phỏng chi phí lệnh lúc xảy ra cảnh báo →
+                Mô phỏng khớp lệnh ngay lúc này
               </button>
             )}
           </div>
@@ -1007,6 +1075,17 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
 
           {pickedAlert && (
             <>
+              {pickedAlertCard && (
+                <div style={{ marginBottom: 12 }} id="picked-alert-deep-card-wrap">
+                  <DeepAlertCard
+                    card={pickedAlertCard}
+                    expanded={expandedCardIds[`picked_${pickedAlertCard.id}`] ?? true}
+                    onToggle={() => toggleDeepCard(`picked_${pickedAlertCard.id}`, true)}
+                    onSimulate={onSimulateAtAlert}
+                  />
+                </div>
+              )}
+
               <div className="metric-grid">
                 <div className="metric-card">
                   <div className="m-label">Mức ưu tiên</div>
@@ -1159,6 +1238,22 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
                 </option>
               ))}
             </select>
+            <button
+              type="button"
+              className="preset-btn"
+              onClick={() =>
+                addQuickPreset({
+                  name: 'LHS dưới ngưỡng thanh khoản (LHS < 20)',
+                  metric: 'lhs',
+                  operator: 'lt',
+                  threshold: 20,
+                  symbolFilter: 'ALL',
+                  priority: 'P1',
+                })
+              }
+            >
+              + LHS &lt; 20
+            </button>
             <button
               type="button"
               className="preset-btn"
@@ -1367,65 +1462,85 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
             <code>Spread &gt; 15 bps</code>) để kiểm tra bộ lọc vi phạm.
           </div>
         ) : (
-          <div className="table-wrap table-scroll" id="custom-alerts-violations-table" style={{ maxHeight: 280 }}>
-            <table className="neo-table compact">
-              <thead>
-                <tr>
-                  <th>Ưu tiên</th>
-                  <th>Thời điểm</th>
-                  <th>Mã</th>
-                  <th>Quy tắc vi phạm</th>
-                  <th className="num">Quan sát vs Ngưỡng</th>
-                  <th className="num">Độ lệch</th>
-                  <th>Nguồn</th>
-                  <th>Thao tác</th>
-                </tr>
-              </thead>
-              <tbody>
-                {combinedCustomViolations.map((v) => {
-                  const unit = CUSTOM_ALERT_METRIC_META[v.metric]?.unit || '';
-                  const isLive = v.id.startsWith('live_');
-                  return (
-                    <tr key={v.id}>
-                      <td>
-                        <span className={`tag ${v.priority.toLowerCase()}`}>{v.priority}</span>
-                      </td>
-                      <td className="mono">{fmtVnHms(v.ts)}</td>
-                      <td style={{ fontWeight: 700 }}>{v.symbol}</td>
-                      <td>{v.ruleName}</td>
-                      <td className="num mono">
-                        <strong style={{ color: '#f87171' }}>{fmtNum(v.observedValue, 2)}</strong>{' '}
-                        <span style={{ color: '#8b99b0' }}>
-                          ({v.operator === 'lt' ? '<' : '>'} {v.threshold}
-                          {unit ? ` ${unit}` : ''})
-                        </span>
-                      </td>
-                      <td className="num" style={{ color: '#fbbf24' }}>
-                        {v.deviationText}
-                      </td>
-                      <td className="mono" style={{ fontSize: 11, color: isLive ? '#34d399' : '#94a3b8' }}>
-                        {isLive ? `Trực tiếp · ${v.sourceKind}` : v.sourceKind}
-                      </td>
-                      <td>
-                        {onSimulateAtAlert ? (
-                          <button
-                            type="button"
-                            className="btn"
-                            style={{ padding: '3px 8px', fontSize: 11 }}
-                            onClick={() => onSimulateAtAlert(v.symbol, v.ts_ms)}
-                          >
-                            Mô phỏng →
-                          </button>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <>
+            <div className="alert-deep-list" id="custom-alert-deep-cards">
+              {combinedCustomViolations.slice(0, 6).map((v, idx) => {
+                const targetSess = customEvalSession || session;
+                const card = buildCustomViolationCard(v, targetSess);
+                const defaultExpanded = idx === 0;
+                const isExp = expandedCardIds[card.id] ?? defaultExpanded;
+                return (
+                  <DeepAlertCard
+                    key={card.id}
+                    card={card}
+                    expanded={isExp}
+                    onToggle={() => toggleDeepCard(card.id, defaultExpanded)}
+                    onSimulate={onSimulateAtAlert}
+                  />
+                );
+              })}
+            </div>
+
+            <div className="table-wrap table-scroll" id="custom-alerts-violations-table" style={{ maxHeight: 280 }}>
+              <table className="neo-table compact">
+                <thead>
+                  <tr>
+                    <th>Ưu tiên</th>
+                    <th>Thời điểm</th>
+                    <th>Mã</th>
+                    <th>Quy tắc vi phạm</th>
+                    <th className="num">Quan sát vs Ngưỡng</th>
+                    <th className="num">Độ lệch</th>
+                    <th>Nguồn</th>
+                    <th>Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {combinedCustomViolations.map((v) => {
+                    const unit = CUSTOM_ALERT_METRIC_META[v.metric]?.unit || '';
+                    const isLive = v.id.startsWith('live_');
+                    return (
+                      <tr key={v.id}>
+                        <td>
+                          <span className={`tag ${v.priority.toLowerCase()}`}>{v.priority}</span>
+                        </td>
+                        <td className="mono">{fmtVnHms(v.ts)}</td>
+                        <td style={{ fontWeight: 700 }}>{v.symbol}</td>
+                        <td>{v.ruleName}</td>
+                        <td className="num mono">
+                          <strong style={{ color: '#f87171' }}>{fmtNum(v.observedValue, 2)}</strong>{' '}
+                          <span style={{ color: '#8b99b0' }}>
+                            ({v.operator === 'lt' ? '<' : '>'} {v.threshold}
+                            {unit ? ` ${unit}` : ''})
+                          </span>
+                        </td>
+                        <td className="num" style={{ color: '#fbbf24' }}>
+                          {v.deviationText}
+                        </td>
+                        <td className="mono" style={{ fontSize: 11, color: isLive ? '#34d399' : '#94a3b8' }}>
+                          {isLive ? `Trực tiếp · ${v.sourceKind}` : v.sourceKind}
+                        </td>
+                        <td>
+                          {onSimulateAtAlert ? (
+                            <button
+                              type="button"
+                              className="btn"
+                              style={{ padding: '3px 8px', fontSize: 11, whiteSpace: 'nowrap' }}
+                              onClick={() => onSimulateAtAlert(v.symbol, v.ts_ms, customEvalSession || session)}
+                            >
+                              Mô phỏng khớp lệnh
+                            </button>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
 
