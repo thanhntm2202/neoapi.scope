@@ -81,6 +81,66 @@ function normalizeForeignWatchlistRows(rows: any[], effectiveProvider: string): 
   };
 }
 
+export interface RealtimeOverlayScopeParams {
+  liveOverlayEnabled: boolean;
+  realtime: ClientRealtimeState | null | undefined;
+  datasetMode: string;
+  session?: string | null;
+}
+
+export interface SessionCapabilityLike {
+  date: string;
+  hasBookSnapshots: boolean;
+  hasRawReplay?: boolean;
+}
+
+/**
+ * Determines whether the global SSE `realtime` snapshot should override the selected static session.
+ * - `AUTO_RAW_STREAM` is an explicit sample replay mode activated by user click, so it applies while liveOverlayEnabled is true.
+ * - `LIVE_SSI_API` / `LIVE_NEO_API` only apply when viewing the matching LIVE dataset AND the matching live session date
+ *   (or no specific session is selected yet), preventing out-of-hours REST from blanking SYNTHETIC or historical LIVE sessions.
+ */
+export function shouldApplyRealtimeOverlay({
+  liveOverlayEnabled,
+  realtime,
+  datasetMode,
+  session,
+}: RealtimeOverlayScopeParams): boolean {
+  if (!liveOverlayEnabled || !realtime) return false;
+  if (realtime.sourceMode === 'AUTO_RAW_STREAM') return true;
+
+  const isLiveApi =
+    realtime.apiConnected &&
+    (realtime.sourceMode === 'LIVE_SSI_API' || realtime.sourceMode === 'LIVE_NEO_API');
+  if (!isLiveApi) return false;
+
+  const expectedDataset = `LIVE_${String(realtime.provider || '').toUpperCase()}`;
+  if (String(datasetMode || '').toUpperCase() !== expectedDataset) return false;
+
+  if (session && realtime.sessionDate && session !== realtime.sessionDate) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Finds the most recent session date that contains curated L1-L3 LO book snapshots.
+ */
+export function findLatestBookSession(
+  capabilities: SessionCapabilityLike[] | null | undefined,
+  sessions?: string[] | null,
+): string | null {
+  const caps = Array.isArray(capabilities) ? capabilities : [];
+  const allowedSet = Array.isArray(sessions) && sessions.length ? new Set(sessions) : null;
+  const bookCaps = caps.filter(
+    (c) => c.hasBookSnapshots && (!allowedSet || allowedSet.has(c.date)),
+  );
+  if (!bookCaps.length) return null;
+  const withRaw = bookCaps.filter((c) => c.hasRawReplay !== false);
+  const pool = withRaw.length ? withRaw : bookCaps;
+  return pool[pool.length - 1]?.date ?? null;
+}
+
 /**
  * Pure builder for effectiveSessionData:
  * - Preserves & unblocks `foreignNetVal` when provider is SSI (both live overlay and session history)
@@ -97,7 +157,7 @@ export function buildEffectiveSessionData({
   symbolSignals,
 }: BuildEffectiveSessionParams): any {
   const canOverlay = Boolean(
-    liveOverlayEnabled && realtime && (realtime.provider === provider || isLiveOverride),
+    liveOverlayEnabled && realtime && isLiveOverride,
   );
   if (!sessionData && !canOverlay) return null;
 

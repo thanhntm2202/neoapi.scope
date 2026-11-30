@@ -42,12 +42,15 @@ import {
 import { buildIntradayTapeViewModel } from '../lib/intradayTape';
 import { buildLhs5mChartModel, type LhsNowSample } from '../lib/lhsHistory';
 import { buildRawFrameViewModel } from '../lib/rawFrameDisplay';
+import { computeRankCrossSection } from '../lib/lhsRanking';
 import { LhsNowMiniChart } from '../components/LhsNowMiniChart';
+import { findLatestBookSession, type SessionCapabilityLike } from '../lib/effectiveSession';
 import type { ClientRealtimeState } from '../hooks/useRealtimeStream';
 
 interface OverviewPageProps {
   dataset: string;
   session: string;
+  sessionCapabilities?: SessionCapabilityLike[];
   sessionData: any;
   sessionLoading?: boolean;
   symbols: string[];
@@ -61,6 +64,9 @@ interface OverviewPageProps {
   onConsumePreferredTapeSym?: () => void;
   onInspectAlert?: (alertRow: { session_date: string; symbol: string; ts_ms: number; type?: string }) => void;
   onJumpToPage?: (page: 'liquidity' | 'execution-cost', symbol: string) => void;
+  onSelectSession?: (session: string) => void;
+  onSelectDataset?: (dataset: string) => void;
+  onStartSampleReplay?: () => void;
 }
 
 const TAPE_WINDOWS: { id: TapeWindowId; label: string }[] = [
@@ -96,6 +102,7 @@ const EMPTY_SYMS: string[] = [];
 export const OverviewPage: React.FC<OverviewPageProps> = ({
   dataset,
   session,
+  sessionCapabilities = [],
   sessionData,
   sessionLoading = false,
   symbols,
@@ -109,6 +116,9 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   onConsumePreferredTapeSym,
   onInspectAlert,
   onJumpToPage,
+  onSelectSession,
+  onSelectDataset,
+  onStartSampleReplay,
 }) => {
   const availableSyms = useMemo<string[]>(
     () => sessionData?.availableTapeSymbols || EMPTY_SYMS,
@@ -236,6 +246,21 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
     return () => ctrl.abort();
   }, [dataset, tapeSym, symbolsKey]);
 
+  const latestBookSession = useMemo(
+    () => findLatestBookSession(sessionCapabilities),
+    [sessionCapabilities],
+  );
+  const hasLiveBookQuotes = Boolean(
+    liveOverlayEnabled && realtimeSnapshot?.kpis?.spreadNow != null,
+  );
+  const isSessionMissingBook = Boolean(
+    session &&
+      !sessionLoading &&
+      sessionData &&
+      sessionData.sessionReadiness?.hasBookSnapshots === false &&
+      !hasLiveBookQuotes,
+  );
+
   const stopSseReplay = () => {
     if (sseSourceRef.current) {
       sseSourceRef.current.close();
@@ -249,13 +274,26 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
     setSseError('');
     setSseFrame(null);
     setSseToasts([]);
+    const curCap = sessionCapabilities.find((c) => c.date === session);
+    const currentHasBook =
+      curCap ? curCap.hasBookSnapshots : sessionData?.sessionReadiness?.hasBookSnapshots !== false;
+    let replayDataset = dataset;
+    let replaySession = session;
+    if (!currentHasBook) {
+      if (latestBookSession) {
+        replaySession = latestBookSession;
+      } else {
+        replayDataset = 'SYNTHETIC';
+        replaySession = '';
+      }
+    }
     const params = new URLSearchParams({
-      session,
       symbol: sseSymbol,
       speed: String(sseSpeed),
       startPhase: ssePhase,
     });
-    if (dataset) params.set('dataset', dataset);
+    if (replaySession) params.set('session', replaySession);
+    if (replayDataset) params.set('dataset', replayDataset);
     const es = new EventSource(`/api/stream/replay?${params.toString()}`);
     sseSourceRef.current = es;
     setSseRunning(true);
@@ -368,37 +406,26 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
   // LHS ranking at latest bar
   const { rankData, latestBarTime } = useMemo(() => {
-    const bars = (sessionData?.barsLhs || []).filter(
-      (b: any) => b.lhs !== null && Number.isFinite(b.lhs),
+    const { rows: atLatest, latestBarTime: barHm } = computeRankCrossSection(
+      sessionData?.barsLhs,
+      sessionData?.watchlist,
     );
-    const wlSet = new Set((sessionData?.watchlist || []).map((w: any) => w.symbol));
-    const filtered = bars.filter((b: any) => wlSet.has(b.symbol));
-    if (!filtered.length) return { rankData: [], latestBarTime: '' };
-    let maxMs = -Infinity;
-    let maxIso = '';
-    for (const b of filtered) {
-      if (b.bar_ts_ms > maxMs) {
-        maxMs = b.bar_ts_ms;
-        maxIso = b.bar_ts;
-      }
-    }
-    const atLatest = filtered
-      .filter((b: any) => b.bar_ts_ms === maxMs)
-      .sort((a: any, b: any) => a.lhs - b.lhs);
+    if (!atLatest.length) return { rankData: [], latestBarTime: '' };
 
     return {
-      latestBarTime: fmtVnHm(maxIso),
+      latestBarTime: barHm,
       rankData: [
         {
           type: 'bar',
           orientation: 'h',
-          x: atLatest.map((d: any) => d.lhs),
-          y: atLatest.map((d: any) => d.symbol),
+          x: atLatest.map((d) => d.lhs),
+          y: atLatest.map((d) => d.symbol),
           marker: {
-            color: atLatest.map((d: any) => (d.group === 'thin' ? C_THIN : C_LARGE)),
+            color: atLatest.map((d) => (d.group === 'thin' ? C_THIN : C_LARGE)),
           },
-          text: atLatest.map((d: any) => Number(d.lhs).toFixed(1)),
+          text: atLatest.map((d) => Number(d.lhs).toFixed(1)),
           textposition: 'outside',
+          cliponaxis: false,
           hovertemplate: '%{y}: LHS %{x:.1f}/100<extra></extra>',
         },
       ],
@@ -820,6 +847,48 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
         ]}
       />
 
+      {isSessionMissingBook && (
+        <div
+          id="overview-readiness-banner"
+          className="callout warning"
+          style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}
+        >
+          <span>
+            <strong>Phiên {session} ({dataset})</strong> ghi nhận ngoài giờ khớp lệnh HOSE (09:00–15:00): nguồn REST chỉ có giá khớp &amp; room ngoại, chưa có chào giá sổ lệnh 3 bước L1–L3 nên Spread/Độ sâu/OBI giữ trung thực bằng <strong>—</strong>.
+          </span>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {latestBookSession && latestBookSession !== session && onSelectSession && (
+              <button
+                type="button"
+                id="overview-switch-book-session-btn"
+                className="btn btn-primary"
+                onClick={() => onSelectSession(latestBookSession)}
+              >
+                Xem phiên {latestBookSession} (đủ sổ lệnh L1–L3)
+              </button>
+            )}
+            {onStartSampleReplay && (
+              <button
+                type="button"
+                className="btn"
+                onClick={onStartSampleReplay}
+              >
+                Phát lại phiên mẫu
+              </button>
+            )}
+            {dataset !== 'SYNTHETIC' && onSelectDataset && (
+              <button
+                type="button"
+                className="btn"
+                onClick={() => onSelectDataset('SYNTHETIC')}
+              >
+                Chuyển sang dữ liệu mô phỏng
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       <LhsNowMiniChart model={lhs5mModel} />
 
       {sessionData?.narrative && (
@@ -896,8 +965,8 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                 data={rankData}
                 height={330}
                 layout={{
-                  xaxis: { range: [0, 108], title: 'Liquidity Health Score (0–100)' },
-                  margin: { l: 54, r: 24, t: 24, b: 42 },
+                  xaxis: { range: [0, 118], title: 'Liquidity Health Score (0–100)' },
+                  margin: { l: 54, r: 30, t: 24, b: 42 },
                 }}
                 alt="Xếp hạng LHS của các mã được chọn tại thời điểm có dữ liệu mới nhất."
               />
@@ -1107,11 +1176,31 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
               <div className="sse-stage-box">
                 <div className="sse-stage-head">
-                  <span><span className="sse-step-num">2</span>Sổ lệnh 3 bước giá trực tiếp · {activeFrame.symbol}</span>
+                  <span>
+                    <span className="sse-step-num">2</span>Sổ lệnh 3 bước giá trực tiếp · {activeFrame.symbol}
+                    {sseMeta?.session && sseMeta.session !== session ? ` (${sseMeta.session})` : ''}
+                  </span>
                   <span className="mono" style={{ color: C_MUTED }}>
                     Mid: {activeFrame.normalized?.mid != null ? `${Math.round(activeFrame.normalized.mid).toLocaleString('en-US')} đ` : '—'}
                   </span>
                 </div>
+                {!(activeFrame.dom?.asks || []).some((l: any) => l.price != null) &&
+                  !(activeFrame.dom?.bids || []).some((l: any) => l.price != null) && (
+                    <div
+                      className="callout info"
+                      style={{ marginBottom: 6, padding: '6px 10px', fontSize: 11.5, justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}
+                    >
+                      <span>Ngoài giờ khớp lệnh (09:00–15:00) — luồng REST hiện tại chưa có chào giá L1–L3.</span>
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ padding: '2px 8px', fontSize: 11 }}
+                        onClick={startSseReplay}
+                      >
+                        <Play size={11} /> Phát lại L1–L3
+                      </button>
+                    </div>
+                  )}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                   {(activeFrame.dom?.asks || []).map((l: any) => {
                     const pct = l.vol && activeFrame.dom?.maxVol ? Math.min(100, (l.vol / activeFrame.dom.maxVol) * 100) : 0;
@@ -2004,6 +2093,11 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           focusRow={activeHudRow}
           loading={tapeLoading && !usingLiveTape}
           windowLabel={TAPE_WINDOWS.find((w) => w.id === tapeWindow)?.label}
+          emptyHint={
+            isSessionMissingBook
+              ? `Phiên ${session} ngoài giờ khớp lệnh nên chỉ có giá khớp/OHLC, chưa có sổ chào giá L1–L3 cho ${tapeSym}.${latestBookSession ? ` Chọn phiên ${latestBookSession} hoặc bấm "Phát lại phiên mẫu" để xem áp lực sổ lệnh đầy đủ.` : ''}`
+              : undefined
+          }
         />
       )}
 

@@ -43,7 +43,7 @@ import {
 } from './lib/symbolFilter';
 import { filterSymbolsByQuery } from './lib/tradingview';
 import { appendLhsNowSample, type LhsNowSample } from './lib/lhsHistory';
-import { buildEffectiveSessionData } from './lib/effectiveSession';
+import { buildEffectiveSessionData, shouldApplyRealtimeOverlay } from './lib/effectiveSession';
 import {
   computeOfflineReconnectDelayMs,
   isLiveStatusOffline,
@@ -248,10 +248,6 @@ export function App() {
   useEffect(() => {
     void loadBootstrap();
   }, [loadBootstrap]);
-
-  useEffect(() => {
-    if (boot?.settings?.mode === 'LIVE') setAutoRefresh(true);
-  }, [boot?.settings?.mode]);
 
   const bootLoaded = Boolean(boot);
   const bootDatasetMode = boot?.settings?.dataset_mode || '';
@@ -582,13 +578,24 @@ export function App() {
     };
   }, [liveIsOffline, offlineRetryAttempt, triggerSsiReconnect, handleRefresh]);
 
-  // LIVE: đồng bộ RAW → curated → phân tích rồi làm mới dashboard mỗi 5 giây
+  // LIVE (opt-in): đồng bộ RAW → curated mỗi 30 giây mà không xóa trắng cache khi chưa có dữ liệu mới
   useEffect(() => {
     if (!autoRefresh || boot?.settings?.mode !== 'LIVE') return;
     const timer = window.setInterval(async () => {
+      let shouldReload = false;
       try {
         const qs = dataset ? `?dataset=${encodeURIComponent(dataset)}` : '';
-        await fetch(`/api/live-sync${qs}`, { method: 'POST' }).catch(() => {});
+        const syncRes = await fetch(`/api/live-sync${qs}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ auto: true }),
+        }).catch(() => null);
+        if (syncRes && syncRes.ok) {
+          const syncJson = await syncRes.json().catch(() => null);
+          if ((syncJson?.flushedCount ?? 0) > 0 || syncJson?.autoStatus?.lastStatus === 'completed') {
+            shouldReload = true;
+          }
+        }
         const res = await fetch(`/api/live-status${qs}`);
         if (res.ok) {
           const data = await res.json();
@@ -597,10 +604,12 @@ export function App() {
       } catch {
         // ignore transient polling error
       }
-      await handleRefresh(false);
-    }, 5000);
+      if (shouldReload) {
+        await loadBootstrap(dataset);
+      }
+    }, 30_000);
     return () => window.clearInterval(timer);
-  }, [autoRefresh, boot?.settings?.mode, dataset, handleRefresh]);
+  }, [autoRefresh, boot?.settings?.mode, dataset, loadBootstrap]);
 
   const handleDatasetChange = useCallback(
     async (newDs: string) => {
@@ -636,6 +645,10 @@ export function App() {
     },
     [handleDatasetChange],
   );
+  const handleStartSampleReplay = useCallback(() => {
+    setLiveOverlayEnabled(true);
+    void sendRtControl('use_raw_stream');
+  }, [sendRtControl]);
   const handleInspectAlert = useCallback(
     (a: { session_date: string; symbol: string; ts_ms: number; type?: string }) => {
       setFocusedAlert({
@@ -698,25 +711,22 @@ export function App() {
   const largeSet = useMemo(() => new Set<string>(largeList), [largeList]);
   const allSymsList: string[] = useMemo(() => boot?.allSymbols || [], [boot]);
 
-  const isLiveOverride = Boolean(
-    liveOverlayEnabled &&
-      realtime?.apiConnected &&
-      (realtime.sourceMode === 'LIVE_SSI_API' || realtime.sourceMode === 'LIVE_NEO_API'),
-  );
+  const isLiveOverride = shouldApplyRealtimeOverlay({
+    liveOverlayEnabled,
+    realtime,
+    datasetMode,
+    session,
+  });
   const effectiveProvider = isLiveOverride && realtime ? realtime.provider : provider;
   const effectiveSessionLabel =
     isLiveOverride && realtime?.sessionDate ? realtime.sessionDate : session || '—';
 
   const activeSymbolSignals = useMemo(() => {
-    if (
-      liveOverlayEnabled &&
-      realtime?.symbolSignals?.length &&
-      (realtime.provider === provider || isLiveOverride)
-    ) {
+    if (isLiveOverride && realtime?.symbolSignals?.length) {
       return realtime.symbolSignals;
     }
     return symbolSignals;
-  }, [liveOverlayEnabled, realtime?.symbolSignals, realtime?.provider, provider, isLiveOverride, symbolSignals]);
+  }, [isLiveOverride, realtime?.symbolSignals, symbolSignals]);
 
   const signalBySymbol = useMemo(() => {
     const m = new Map<string, SymbolSignal>();
@@ -1680,6 +1690,7 @@ export function App() {
             <OverviewPage
               dataset={datasetMode}
               session={session}
+              sessionCapabilities={bootSessionCapabilities}
               sessionData={effectiveSessionData}
               sessionLoading={sessionLoading}
               symbols={symbols}
@@ -1687,12 +1698,15 @@ export function App() {
               provider={effectiveProvider}
               liveStatus={liveStatus}
               realtimeSnapshot={realtime as ClientRealtimeState | null}
-              liveOverlayEnabled={liveOverlayEnabled}
+              liveOverlayEnabled={isLiveOverride}
               lhsNowSamples={lhsNowSamples}
               preferredTapeSym={preferredTapeSym}
               onConsumePreferredTapeSym={handleConsumePreferredTapeSym}
               onInspectAlert={handleInspectAlert}
               onJumpToPage={handleJumpToPage}
+              onSelectSession={handleSelectSession}
+              onSelectDataset={handleSelectDataset}
+              onStartSampleReplay={handleStartSampleReplay}
             />
           )}
           {page === 'liquidity' && (
@@ -1705,7 +1719,7 @@ export function App() {
               symbols={symbols}
               results={boot.results}
               realtimeSnapshot={realtime as ClientRealtimeState | null}
-              liveOverlayEnabled={liveOverlayEnabled}
+              liveOverlayEnabled={isLiveOverride}
               preferredSym={preferredSym}
               onConsumePreferredSym={handleConsumePreferredSym}
             />
@@ -1724,7 +1738,7 @@ export function App() {
               settings={settings}
               sessionAlerts={effectiveDayAlerts}
               realtimeSnapshot={realtime as ClientRealtimeState | null}
-              liveOverlayEnabled={liveOverlayEnabled}
+              liveOverlayEnabled={isLiveOverride}
               preferredSym={preferredSym}
               onConsumePreferredSym={handleConsumePreferredSym}
               preferredTsMs={preferredExecTsMs}
@@ -1739,7 +1753,7 @@ export function App() {
               results={boot.results}
               mode={mode}
               realtimeSnapshot={realtime as ClientRealtimeState | null}
-              liveOverlayEnabled={liveOverlayEnabled}
+              liveOverlayEnabled={isLiveOverride}
               focusedAlert={focusedAlert}
               onConsumeFocusedAlert={handleConsumeFocusedAlert}
               onSimulateAtAlert={handleSimulateAtAlert}

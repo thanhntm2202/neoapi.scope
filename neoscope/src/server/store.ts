@@ -431,6 +431,45 @@ export function formatVnTimeOnly(iso: string): string {
   }).format(d);
 }
 
+export function snapsContainLoBookQuotes(rows: Record<string, any>[]): boolean {
+  for (let i = 0; i < rows.length; i++) {
+    const s = rows[i];
+    if (
+      (s.session === 'LO_AM' || s.session === 'LO_PM') &&
+      s.mid !== null &&
+      s.mid !== undefined &&
+      Number.isFinite(Number(s.mid)) &&
+      s.bid1 !== null &&
+      s.bid1 !== undefined &&
+      s.ask1 !== null &&
+      s.ask1 !== undefined
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function inspectSessionHasBookSnapshots(curatedDir: string, rawDir: string): boolean {
+  if (
+    fs.existsSync(path.join(curatedDir, 'snapshots.parquet')) ||
+    fs.existsSync(path.join(rawDir, 'ssi_quote.jsonl.gz'))
+  ) {
+    return true;
+  }
+  const jsonGzPath = path.join(curatedDir, 'snapshots.json.gz');
+  if (!fs.existsSync(jsonGzPath)) return false;
+  try {
+    const stat = fs.statSync(jsonGzPath);
+    if (stat.size > 5 * 1024 * 1024) return true;
+    const parsed = JSON.parse(zlib.gunzipSync(fs.readFileSync(jsonGzPath)).toString('utf-8'));
+    if (!Array.isArray(parsed) || parsed.length === 0) return false;
+    return snapsContainLoBookQuotes(parsed);
+  } catch {
+    return false;
+  }
+}
+
 class DataCache {
   private snapsBySession = new Map<string, SnapRow[]>();
   private barsBySession = new Map<string, BarRow[]>();
@@ -439,6 +478,7 @@ class DataCache {
   private summaryCache = new Map<string, Record<string, any>>();
   private qualityCache = new Map<string, { quality: Record<string, any>[]; quality_meta: Record<string, any>[] }>();
   private manifestsCache = new Map<string, Record<string, any>[]>();
+  private sessionBookCache = new Map<string, { mtimeMs: number; hasBook: boolean }>();
 
   clear() {
     this.snapsBySession.clear();
@@ -448,6 +488,7 @@ class DataCache {
     this.summaryCache.clear();
     this.qualityCache.clear();
     this.manifestsCache.clear();
+    this.sessionBookCache.clear();
   }
 
   getSummary(settings: NeoScopeSettings): Record<string, any> {
@@ -522,19 +563,21 @@ class DataCache {
     const dirs = listSessionDirs(settings.dataset_mode);
     return dirs.map((d) => {
       const cachedSnaps = this.snapsBySession.get(`${settings.dataset_mode}:${d.date}`);
-      const hasSnapFile =
-        fs.existsSync(path.join(d.curatedDir, 'snapshots.parquet')) ||
-        fs.existsSync(path.join(d.curatedDir, 'snapshots.json.gz'));
-      const hasBookSnapshots = cachedSnaps
-        ? cachedSnaps.some(
-            (s) =>
-              (s.session === 'LO_AM' || s.session === 'LO_PM') &&
-              s.mid !== null &&
-              Number.isFinite(s.mid) &&
-              s.bid1 !== null &&
-              s.ask1 !== null,
-          )
-        : hasSnapFile;
+      let hasBookSnapshots: boolean;
+      if (cachedSnaps) {
+        hasBookSnapshots = snapsContainLoBookQuotes(cachedSnaps);
+      } else {
+        const jsonGzPath = path.join(d.curatedDir, 'snapshots.json.gz');
+        const cacheKey = `${d.curatedDir}:${d.rawDir}`;
+        const mtimeMs = fs.existsSync(jsonGzPath) ? fs.statSync(jsonGzPath).mtimeMs : -1;
+        const cachedProbe = this.sessionBookCache.get(cacheKey);
+        if (cachedProbe && cachedProbe.mtimeMs === mtimeMs) {
+          hasBookSnapshots = cachedProbe.hasBook;
+        } else {
+          hasBookSnapshots = inspectSessionHasBookSnapshots(d.curatedDir, d.rawDir);
+          this.sessionBookCache.set(cacheKey, { mtimeMs, hasBook: hasBookSnapshots });
+        }
+      }
       return {
         date: d.date,
         name: d.name,

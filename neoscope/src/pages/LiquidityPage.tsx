@@ -266,6 +266,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
         },
         text: sorted.map((d: any) => Number(d.lhs).toFixed(1)),
         textposition: 'outside',
+        cliponaxis: false,
         hovertemplate: '%{y}: LHS %{x:.1f}/100<extra></extra>',
       },
     ];
@@ -504,7 +505,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
     const rawList: any[] = sessionData?.watchlist || [];
     const symSet = new Set(symbols);
     const filtered = symbols.length ? rawList.filter((w) => symSet.has(w.symbol)) : rawList;
-    const latestTickMap = realtimeSnapshot?.latestTickBySymbol || {};
+    const latestTickMap = liveOverlayEnabled ? realtimeSnapshot?.latestTickBySymbol || {} : {};
 
     const enriched = filtered.map((w) => {
       const sym = String(w.symbol);
@@ -566,7 +567,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
       medL3Bps: med(sorted.map((r) => r.spreadL3Bps)),
       medStepBps: med(sorted.map((r) => r.spreadStepBps)),
     };
-  }, [sessionData?.watchlist, symbols, realtimeSnapshot?.latestTickBySymbol, wlSortKey, wlSortDir]);
+  }, [sessionData?.watchlist, symbols, liveOverlayEnabled, realtimeSnapshot?.latestTickBySymbol, wlSortKey, wlSortDir]);
 
   const toggleWlSort = (key: WatchlistSortKey) => {
     if (wlSortKey === key) {
@@ -905,8 +906,8 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
             height={360}
             title="Xếp hạng sức khỏe thanh khoản tại thời điểm chọn"
             layout={{
-              xaxis: { range: [0, 108], title: 'Liquidity Health Score (0–100)' },
-              margin: { l: 58, r: 28, t: 52, b: 44 },
+              xaxis: { range: [0, 118], title: 'Liquidity Health Score (0–100)' },
+              margin: { l: 58, r: 32, t: 52, b: 44 },
             }}
             alt="Xếp hạng điểm sức khỏe thanh khoản giữa các mã tại thời điểm đã chọn."
           />

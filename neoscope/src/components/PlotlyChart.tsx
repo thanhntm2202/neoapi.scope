@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import Plotly from 'plotly.js-dist-min';
 import { C_GRID, C_TEXT } from '../lib/format';
+import { decidePlotSchedule } from '../lib/plotlySchedule';
 
 interface PlotlyChartProps {
   data: any[];
@@ -19,6 +20,14 @@ interface PlotlyChartProps {
   }) => void;
 }
 
+interface QueuedPlotRequest {
+  data: any[];
+  mergedLayout: Record<string, any>;
+  sig: string;
+}
+
+const MIN_PLOT_INTERVAL_MS = 450;
+
 export const PlotlyChart: React.FC<PlotlyChartProps> = ({
   data,
   layout = {},
@@ -32,22 +41,207 @@ export const PlotlyChart: React.FC<PlotlyChartProps> = ({
   const elRef = useRef<HTMLDivElement | null>(null);
   const isMountedRef = useRef(true);
   const renderPromiseRef = useRef<Promise<any> | null>(null);
-  const lastRenderSigRef = useRef<{
-    dataJson: string;
-    layoutJson: string;
-    height: number;
-    title: string | null;
-    crosshair: boolean;
-  } | null>(null);
+  const renderedSigRef = useRef<string | null>(null);
+  const queuedRequestRef = useRef<QueuedPlotRequest | null>(null);
   const lastPlotTimeRef = useRef<number>(0);
+  const rafIdRef = useRef<number | null>(null);
+  const throttleTimerRef = useRef<number | null>(null);
   const onHoverRef = useRef(onHoverX);
   onHoverRef.current = onHoverX;
   const onClickRef = useRef(onClickPoint);
   onClickRef.current = onClickPoint;
 
+  const handleHoverRef = useRef((ev: any) => {
+    if (!isMountedRef.current || !onHoverRef.current) return;
+    const pt = ev?.points?.[0];
+    if (pt && pt.x !== undefined && pt.x !== null) {
+      onHoverRef.current(String(pt.x));
+    }
+  });
+  const handleUnhoverRef = useRef(() => {
+    if (!isMountedRef.current) return;
+    onHoverRef.current?.(null);
+  });
+  const handleClickRef = useRef((ev: any) => {
+    if (!isMountedRef.current || !onClickRef.current) return;
+    const pt = ev?.points?.[0];
+    if (!pt) return;
+    onClickRef.current({
+      x: pt.x,
+      y: pt.y,
+      customdata: pt.customdata,
+      curveNumber: pt.curveNumber,
+      pointIndex: pt.pointIndex,
+    });
+  });
+
+  const scheduleFlushRef = useRef<() => void>(() => {});
+
+  const flushPlotRef = useRef(() => {
+    rafIdRef.current = null;
+    const el = elRef.current;
+    const req = queuedRequestRef.current;
+    if (!el || !req || !isMountedRef.current || !el.isConnected) return;
+
+    const plotlyEl = el as any;
+    renderedSigRef.current = req.sig;
+    lastPlotTimeRef.current = performance.now();
+
+    try {
+      const plotPromise = Promise.resolve(
+        Plotly.react(el, req.data, req.mergedLayout, {
+          responsive: true,
+          displayModeBar: 'hover',
+          displaylogo: false,
+          modeBarButtonsToRemove: ['lasso2d', 'select2d'],
+        }),
+      )
+        .then(() => {
+          if (isMountedRef.current && el.isConnected && typeof plotlyEl.on === 'function') {
+            if (typeof plotlyEl.removeListener === 'function') {
+              plotlyEl.removeListener('plotly_hover', handleHoverRef.current);
+              plotlyEl.removeListener('plotly_unhover', handleUnhoverRef.current);
+              plotlyEl.removeListener('plotly_click', handleClickRef.current);
+            }
+            plotlyEl.on('plotly_hover', handleHoverRef.current);
+            plotlyEl.on('plotly_unhover', handleUnhoverRef.current);
+            plotlyEl.on('plotly_click', handleClickRef.current);
+          }
+          const latestReq = queuedRequestRef.current;
+          if (isMountedRef.current && el.isConnected && latestReq && latestReq.sig !== req.sig) {
+            scheduleFlushRef.current();
+          }
+        })
+        .catch(() => {
+          if (renderedSigRef.current === req.sig) {
+            renderedSigRef.current = null;
+          }
+        });
+      renderPromiseRef.current = plotPromise;
+    } catch {
+      if (renderedSigRef.current === req.sig) {
+        renderedSigRef.current = null;
+      }
+    }
+  });
+
+  scheduleFlushRef.current = () => {
+    const el = elRef.current;
+    const req = queuedRequestRef.current;
+    if (!el || !req || !isMountedRef.current) return;
+
+    const decision = decidePlotSchedule(req.sig, {
+      renderedSig: renderedSigRef.current,
+      hasDomRendered: el.children.length > 0 && Boolean((el as any).layout),
+      hasPendingTimer: rafIdRef.current !== null || throttleTimerRef.current !== null,
+      lastPlotTimeMs: lastPlotTimeRef.current,
+      nowMs: performance.now(),
+      minIntervalMs: MIN_PLOT_INTERVAL_MS,
+    });
+
+    if (decision.action === 'skip' || decision.action === 'coalesce') {
+      return;
+    }
+    if (decision.action === 'raf') {
+      rafIdRef.current = window.requestAnimationFrame(() => {
+        flushPlotRef.current();
+      });
+      return;
+    }
+    throttleTimerRef.current = window.setTimeout(() => {
+      throttleTimerRef.current = null;
+      if (!isMountedRef.current) return;
+      if (rafIdRef.current === null) {
+        rafIdRef.current = window.requestAnimationFrame(() => {
+          flushPlotRef.current();
+        });
+      }
+    }, decision.delayMs);
+  };
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    const el = elRef.current;
+    if (!el) return;
+
+    let lastWidth = el.clientWidth;
+    let resizeTimer: number | null = null;
+    const safeResize = () => {
+      if (
+        !isMountedRef.current ||
+        !el.isConnected ||
+        el.offsetParent === null ||
+        el.clientWidth <= 0 ||
+        el.clientHeight <= 0
+      ) {
+        return;
+      }
+      if (el.clientWidth === lastWidth) return;
+      lastWidth = el.clientWidth;
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => {
+        resizeTimer = null;
+        if (!isMountedRef.current || !el.isConnected) return;
+        try {
+          Promise.resolve(Plotly.Plots.resize(el)).catch(() => {});
+        } catch {
+          // Ignore resize during teardown
+        }
+      }, 150);
+    };
+
+    const ro = new ResizeObserver(safeResize);
+    ro.observe(el);
+    window.addEventListener('resize', safeResize);
+
+    return () => {
+      isMountedRef.current = false;
+      renderedSigRef.current = null;
+      lastPlotTimeRef.current = 0;
+
+      if (rafIdRef.current !== null) {
+        window.cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+      if (throttleTimerRef.current !== null) {
+        window.clearTimeout(throttleTimerRef.current);
+        throttleTimerRef.current = null;
+      }
+      if (resizeTimer !== null) {
+        window.clearTimeout(resizeTimer);
+        resizeTimer = null;
+      }
+      ro.disconnect();
+      window.removeEventListener('resize', safeResize);
+
+      const plotlyEl = el as any;
+      if (typeof plotlyEl.removeListener === 'function') {
+        plotlyEl.removeListener('plotly_hover', handleHoverRef.current);
+        plotlyEl.removeListener('plotly_unhover', handleUnhoverRef.current);
+        plotlyEl.removeListener('plotly_click', handleClickRef.current);
+      }
+
+      const pending = renderPromiseRef.current;
+      const purgeSafely = () => {
+        if (isMountedRef.current) return;
+        try {
+          Plotly.purge(el);
+        } catch {
+          // Ignore purge if DOM node was already cleaned up
+        }
+      };
+      if (pending) {
+        Promise.resolve(pending).finally(purgeSafely);
+      } else {
+        purgeSafely();
+      }
+    };
+  }, []);
+
   useEffect(() => {
     const el = elRef.current;
     if (!el) return;
+
     let dataJson = '';
     let layoutJson = '';
     try {
@@ -57,19 +251,7 @@ export const PlotlyChart: React.FC<PlotlyChartProps> = ({
       dataJson = String(Math.random());
       layoutJson = String(Math.random());
     }
-    const prevSig = lastRenderSigRef.current;
-    if (
-      prevSig &&
-      prevSig.dataJson === dataJson &&
-      prevSig.layoutJson === layoutJson &&
-      prevSig.height === height &&
-      prevSig.title === title &&
-      prevSig.crosshair === crosshair
-    ) {
-      return;
-    }
-    lastRenderSigRef.current = { dataJson, layoutJson, height, title, crosshair };
-    let cancelled = false;
+    const nextSig = `${dataJson}|${layoutJson}|${height}|${title ?? ''}|${crosshair}`;
 
     const spikeOpts = crosshair
       ? {
@@ -171,161 +353,13 @@ export const PlotlyChart: React.FC<PlotlyChartProps> = ({
       };
     }
 
-    const plotlyEl = el as any;
-    const handleHover = (ev: any) => {
-      if (cancelled || !isMountedRef.current || !onHoverRef.current) return;
-      const pt = ev?.points?.[0];
-      if (pt && pt.x !== undefined && pt.x !== null) {
-        onHoverRef.current(String(pt.x));
-      }
+    queuedRequestRef.current = {
+      data,
+      mergedLayout,
+      sig: nextSig,
     };
-    const handleUnhover = () => {
-      if (cancelled || !isMountedRef.current) return;
-      onHoverRef.current?.(null);
-    };
-    const handleClick = (ev: any) => {
-      if (cancelled || !isMountedRef.current || !onClickRef.current) return;
-      const pt = ev?.points?.[0];
-      if (!pt) return;
-      onClickRef.current({
-        x: pt.x,
-        y: pt.y,
-        customdata: pt.customdata,
-        curveNumber: pt.curveNumber,
-        pointIndex: pt.pointIndex,
-      });
-    };
-
-    const runPlot = () => {
-      if (cancelled || !isMountedRef.current || !el.isConnected) return;
-      lastPlotTimeRef.current = performance.now();
-      try {
-        const plotPromise = Promise.resolve(
-          Plotly.react(el, data, mergedLayout, {
-            responsive: true,
-            displayModeBar: 'hover',
-            displaylogo: false,
-            modeBarButtonsToRemove: ['lasso2d', 'select2d'],
-          }),
-        )
-          .then(() => {
-            if (!cancelled && isMountedRef.current && el.isConnected && typeof plotlyEl.on === 'function') {
-              if (typeof plotlyEl.removeListener === 'function') {
-                plotlyEl.removeListener('plotly_hover', handleHover);
-                plotlyEl.removeListener('plotly_unhover', handleUnhover);
-                plotlyEl.removeListener('plotly_click', handleClick);
-              }
-              plotlyEl.on('plotly_hover', handleHover);
-              plotlyEl.on('plotly_unhover', handleUnhover);
-              plotlyEl.on('plotly_click', handleClick);
-            }
-          })
-          .catch(() => {
-            // Ignore transient Plotly abort during rapid unmount
-          });
-        renderPromiseRef.current = plotPromise;
-      } catch {
-        // Ignore synchronous Plotly guard error during unmount
-      }
-    };
-
-    let rafId: number | null = null;
-    let throttleTimer: number | null = null;
-    const elapsed = performance.now() - lastPlotTimeRef.current;
-    const minIntervalMs = 2500;
-    if (lastPlotTimeRef.current === 0 || elapsed >= minIntervalMs) {
-      rafId = window.requestAnimationFrame(() => {
-        rafId = null;
-        runPlot();
-      });
-    } else {
-      throttleTimer = window.setTimeout(() => {
-        throttleTimer = null;
-        rafId = window.requestAnimationFrame(() => {
-          rafId = null;
-          runPlot();
-        });
-      }, Math.max(80, minIntervalMs - elapsed));
-    }
-
-    let lastWidth = el.clientWidth;
-    let resizeTimer: number | null = null;
-    const safeResize = () => {
-      if (
-        cancelled ||
-        !isMountedRef.current ||
-        !el ||
-        !el.isConnected ||
-        el.offsetParent === null ||
-        el.clientWidth <= 0 ||
-        el.clientHeight <= 0
-      ) {
-        return;
-      }
-      if (el.clientWidth === lastWidth) return;
-      lastWidth = el.clientWidth;
-      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
-      resizeTimer = window.setTimeout(() => {
-        resizeTimer = null;
-        if (cancelled || !isMountedRef.current || !el.isConnected) return;
-        try {
-          Promise.resolve(Plotly.Plots.resize(el)).catch(() => {});
-        } catch {
-          // Ignore resize during teardown
-        }
-      }, 150);
-    };
-
-    const ro = new ResizeObserver(safeResize);
-    ro.observe(el);
-    window.addEventListener('resize', safeResize);
-
-    return () => {
-      cancelled = true;
-      if (rafId !== null) {
-        window.cancelAnimationFrame(rafId);
-        rafId = null;
-      }
-      if (throttleTimer !== null) {
-        window.clearTimeout(throttleTimer);
-        throttleTimer = null;
-      }
-      if (resizeTimer !== null) {
-        window.clearTimeout(resizeTimer);
-        resizeTimer = null;
-      }
-      ro.disconnect();
-      window.removeEventListener('resize', safeResize);
-      if (typeof plotlyEl.removeListener === 'function') {
-        plotlyEl.removeListener('plotly_hover', handleHover);
-        plotlyEl.removeListener('plotly_unhover', handleUnhover);
-        plotlyEl.removeListener('plotly_click', handleClick);
-      }
-    };
+    scheduleFlushRef.current();
   }, [data, layout, height, title, crosshair]);
-
-  useEffect(() => {
-    isMountedRef.current = true;
-    const el = elRef.current;
-    return () => {
-      isMountedRef.current = false;
-      lastRenderSigRef.current = null;
-      const pending = renderPromiseRef.current;
-      const purgeSafely = () => {
-        if (!el || isMountedRef.current) return;
-        try {
-          Plotly.purge(el);
-        } catch {
-          // Ignore purge if DOM node was already cleaned up
-        }
-      };
-      if (pending) {
-        Promise.resolve(pending).finally(purgeSafely);
-      } else {
-        purgeSafely();
-      }
-    };
-  }, []);
 
   return (
     <div

@@ -14,6 +14,7 @@ interface OrderBookImbalanceProps {
   focusRow?: BookSnapLike | null;
   loading?: boolean;
   windowLabel?: string;
+  emptyHint?: React.ReactNode;
 }
 
 const REGIME_BADGE: Record<
@@ -65,6 +66,7 @@ export const OrderBookImbalance: React.FC<OrderBookImbalanceProps> = ({
   focusRow = null,
   loading = false,
   windowLabel,
+  emptyHint,
 }) => {
   const analysis = useMemo(
     () => analyzeOrderBookImbalance(rows, symbol, focusRow),
@@ -439,8 +441,10 @@ export const OrderBookImbalance: React.FC<OrderBookImbalanceProps> = ({
           </div>
         </div>
       ) : (
-        <div className="callout info">
-          Không có dữ liệu áp lực sổ lệnh cho {symbol} trong khung thời gian đang chọn.
+        <div className="callout info" style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+          <span>
+            {emptyHint ?? `Không có dữ liệu áp lực sổ lệnh cho ${symbol} trong khung thời gian đang chọn.`}
+          </span>
         </div>
       )}
     </section>

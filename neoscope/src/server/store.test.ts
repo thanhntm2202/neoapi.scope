@@ -3,9 +3,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import zlib from 'node:zlib';
 import {
   dedupeSessionDirs,
   hasRawReplayFiles,
+  inspectSessionHasBookSnapshots,
   normalizeLegacyVndBar,
   normalizeLegacyVndSnap,
 } from './store.ts';
@@ -102,4 +104,32 @@ test('normalizeLegacyVndSnap and normalizeLegacyVndBar rescale 1000x SSI prices 
   assert.equal(legacyBar.mid_close, 9_940);
   assert.equal(legacyBar.depth_bid_vnd, 100_000_000);
   assert.equal(legacyBar.d_val, 74_414_976);
+});
+
+test('inspectSessionHasBookSnapshots detects REST-only snapshots.json.gz without LO book quotes', () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'neoscope-store-book-'));
+  try {
+    const restCurated = path.join(tmpRoot, 'curated_rest');
+    const restRaw = path.join(tmpRoot, 'raw_rest');
+    fs.mkdirSync(restCurated, { recursive: true });
+    fs.mkdirSync(restRaw, { recursive: true });
+    const restPayload = JSON.stringify([
+      { symbol: 'FPT', session: 'CLOSE', mid: null, bid1: null, ask1: null, last_price: 96000 },
+      { symbol: 'HPG', session: 'LO_PM', mid: null, bid1: null, ask1: null, last_price: 26800 },
+    ]);
+    fs.writeFileSync(path.join(restCurated, 'snapshots.json.gz'), zlib.gzipSync(restPayload));
+    assert.equal(inspectSessionHasBookSnapshots(restCurated, restRaw), false);
+
+    const bookCurated = path.join(tmpRoot, 'curated_book');
+    const bookRaw = path.join(tmpRoot, 'raw_book');
+    fs.mkdirSync(bookCurated, { recursive: true });
+    fs.mkdirSync(bookRaw, { recursive: true });
+    const bookPayload = JSON.stringify([
+      { symbol: 'FPT', session: 'LO_AM', mid: 96050, bid1: 96000, ask1: 96100 },
+    ]);
+    fs.writeFileSync(path.join(bookCurated, 'snapshots.json.gz'), zlib.gzipSync(bookPayload));
+    assert.equal(inspectSessionHasBookSnapshots(bookCurated, bookRaw), true);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 });

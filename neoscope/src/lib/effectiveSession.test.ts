@@ -1,18 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildEffectiveSessionData } from './effectiveSession';
+import {
+  buildEffectiveSessionData,
+  findLatestBookSession,
+  shouldApplyRealtimeOverlay,
+} from './effectiveSession';
 
-function makeRealtime(provider: 'SSI' | 'NEO') {
+function makeRealtime(
+  provider: 'SSI' | 'NEO',
+  overrides: Partial<{ sourceMode: string; sessionDate: string; apiConnected: boolean }> = {},
+) {
   return {
     seq: 12,
     running: true,
     paused: false,
     speed: 1,
-    sourceMode: provider === 'SSI' ? 'LIVE_SSI_API' : 'LIVE_NEO_API',
+    sourceMode: overrides.sourceMode ?? (provider === 'SSI' ? 'LIVE_SSI_API' : 'LIVE_NEO_API'),
     provider,
-    sessionDate: '2026-11-27',
+    sessionDate: overrides.sessionDate ?? '2026-11-27',
     symbol: 'HPG',
-    apiConnected: true,
+    apiConnected: overrides.apiConnected ?? true,
     apiState: 'STREAMING',
     eventsProcessed: 100,
     ticksPerSec: 12.5,
@@ -151,4 +158,78 @@ test('buildEffectiveSessionData marks non-SSI foreignNetVal as CONFIRMED_SEMANTI
   assert.equal(out.watchlist[0].foreignNetSemantics, 'CONFIRMED_SEMANTICS');
   assert.equal(out.foreignNetMeta.rawUninferred, false);
   assert.match(out.narrative.bullets[3], /mua ròng/);
+});
+
+test('shouldApplyRealtimeOverlay scopes LIVE API to matching LIVE dataset and session date', () => {
+  const ssiLiveRt = makeRealtime('SSI', { sourceMode: 'LIVE_SSI_API', sessionDate: '2026-11-30' });
+  const rawStreamRt = makeRealtime('SSI', {
+    sourceMode: 'AUTO_RAW_STREAM',
+    sessionDate: '2026-11-16',
+    apiConnected: false,
+  });
+
+  // 1) SYNTHETIC must NOT be hijacked by background out-of-hours LIVE_SSI_API
+  assert.equal(
+    shouldApplyRealtimeOverlay({
+      liveOverlayEnabled: true,
+      realtime: ssiLiveRt,
+      datasetMode: 'SYNTHETIC',
+      session: '2026-11-16',
+    }),
+    false,
+  );
+
+  // 2) SYNTHETIC + explicit AUTO_RAW_STREAM -> allowed
+  assert.equal(
+    shouldApplyRealtimeOverlay({
+      liveOverlayEnabled: true,
+      realtime: rawStreamRt,
+      datasetMode: 'SYNTHETIC',
+      session: '2026-11-16',
+    }),
+    true,
+  );
+
+  // 3) Historical LIVE_SSI session 2026-11-27 must NOT be overwritten by 2026-11-30 REST
+  assert.equal(
+    shouldApplyRealtimeOverlay({
+      liveOverlayEnabled: true,
+      realtime: ssiLiveRt,
+      datasetMode: 'LIVE_SSI',
+      session: '2026-11-27',
+    }),
+    false,
+  );
+
+  // 4) Matching LIVE_SSI session 2026-11-30 -> allowed
+  assert.equal(
+    shouldApplyRealtimeOverlay({
+      liveOverlayEnabled: true,
+      realtime: ssiLiveRt,
+      datasetMode: 'LIVE_SSI',
+      session: '2026-11-30',
+    }),
+    true,
+  );
+
+  // 5) User switched top bar to "Lịch sử phiên" -> always false
+  assert.equal(
+    shouldApplyRealtimeOverlay({
+      liveOverlayEnabled: false,
+      realtime: rawStreamRt,
+      datasetMode: 'SYNTHETIC',
+      session: '2026-11-16',
+    }),
+    false,
+  );
+});
+
+test('findLatestBookSession returns newest session with full L1-L3 book snapshots', () => {
+  const caps = [
+    { date: '2026-11-25', hasBookSnapshots: true, hasRawReplay: true },
+    { date: '2026-11-27', hasBookSnapshots: true, hasRawReplay: true },
+    { date: '2026-11-30', hasBookSnapshots: false, hasRawReplay: true },
+  ];
+  assert.equal(findLatestBookSession(caps), '2026-11-27');
+  assert.equal(findLatestBookSession([{ date: '2026-11-30', hasBookSnapshots: false }]), null);
 });
