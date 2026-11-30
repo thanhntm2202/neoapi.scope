@@ -133,7 +133,7 @@ def run_alerts(settings: Settings, snaps_all: pd.DataFrame) -> pd.DataFrame:
     pct_thr = float(cfg.pct_threshold)
     tail_mult = float(cfg.get("foreign_tail_mult", 3.0))
     persist_default = int(cfg.persistence_n)
-    cooldown = pd.Timedelta(seconds=float(cfg.cooldown_s))
+    cooldown = pd.to_timedelta(float(cfg.cooldown_s), unit="s")
     warmup = int(cfg.warmup_sessions)
     types = list(cfg.types)
 

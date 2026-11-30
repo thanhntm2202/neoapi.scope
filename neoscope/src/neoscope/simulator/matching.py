@@ -81,7 +81,7 @@ def simulate_order(
     if not lad.ok:
         flags.append("EMPTY_VISIBLE_BOOK")
 
-    t_end = ts0 + pd.Timedelta(seconds=horizon_s)
+    t_end = ts0 + pd.to_timedelta(horizon_s, unit="s")
     post = snaps[(snaps["ts"] > ts0) & (snaps["ts"] <= t_end)]
     n_steps = 0
     exec_time = 0.0
@@ -144,8 +144,8 @@ def generate_orders(
         # silently accept horizons whose endpoints both fall inside LUNCH.
         windows: list[tuple[pd.Timestamp, float]] = []
         for _, phase in s.groupby("session", sort=False):
-            t_min = phase["ts"].min() + pd.Timedelta(minutes=3)
-            t_max = phase["ts"].max() - pd.Timedelta(seconds=horizon_s + 30)
+            t_min = phase["ts"].min() + pd.to_timedelta(3, unit="m")
+            t_max = phase["ts"].max() - pd.to_timedelta(horizon_s + 30, unit="s")
             span = (t_max - t_min).total_seconds()
             if span > 0:
                 windows.append((t_min, span))
@@ -156,13 +156,13 @@ def generate_orders(
             offset = float(rng.uniform(0, total_span))
             for t_min, span in windows:
                 if offset < span:
-                    ts = t_min + pd.Timedelta(seconds=offset)
+                    ts = t_min + pd.to_timedelta(offset, unit="s")
                     break
                 offset -= span
             # Defensive assertion at the domain boundary: every simulated
             # horizon must stay inside one continuous HOSE session.
             if (session_of_time(ts.time()) not in {"LO_AM", "LO_PM"}
-                    or session_of_time((ts + pd.Timedelta(seconds=horizon_s)).time())
+                    or session_of_time((ts + pd.to_timedelta(horizon_s, unit="s")).time())
                     != session_of_time(ts.time())):
                 continue
             side = int(rng.choice([-1, 1]))

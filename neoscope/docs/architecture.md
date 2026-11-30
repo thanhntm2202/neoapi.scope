@@ -48,9 +48,9 @@ Tầng phân tích chỉ làm việc trên namespace dữ liệu đang được 
 | Nguồn dự phòng NEO | `src/neoscope/neo_api/` |
 | Manifest RAW và namespace | `src/neoscope/data/store.py`, `server/rawReplay.ts`, `server/liveArchive.ts` |
 | Chuẩn hóa và tạo curated | `src/neoscope/data/normalize.py`, `src/neoscope/data/pipeline.py` |
-| Đo lường, batch TWAP & kiểm chứng | `src/neoscope/finance/`, `src/neoscope/analytics/`, `server/*Math.ts`, `server/twapBatchBenchmark.ts` |
+| Đo lường, batch TWAP & kiểm chứng | `src/neoscope/finance/`, `src/neoscope/analytics/`, `server/*Math.ts`, `server/twapBatchBenchmark.ts`, `src/lib/validationReadiness.ts` |
 | Mô phỏng khớp lệnh giấy | `src/neoscope/simulator/matching.py`, `server/executionMath.ts`, `server/twapReplayMath.ts` |
 | Tin tức RSS & SSE phía máy chủ | `server/news/*`, `src/news/*` |
 | Tự động đồng bộ Walk-Forward `LIVE_SSI` | `server/liveResultsBuilder.ts`, `server/liveValidationMath.ts` |
 | Trung tâm Thông báo Cảnh báo qua Email | `server/emailAlerts.ts`, `src/components/EmailAlertModal.tsx` |
-| Dashboard nghiên cứu chỉ đọc | `server.ts`, `src/App.tsx`, `src/components/*`, `src/neoscope/app/` |
+| Dashboard nghiên cứu chỉ đọc | `server.ts` (44 REST/SSE endpoints), `src/App.tsx`, `src/components/*`, `src/neoscope/app/` |

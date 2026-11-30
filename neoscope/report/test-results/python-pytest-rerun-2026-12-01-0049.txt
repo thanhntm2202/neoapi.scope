@@ -1,0 +1,15 @@
+Command: python -W error::DeprecationWarning -m pytest -o addopts= -q
+Working directory: C:\Users\PC\Downloads\workspace\neoscope
+Python: Python 3.13.17
+Pytest: pytest 9.2.0
+Git HEAD: 4958817d5b3187afe8fab9d2ae28490d45f2dbac
+Worktree dirty before run: True
+Started: 2026-12-01 00:49:31 +07:00
+
+........................................................................ [ 39%]
+........................................................................ [ 78%]
+........................................                                 [100%]
+184 passed in 10.26s
+
+Exit code: 0
+Finished: 2026-12-01 00:49:43 +07:00

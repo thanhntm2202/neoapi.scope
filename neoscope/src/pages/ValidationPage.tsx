@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Download, Radio } from 'lucide-react';
 import { PlotlyChart } from '../components/PlotlyChart';
 import { C_ACCENT, C_BAD, C_GOOD, C_LARGE, C_THIN, downloadCsv, fmtNum, fmtVnd, MODEL_COLORS } from '../lib/format';
+import { assessPiCoverage } from '../lib/validationReadiness';
 
 interface ValidationPageProps {
   dataset?: string;
@@ -275,6 +276,9 @@ export const ValidationPage: React.FC<ValidationPageProps> = ({ dataset = '', su
   const bootFl = summary?.bootstrap_full_vs_ladder;
   const bootBeyond = summary?.bootstrap_full_vs_ladder_beyond_book;
   const covBeyond = cov.find((r) => r.group === 'ALL:beyond_book');
+  const piCoverageReadiness = covBeyond
+    ? assessPiCoverage(Number(covBeyond.coverage), Number(covBeyond.wilson_hi))
+    : 'unavailable';
 
   const exportOosReportCsv = () => {
     const outRows: any[][] = [];
@@ -518,14 +522,14 @@ export const ValidationPage: React.FC<ValidationPageProps> = ({ dataset = '', su
               Δ = {bootBeyond.delta_mae_bps >= 0 ? '+' : ''}
               {bootBeyond.delta_mae_bps.toFixed(2)} bps, CI95 [{bootBeyond.ci95_lo.toFixed(2)},{' '}
               {bootBeyond.ci95_hi.toFixed(2)}], p = {bootBeyond.p_two_sided.toFixed(3)} — đây là
-              bằng chứng THEN CHỐT.
+              bằng chứng tham khảo; chỉ có {bootBeyond.n_sessions} cụm phiên OOS nên lực kiểm định còn hạn chế.
             </div>
           </div>
         )}
       </div>
       <div className="small-caption">
         Bootstrap theo cụm phiên (không theo lệnh) vì sai số các lệnh cùng phiên tương quan chế độ
-        thị trường. Chỉ 5 cụm test → công suất thống kê hạn chế, CI rộng là trung thực.
+        thị trường. Chỉ {bootBeyond?.n_sessions ?? bootFl?.n_sessions ?? '—'} cụm test → công suất thống kê hạn chế, CI rộng là trung thực.
       </div>
 
       <div className="grid-2" style={{ marginTop: 12 }}>
@@ -573,12 +577,26 @@ export const ValidationPage: React.FC<ValidationPageProps> = ({ dataset = '', su
       </div>
 
       {covBeyond && (
-        <div className="small-caption">
+        <div
+          className={`callout ${
+            piCoverageReadiness === 'undercovered'
+              ? 'error'
+              : piCoverageReadiness === 'below-target-inconclusive'
+                ? 'warning'
+                : 'info'
+          }`}
+          style={{ marginTop: 10 }}
+        >
           Độ phủ PI 90% ở chế độ vượt sổ: <strong>{(covBeyond.coverage * 100).toFixed(1)}%</strong>{' '}
           (Wilson [{(covBeyond.wilson_lo * 100).toFixed(1)}%,{' '}
           {(covBeyond.wilson_hi * 100).toFixed(1)}%], n={covBeyond.n}). Độ phủ toàn mẫu cao hơn
           danh nghĩa vì lệnh trong sổ có PI suy biến bề rộng 0 — đã tách bạch để không ‘khoe’ độ phủ
-          ảo.
+          ảo.{' '}
+          {piCoverageReadiness === 'undercovered'
+            ? 'Cảnh báo: cận trên Wilson 95% vẫn dưới 90%; khoảng dự báo đang thiếu phủ trên mẫu này và cần hiệu chỉnh/kiểm chứng thêm.'
+            : piCoverageReadiness === 'below-target-inconclusive'
+              ? 'Ước lượng điểm thấp hơn 90%, nhưng Wilson CI còn chứa 90%; dữ liệu hiện tại chưa đủ để kết luận về độ phủ.'
+              : 'Độ phủ điểm đạt ít nhất 90%; vẫn cần xem xét cỡ mẫu và khoảng tin cậy.'}
         </div>
       )}
 
@@ -951,6 +969,19 @@ export const ValidationPage: React.FC<ValidationPageProps> = ({ dataset = '', su
             ? Number(synthObiQ5.mean_ret_bps) - Number(synthObiQ1.mean_ret_bps)
             : null);
 
+        const synthPiCov =
+          synth?.pi90BeyondBookCovPct != null
+            ? Number(synth.pi90BeyondBookCovPct) / 100
+            : synthCovBeyond?.coverage != null
+              ? Number(synthCovBeyond.coverage)
+              : null;
+        const synthPiWilsonHi =
+          synth?.pi90BeyondBookWilsonHiPct != null
+            ? Number(synth.pi90BeyondBookWilsonHiPct) / 100
+            : synthCovBeyond?.wilson_hi != null
+              ? Number(synthCovBeyond.wilson_hi)
+              : null;
+
         const benchmarkRows = [
           {
             id: 'SYNTHETIC',
@@ -968,18 +999,25 @@ export const ValidationPage: React.FC<ValidationPageProps> = ({ dataset = '', su
               (synthCovBeyond?.coverage != null ? Number(synthCovBeyond.coverage) * 100 : null),
             lhsIcOverall: synth?.lhsIcOverall ?? summary?.lhs_ic_overall ?? null,
             obiQ5MinusQ1Bps: synthObiSpread,
-            statusLabel: '5-fold OOS (Synthetic)',
-            statusGood: true,
+            statusLabel: `${synth?.testFolds ?? summary?.dataset?.test_dates?.length ?? 0}-fold OOS (Synthetic)${synthPiCov != null && synthPiCov < 0.9 ? ' · PI90 dưới mục tiêu' : ''}`,
+            statusGood: assessPiCoverage(synthPiCov, synthPiWilsonHi) === 'at-or-above-target',
           },
-          ...(extra.liveBenchmark.providers || []).map((p: any) => ({
-            ...p,
-            statusLabel: p.hasFullValidation
-              ? '4-fold OOS (Live thật)'
-              : p.sessions > 0
-                ? 'Đã có phiên · chờ đủ fold'
-                : '0 phiên · sẵn sàng nạp RAW',
-            statusGood: Boolean(p.hasFullValidation || p.sessions > 0),
-          })),
+          ...(extra.liveBenchmark.providers || []).map((p: any) => {
+            const pPiCov = p.pi90BeyondBookCovPct != null ? Number(p.pi90BeyondBookCovPct) / 100 : null;
+            const pPiWilsonHi =
+              p.pi90BeyondBookWilsonHiPct != null ? Number(p.pi90BeyondBookWilsonHiPct) / 100 : null;
+            return {
+              ...p,
+              statusLabel: p.hasFullValidation
+                ? `${p.testFolds ?? 0}-fold OOS (Live thật)${pPiCov != null && pPiCov < 0.9 ? ' · PI90 dưới mục tiêu' : ''}`
+                : p.sessions > 0
+                  ? 'Đã có phiên · chờ đủ fold'
+                  : '0 phiên · sẵn sàng nạp RAW',
+              statusGood:
+                Boolean(p.hasFullValidation) &&
+                assessPiCoverage(pPiCov, pPiWilsonHi) === 'at-or-above-target',
+            };
+          }),
         ];
 
         return (
@@ -1082,7 +1120,7 @@ export const ValidationPage: React.FC<ValidationPageProps> = ({ dataset = '', su
             so với mô phỏng.
           </li>
           <li>
-            <strong>Số cụm phiên test còn ít (5 phiên)</strong>: CI bootstrap theo cụm phiên rộng là
+            <strong>Số cụm phiên test còn ít ({bootBeyond?.n_sessions ?? bootFl?.n_sessions ?? summary?.dataset?.test_dates?.length ?? 5} phiên)</strong>: CI bootstrap theo cụm phiên rộng là
             phản ánh trung thực của cỡ mẫu.
           </li>
         </ol>

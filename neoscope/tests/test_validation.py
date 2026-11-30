@@ -116,7 +116,7 @@ def _obi_bars(n: int = 120) -> pd.DataFrame:
         ret[1:] = 10.0 * obi[:-1]  # quan hệ đơn điệu tuyệt đối
         for i in range(n):
             rows.append({"symbol": sym, "session_date": "2026-11-10",
-                         "bar_ts": pd.Timestamp("2026-11-10 10:00", tz=VN_TZ) + pd.Timedelta(minutes=i),
+                         "bar_ts": pd.Timestamp("2026-11-10 10:00", tz=VN_TZ) + pd.to_timedelta(i, unit="m"),
                          "obi_last": obi[i], "ret_bps": ret[i]})
     return pd.DataFrame(rows)
 
@@ -135,7 +135,7 @@ def test_lhs_forward_ic_perfect_negative_by_construction():
     for k in range(1, 9):
         for i in range(40):
             rows.append({"symbol": f"S{k}", "session_date": "2026-11-10",
-                         "bar_ts": pd.Timestamp("2026-11-10 10:00", tz=VN_TZ) + pd.Timedelta(minutes=i),
+                         "bar_ts": pd.Timestamp("2026-11-10 10:00", tz=VN_TZ) + pd.to_timedelta(i, unit="m"),
                          "lhs": 100.0 - 10.0 * k, "ret_bps": float(k), "d_val": 1e9})
     ic = V.lhs_forward_ic(pd.DataFrame(rows), ["2026-11-10"])
     assert len(ic) == 1

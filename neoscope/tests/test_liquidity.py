@@ -50,7 +50,7 @@ def _resilience_frame(depth_shock: float, recover_after: int | None):
             if recover_after is not None and i > 30 + recover_after:
                 depth_scale = 1.0
         v = tuple(int(x * depth_scale) for x in (1000, 2000, 3000))
-        rows.append(snap_row(t0 + pd.Timedelta(seconds=5 * i), bvol=v,
+        rows.append(snap_row(t0 + pd.to_timedelta(5 * i, unit="s"), bvol=v,
                              d_vol=1000.0 if i != 31 else 500_000.0))
     return snaps_frame(rows)
 
@@ -77,7 +77,7 @@ def test_resilience_marks_unrecovered():
 
 def test_resilience_too_short_series_returns_empty_schema():
     t0 = pd.Timestamp("2026-11-03 10:00:00", tz=VN_TZ)
-    df = snaps_frame([snap_row(t0 + pd.Timedelta(seconds=5 * i)) for i in range(10)])
+    df = snaps_frame([snap_row(t0 + pd.to_timedelta(5 * i, unit="s")) for i in range(10)])
     ep = resilience_episodes(df)
     assert ep.empty
     assert list(ep.columns) == ["ts", "pre_depth", "recover_s", "unrecovered"]

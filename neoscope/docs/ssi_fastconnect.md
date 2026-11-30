@@ -32,11 +32,11 @@ Việc chuyển đổi nhà cung cấp đòi hỏi sửa `.env` tường minh v�
 
 Bên cạnh luồng WebSocket, NeoScope tích hợp REST client riêng (`src/neoscope/ssi_api/rest.py`) — **không dùng SDK cho REST** để parser phòng thủ được kiểm thử độc lập. Đường dẫn endpoint nằm trong `settings.yaml → ssi_api.rest` vì SSI có thể đổi phiên bản đường dẫn; parser chấp nhận nhiều dạng tên trường đã công bố (camelCase/snake_case, lồng trong `data` hoặc phẳng).
 
-| Endpoint | Mục đích trong bài toán | Chuẩn hóa đầu ra |
+| Endpoint (`settings.yaml` / Market alias) | Mục đích trong bài toán | Chuẩn hóa đầu ra |
 |---|---|---|
-| `api/v3/Market/AccessToken` | OAuth2 token (`apiKey`/`apiSecret`, OTP nếu entitlement yêu cầu); cache theo TTL, làm mới trước khi hết hạn và khi gặp 401 | không lưu token ra đĩa/log |
-| `api/v3/Market/DailyOHLCHistory` | Bối cảnh giá dài hạn: đối chiếu độ lớn giá, kiểm tra lệch đơn vị nghìn đồng/VND so với luồng tick, ngưỡng biến động dài hạn | `ohlc_frame()`: một cột một đại lượng, khử lặp theo ngày, loại `close ≤ 0` |
-| `api/v3/Market/Securities` | Hợp lệ hóa watchlist trước khi đăng ký stream | `securities_frame()`/`validate_watchlist()` |
+| `api/v3/auth/token` (alias `api/v3/Market/AccessToken`) | OAuth2 token (`apiKey`/`apiSecret`, OTP nếu entitlement yêu cầu); cache theo TTL, làm mới trước khi hết hạn và khi gặp 401 | không lưu token ra đĩa/log |
+| `api/v3/data/ohlc` (alias `api/v3/Market/DailyOHLCHistory`) | Bối cảnh giá dài hạn & đối chiếu WS Curated vs REST DailyOHLC (`Δ Price bps`, `% Volume Coverage`): kiểm tra lệch đơn vị nghìn đồng/VND và độ phủ phiên | `ohlc_frame()`: một cột một đại lượng, khử lặp theo ngày, loại `close ≤ 0` |
+| `api/v3/data/securitiesByBoard` (alias `api/v3/Market/Securities`), `securitiesSummary`, `masterdata`, `indexSummary` | Hợp lệ hóa watchlist, giá trần/sàn/tham chiếu, room ngoại & chỉ số trước/trong khi đăng ký stream | `securities_frame()` / `validate_watchlist()` |
 
 Kỹ thuật dùng chung với client NEO: bộ giới hạn tần suất token-bucket (mặc định 5 RPS), cơ chế lùi thời gian (backoff) cho mã lỗi 429/5xx, báo cáo tuân thủ `compliance_report()`. Cả hai module REST đều **không có** hàm đặt/sửa/hủy lệnh — được kiểm chứng tĩnh trong `tests/test_ssi_rest.py::test_module_has_no_trading_endpoints` và `tests/test_safety.py`.
 

@@ -121,7 +121,7 @@ def t0() -> pd.Timestamp:
 @pytest.fixture
 def mini_snaps(t0) -> pd.DataFrame:
     """60 nhịp 5s của một mã, sổ lệnh không đổi — nền cho test tính tay."""
-    rows = [snap_row(t0 + pd.Timedelta(seconds=5 * i), d_vol=1000.0, d_val=1.01e8)
+    rows = [snap_row(t0 + pd.to_timedelta(5 * i, unit="s"), d_vol=1000.0, d_val=1.01e8)
             for i in range(60)]
     return snaps_frame(rows)
 

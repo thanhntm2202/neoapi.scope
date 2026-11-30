@@ -31,7 +31,7 @@ def _bars(seed_spread=None) -> pd.DataFrame:
         for i in range(N_BARS):
             rows.append({
                 "symbol": sym, "session_date": "2026-11-03", "group": "large",
-                "bar_ts": t0 + pd.Timedelta(minutes=i),
+                "bar_ts": t0 + pd.to_timedelta(i, unit="m"),
                 "spread_bps": 5.0 * (k + 1),
                 "depth_bid_vnd": (4 - k) * 1e9, "depth_ask_vnd": (4 - k) * 1e9,
                 "ret_bps": float(k + 1), "d_val": 1e9,

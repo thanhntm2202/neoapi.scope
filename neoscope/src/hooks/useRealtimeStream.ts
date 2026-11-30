@@ -14,6 +14,7 @@ import type {
 import type { RawReplayFrame } from '../../server/rawReplay';
 import type { LiveIndexRow } from '../../server/liveArchive';
 import type { SymbolSignal } from '../lib/symbolFilter';
+import type { SseLiveSyncEventPayload } from '../lib/liveAutoSync';
 
 export interface ClientRealtimeState {
   seq: number;
@@ -56,6 +57,7 @@ export function useRealtimeStream(enabled = true) {
   const [connecting, setConnecting] = useState<boolean>(enabled);
   const [error, setError] = useState<string>('');
   const [controlBusy, setControlBusy] = useState<boolean>(false);
+  const [lastLiveSyncEvent, setLastLiveSyncEvent] = useState<SseLiveSyncEventPayload | null>(null);
 
   const esRef = useRef<EventSource | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
@@ -202,6 +204,16 @@ export function useRealtimeStream(enabled = true) {
         }
       });
 
+      es.addEventListener('live_sync', (ev: MessageEvent) => {
+        if (disposed) return;
+        try {
+          const parsed = JSON.parse(ev.data) as SseLiveSyncEventPayload;
+          setLastLiveSyncEvent(parsed);
+        } catch {
+          // ignore malformed live_sync event
+        }
+      });
+
       es.addEventListener('heartbeat', () => {
         if (!disposed) {
           setConnected(true);
@@ -281,6 +293,7 @@ export function useRealtimeStream(enabled = true) {
     connecting,
     error,
     controlBusy,
+    lastLiveSyncEvent,
     sendControl,
   };
 }

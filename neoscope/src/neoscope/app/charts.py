@@ -117,7 +117,8 @@ def cost_waterfall(parts: dict[str, float], total: float) -> go.Figure:
 
 def alert_context(snaps_sym: pd.DataFrame, alert_ts: pd.Timestamp,
                   window_min: int = 10, truth_events: list[dict] | None = None) -> go.Figure:
-    t0, t1 = alert_ts - pd.Timedelta(minutes=window_min), alert_ts + pd.Timedelta(minutes=window_min)
+    window = pd.to_timedelta(window_min, unit="m")
+    t0, t1 = alert_ts - window, alert_ts + window
     g = snaps_sym[(snaps_sym["ts"] >= t0) & (snaps_sym["ts"] <= t1)]
     fig = make_subplots(rows=3, cols=1, shared_xaxes=True, row_heights=[0.45, 0.3, 0.25],
                         vertical_spacing=0.05,

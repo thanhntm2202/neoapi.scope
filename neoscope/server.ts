@@ -109,6 +109,12 @@ const ALLOWED_DOCS = new Set([
 
 let liveSyncRunning = false;
 
+function hasLocalPythonVenv(): boolean {
+  const windowsVenv = path.join(REPO_ROOT, '..', '.venv', 'Scripts', 'python.exe');
+  const unixVenv = path.join(REPO_ROOT, '..', '.venv', 'bin', 'python');
+  return Boolean(process.env.PYTHON_PATH?.trim()) || fs.existsSync(windowsVenv) || fs.existsSync(unixVenv);
+}
+
 function resolvePythonExecutable(): string {
   const configured = process.env.PYTHON_PATH?.trim();
   if (configured) return configured;
@@ -178,8 +184,35 @@ async function createServer() {
     liquidityProfileCache.clear();
   };
 
+  interface LiveSyncBroadcastPayload {
+    tsMs: number;
+    trigger: string;
+    flushedCount: number;
+    rebuilt: boolean;
+    autoStatus: ReturnType<LiveAutoValidationCoordinator['getStatus']> | null;
+  }
+  const liveSyncListeners = new Set<(payload: LiveSyncBroadcastPayload) => void>();
+  const broadcastLiveSync = (payload: LiveSyncBroadcastPayload) => {
+    for (const listener of liveSyncListeners) {
+      try {
+        listener(payload);
+      } catch {
+        // ignore broken listener
+      }
+    }
+  };
+
   const liveAutoCoordinator = new LiveAutoValidationCoordinator({
-    onRebuilt: clearAnalyticsCaches,
+    onRebuilt: () => {
+      clearAnalyticsCaches();
+      broadcastLiveSync({
+        tsMs: Date.now(),
+        trigger: 'live-auto-coordinator',
+        flushedCount: 0,
+        rebuilt: true,
+        autoStatus: liveAutoCoordinator.getStatus(),
+      });
+    },
   });
   const emailAlertService = new EmailAlertService();
 
@@ -204,13 +237,13 @@ async function createServer() {
     }
   });
 
-  // Trigger non-blocking auto check at startup and every 5 minutes for new LIVE_SSI sessions
+  // Trigger non-blocking auto check at startup and every 60 seconds for new LIVE_SSI sessions
   void realtimeStartPromise.then(() => {
     void liveAutoCoordinator.checkAndRebuildIfNeeded({ trigger: 'startup-auto' }).catch(() => {});
   });
   const autoRebuildTimer = setInterval(() => {
-    void liveAutoCoordinator.checkAndRebuildIfNeeded({ trigger: 'periodic-5m' }).catch(() => {});
-  }, 5 * 60 * 1000);
+    void liveAutoCoordinator.checkAndRebuildIfNeeded({ trigger: 'periodic-60s' }).catch(() => {});
+  }, 60 * 1000);
   autoRebuildTimer.unref?.();
 
   app.post('/api/refresh', (_req, res) => {
@@ -250,37 +283,74 @@ async function createServer() {
       if (provider !== 'SSI' && provider !== 'NEO') {
         return res.status(400).json({ ok: false, error: 'Provider LIVE không hợp lệ.' });
       }
+      const isAuto = Boolean((req.body as { auto?: boolean } | undefined)?.auto);
       const flushed = await realtimeEngine.flushLiveSessionToDisk();
-      clearAnalyticsCaches();
+      if (flushed.recordsFlushed > 0) {
+        clearAnalyticsCaches();
+      }
 
-      // Run pure TypeScript walk-forward rebuild if SSI so Node environment never depends on Python .venv
+      const prevAutoIso = liveAutoCoordinator.getStatus().lastRunAtIso;
+      // Pure TypeScript walk-forward rebuild if SSI so Node environment never depends on Python .venv
       const autoStatus =
         provider === 'SSI'
           ? await liveAutoCoordinator.checkAndRebuildIfNeeded({
-              trigger: 'manual-live-sync',
-              force: true,
+              trigger: isAuto ? 'auto-live-sync' : 'manual-live-sync',
+              force: !isAuto,
             })
           : null;
 
-      const pyResult = await runLiveSync(provider);
-      clearAnalyticsCaches();
+      const rebuilt = Boolean(
+        autoStatus?.lastStatus === 'completed' &&
+          autoStatus.lastRunAtIso &&
+          autoStatus.lastRunAtIso !== prevAutoIso,
+      );
 
+      // Run optional Python CLI only on explicit manual sync when local .venv Python exists
+      const pyResult =
+        !isAuto && hasLocalPythonVenv() ? await runLiveSync(provider) : { ok: false, output: '' };
       if (pyResult.ok) {
-        return res.json({ ...pyResult, autoStatus });
+        clearAnalyticsCaches();
       }
 
+      if (flushed.recordsFlushed > 0 || rebuilt) {
+        broadcastLiveSync({
+          tsMs: Date.now(),
+          trigger: isAuto ? 'auto-live-sync' : 'manual-live-sync',
+          flushedCount: flushed.recordsFlushed,
+          rebuilt,
+          autoStatus,
+        });
+      }
+
+      const liveStatus = resolveLiveStatus(provider);
       const hasFlushed = flushed.recordsFlushed > 0;
+      if (pyResult.ok) {
+        return res.json({
+          ...pyResult,
+          flushedCount: flushed.recordsFlushed,
+          snapshots: flushed.snapshots,
+          bars: flushed.bars,
+          rebuilt: true,
+          autoStatus,
+          liveStatus,
+        });
+      }
+
       return res.json({
         ok: true,
-        mode: autoStatus?.lastStatus === 'completed' ? 'ts-auto-walkforward' : hasFlushed ? 'node-archive' : 'node-realtime',
+        mode: rebuilt ? 'ts-auto-walkforward' : hasFlushed ? 'node-archive' : 'node-realtime',
+        flushedCount: flushed.recordsFlushed,
+        snapshots: flushed.snapshots,
+        bars: flushed.bars,
+        rebuilt,
         session: hasFlushed ? flushed.sessionName : null,
         autoStatus,
-        output:
-          autoStatus?.lastStatus === 'completed'
-            ? `Đã đồng bộ & tự động tính lại Walk-Forward OOS cho ${autoStatus.sessionsIncluded} phiên LIVE_SSI (MAE full: ${autoStatus.maeFullBps?.toFixed(2) ?? '—'} bps).`
-            : hasFlushed
-              ? `Đã đồng bộ lưu trữ Node (${flushed.sessionName}: ${flushed.snapshots} snapshots, ${flushed.bars} bars).`
-              : 'Đang chạy luồng Node.js realtime (chờ phiên LIVE ghi thêm dữ liệu).',
+        liveStatus,
+        output: rebuilt
+          ? `Đã đồng bộ & tính lại Walk-Forward OOS cho ${autoStatus?.sessionsIncluded ?? 0} phiên LIVE_SSI (MAE full: ${autoStatus?.maeFullBps?.toFixed(2) ?? '—'} bps).`
+          : hasFlushed
+            ? `Đã đồng bộ lưu trữ Node (${flushed.sessionName}: ${flushed.snapshots} snapshots, ${flushed.bars} bars).`
+            : 'Đang chạy luồng Node.js realtime tự động (chưa có dữ liệu mới cần ghi thêm).',
       });
     } catch (err: any) {
       res.status(500).json({ ok: false, error: err?.message || 'LIVE-SYNC thất bại.' });
@@ -2566,6 +2636,7 @@ async function createServer() {
           maeNaiveBps: naiveMetric?.mae_bps ?? null,
           deltaMaeBeyondBookBps: s?.bootstrap_full_vs_ladder_beyond_book?.delta_mae_bps ?? null,
           pi90BeyondBookCovPct: covBeyond?.coverage != null ? Number(covBeyond.coverage) * 100 : null,
+          pi90BeyondBookWilsonHiPct: covBeyond?.wilson_hi != null ? Number(covBeyond.wilson_hi) * 100 : null,
           obiQ5MinusQ1Bps: computedObiSpread,
           lhsIcOverall: s?.lhs_ic_overall ?? null,
         };
@@ -2643,6 +2714,11 @@ async function createServer() {
       writeEvent('tick_batch', delta);
     });
 
+    const onLiveSync = (payload: LiveSyncBroadcastPayload) => {
+      writeEvent('live_sync', payload);
+    };
+    liveSyncListeners.add(onLiveSync);
+
     const heartbeat = setInterval(() => {
       writeEvent('heartbeat', { ts: Date.now(), seq: realtimeEngine.getSnapshot().seq });
     }, 15_000);
@@ -2651,6 +2727,7 @@ async function createServer() {
     req.on('close', () => {
       clearInterval(heartbeat);
       unsubscribe();
+      liveSyncListeners.delete(onLiveSync);
       if (!res.writableEnded) res.end();
     });
   });

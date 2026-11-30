@@ -28,7 +28,7 @@ def _kappa_bars(beta: float = 2.0, n: int = 61) -> pd.DataFrame:
     ret[1:] = beta * obi[:-1]
     return pd.DataFrame({
         "symbol": "HPG", "session_date": "2026-11-03", "group": "large",
-        "bar_ts": [T0 + pd.Timedelta(minutes=i) for i in range(n)],
+        "bar_ts": [T0 + pd.to_timedelta(i, unit="m") for i in range(n)],
         "obi_last": obi, "ret_bps": ret,
     })
 
@@ -50,7 +50,7 @@ def test_kappa_negative_slope_clipped_to_economic_prior():
 def test_kappa_excludes_non_adjacent_bars():
     bars = _kappa_bars()
     # kéo bar 30 ra xa 2 phút → ret_next của bar 29 bắc qua khoảng trống → loại
-    bars.loc[30:, "bar_ts"] = bars.loc[30:, "bar_ts"] + pd.Timedelta(minutes=1)
+    bars.loc[30:, "bar_ts"] = bars.loc[30:, "bar_ts"] + pd.to_timedelta(1, unit="m")
     df = fit_kappa(bars)
     assert df.iloc[0]["n"] == 59
 
@@ -69,7 +69,7 @@ def _profile_bars() -> pd.DataFrame:
                 rows.append({"symbol": sym, "group": grp, "session_date": ds,
                              "bucket": 40, "d_vol": dv,
                              "ret_bps": 1.0 if i % 2 else -1.0,
-                             "bar_ts": T0 + pd.Timedelta(minutes=i)})
+                             "bar_ts": T0 + pd.to_timedelta(i, unit="m")})
     return pd.DataFrame(rows)
 
 
@@ -108,10 +108,10 @@ def test_fit_y_small_sample_defaults_to_one():
 
 
 def _snaps_and_bars(n_min: int = 10):
-    snaps = snaps_frame([snap_row(T0 + pd.Timedelta(seconds=5 * i))
+    snaps = snaps_frame([snap_row(T0 + pd.to_timedelta(5 * i, unit="s"))
                          for i in range(n_min * 12)])
     bars = pd.DataFrame({
-        "bar_ts": [T0 + pd.Timedelta(minutes=i) for i in range(n_min)],
+        "bar_ts": [T0 + pd.to_timedelta(i, unit="m") for i in range(n_min)],
         "ret_bps": [(-1.0) ** i * (i + 1) for i in range(n_min)],
     })
     return snaps, bars
@@ -119,13 +119,13 @@ def _snaps_and_bars(n_min: int = 10):
 
 def test_static_features_sigma_uses_only_completed_bars(settings):
     snaps, bars = _snaps_and_bars()
-    ts0 = T0 + pd.Timedelta(minutes=7, seconds=20)
+    ts0 = T0 + pd.to_timedelta(7 * 60 + 20, unit="s")
     order = {"ts": ts0, "side": -1, "qty_shares": 1000.0}
     f1 = static_features(order, snaps, bars, settings)
     assert f1 is not None
     # bar 10:07 chứa ts0 → CHƯA hoàn chỉnh tại ts0 → sửa nó không được đổi σ
     mutated = bars.copy()
-    mutated.loc[mutated["bar_ts"] >= T0 + pd.Timedelta(minutes=7), "ret_bps"] = 1e6
+    mutated.loc[mutated["bar_ts"] >= T0 + pd.to_timedelta(7, unit="m"), "ret_bps"] = 1e6
     f2 = static_features(order, snaps, mutated, settings)
     assert f1["sigma_trail"] == pytest.approx(f2["sigma_trail"], rel=1e-12)
     # σ đúng bằng std của 7 bar đã hoàn chỉnh (10:00..10:06), quy đổi /√60
@@ -135,7 +135,7 @@ def test_static_features_sigma_uses_only_completed_bars(settings):
 
 def test_static_features_arrival_snap_is_last_at_or_before_order(settings):
     snaps, bars = _snaps_and_bars()
-    ts0 = T0 + pd.Timedelta(minutes=7, seconds=22)  # giữa hai nhịp 5s
+    ts0 = T0 + pd.to_timedelta(7 * 60 + 22, unit="s")  # giữa hai nhịp 5s
     order = {"ts": ts0, "side": -1, "qty_shares": 1000.0}
     f = static_features(order, snaps, bars, settings)
     expected_mid = float(snaps.iloc[snaps.index[snaps["ts"] <= ts0][-1]]["mid"])
@@ -149,13 +149,13 @@ def test_static_features_arrival_snap_is_last_at_or_before_order(settings):
 
 def test_static_features_before_first_snap_returns_none(settings):
     snaps, bars = _snaps_and_bars()
-    order = {"ts": T0 - pd.Timedelta(seconds=1), "side": -1, "qty_shares": 1000.0}
+    order = {"ts": T0 - pd.to_timedelta(1, unit="s"), "side": -1, "qty_shares": 1000.0}
     assert static_features(order, snaps, bars, settings) is None
 
 
 def test_predict_models_in_book_all_agree_on_deterministic_cost(settings):
     snaps, bars = _snaps_and_bars()
-    order = {"ts": T0 + pd.Timedelta(minutes=7, seconds=20), "side": -1, "qty_shares": 1000.0}
+    order = {"ts": T0 + pd.to_timedelta(7 * 60 + 20, unit="s"), "side": -1, "qty_shares": 1000.0}
     f = static_features(order, snaps, bars, settings)
     preds = predict_all_models(f, order, v_rate=10.0, sigma=1.0,
                                kappa=0.1, y_risk=1.0, settings=settings)
@@ -170,7 +170,7 @@ def test_predict_models_in_book_all_agree_on_deterministic_cost(settings):
 def test_predict_models_beyond_book_full_adds_drift_and_risk(settings):
     snaps, bars = _snaps_and_bars()
     qty = 10_000.0  # vượt toàn bộ sổ bid 6000 cp
-    order = {"ts": T0 + pd.Timedelta(minutes=7, seconds=20), "side": -1, "qty_shares": qty}
+    order = {"ts": T0 + pd.to_timedelta(7 * 60 + 20, unit="s"), "side": -1, "qty_shares": qty}
     f = static_features(order, snaps, bars, settings)
     preds = predict_all_models(f, order, v_rate=10.0, sigma=1.0,
                                kappa=0.1, y_risk=1.0, settings=settings)

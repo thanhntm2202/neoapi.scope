@@ -53,6 +53,7 @@ export interface EligibleLiveSession {
 }
 
 const AUTO_REBUILD_COOLDOWN_MS = 5 * 60 * 1000;
+const AUTO_CHECK_THROTTLE_MS = 60 * 1000;
 const MIN_RUNTIME_VALID_SNAPS = 50;
 
 function formatVnNow(nowMs = Date.now()): string {
@@ -494,7 +495,7 @@ export class LiveAutoValidationCoordinator {
     const trigger = opts?.trigger || 'auto';
     const force = Boolean(opts?.force);
     const now = Date.now();
-    if (!force && now - this.lastAutoCheckMs < AUTO_REBUILD_COOLDOWN_MS) {
+    if (!force && now - this.lastAutoCheckMs < AUTO_CHECK_THROTTLE_MS) {
       return this.getStatus();
     }
     this.lastAutoCheckMs = now;
@@ -539,7 +540,6 @@ export class LiveAutoValidationCoordinator {
         const res = await rebuildLiveValidationResults({
           dataDir: this.dataDir,
           quiet: true,
-          onComplete: this.onRebuilt,
         });
         const doneAt = Date.now();
         this.status = {
@@ -557,6 +557,7 @@ export class LiveAutoValidationCoordinator {
           maeFullBps: res.mae_full_bps,
           lastDurationMs: doneAt - t0,
         };
+        this.onRebuilt?.();
         return this.getStatus();
       } catch (err: any) {
         const failAt = Date.now();

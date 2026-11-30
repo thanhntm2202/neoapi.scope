@@ -86,10 +86,10 @@ def test_add_cols_nulls_book_indicators_on_invalid_flags(t0):
     """Sổ bắt chéo / ATO / ngoài biên độ → chỉ báo sổ lệnh phải NaN, không 'bịa'."""
     rows = [
         snap_row(t0, flags=()),
-        snap_row(t0 + pd.Timedelta(seconds=5), flags=("CROSSED_BOOK",)),
-        snap_row(t0 + pd.Timedelta(seconds=10), flags=("ATO_ATC",)),
-        snap_row(t0 + pd.Timedelta(seconds=15), flags=("BEYOND_BAND",)),
-        snap_row(t0 + pd.Timedelta(seconds=20), flags=("NULL_FIELD",)),
+        snap_row(t0 + pd.to_timedelta(5, unit="s"), flags=("CROSSED_BOOK",)),
+        snap_row(t0 + pd.to_timedelta(10, unit="s"), flags=("ATO_ATC",)),
+        snap_row(t0 + pd.to_timedelta(15, unit="s"), flags=("BEYOND_BAND",)),
+        snap_row(t0 + pd.to_timedelta(20, unit="s"), flags=("NULL_FIELD",)),
     ]
     df = snaps_frame(rows)
     assert np.isfinite(df.loc[0, "spread_bps"])

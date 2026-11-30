@@ -51,6 +51,11 @@ import {
   mergeLiveStatusWithRealtime,
   shouldAttemptSsiReconnect,
 } from './lib/liveReconnect';
+import { fetchJsonWithRetry, parseApiJsonResponse } from './lib/safeFetchJson';
+import {
+  shouldApplySseLiveSyncEvent,
+  shouldReloadBootstrapAfterLiveSync,
+} from './lib/liveAutoSync';
 import { AlertsPage } from './pages/AlertsPage';
 import { DataQualityPage } from './pages/DataQualityPage';
 import { ExecutionPage } from './pages/ExecutionPage';
@@ -124,7 +129,9 @@ export function App() {
   const [refreshing, setRefreshing] = useState(false);
   const [refreshDone, setRefreshDone] = useState(false);
   const [manualSessionTick, setManualSessionTick] = useState(0);
-  const [autoRefresh, setAutoRefresh] = useState(false);
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [liveSyncBusy, setLiveSyncBusy] = useState(false);
+  const [liveSyncNotice, setLiveSyncNotice] = useState<string>('');
   const [liveStatus, setLiveStatus] = useState<any>(null);
   const [liveOverlayEnabled, setLiveOverlayEnabled] = useState<boolean>(true);
   const {
@@ -133,6 +140,7 @@ export function App() {
     connecting: rtConnecting,
     error: rtError,
     controlBusy: rtBusy,
+    lastLiveSyncEvent,
     sendControl: sendRtControl,
   } = useRealtimeStream(true);
   const [lhsNowSamples, setLhsNowSamples] = useState<LhsNowSample[]>([]);
@@ -174,6 +182,8 @@ export function App() {
   const datasetRef = useRef<string>('');
   const bootstrapSeqRef = useRef<number>(0);
   const bootstrapAbortRef = useRef<AbortController | null>(null);
+  const lastLiveAutoRunIsoRef = useRef<string | null>(null);
+  const lastSseLiveSyncTsRef = useRef<number>(0);
   const [datasetSwitching, setDatasetSwitching] = useState(false);
 
   useEffect(() => {
@@ -213,10 +223,12 @@ export function App() {
     try {
       const targetDs = dsOverride !== undefined ? dsOverride : datasetRef.current;
       const qs = targetDs ? `?dataset=${encodeURIComponent(targetDs)}` : '';
-      const r = await fetch(`/api/bootstrap${qs}`, { signal: ctrl.signal });
-      const d = await r.json();
+      const d = await fetchJsonWithRetry<any>(
+        `/api/bootstrap${qs}`,
+        { signal: ctrl.signal, headers: { Accept: 'application/json' } },
+        { maxRetries: 3, baseDelayMs: 900 },
+      );
       if (seq !== bootstrapSeqRef.current) return;
-      if (!r.ok) throw new Error(d.error || 'Không thể nạp dữ liệu NeoScope');
       setBoot(d);
       setBootErr('');
       setLiveStatus(d.liveStatus || null);
@@ -295,7 +307,10 @@ export function App() {
     fetch('/api/live-sync/auto-status')
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (!cancelled && d) setLiveAutoStatus(d);
+        if (!cancelled && d) {
+          setLiveAutoStatus(d);
+          if (d.lastRunAtIso) lastLiveAutoRunIsoRef.current = d.lastRunAtIso;
+        }
       })
       .catch(() => {});
     return () => {
@@ -310,15 +325,15 @@ export function App() {
         const ds = boot?.settings?.dataset_mode || dataset || '';
         const r = await fetch('/api/provider/probe', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
           body: JSON.stringify({ dataset: ds, target }),
         });
-        const d = await r.json();
-        if (r.ok) {
-          if (d.status) setProviderStatus(d.status);
-          if (d.probe !== undefined) setProviderProbe(d.probe);
-          if (d.neoProbe !== undefined) setNeoProbe(d.neoProbe);
-        }
+        const d = await parseApiJsonResponse<any>(r);
+        if (d.status) setProviderStatus(d.status);
+        if (d.probe !== undefined) setProviderProbe(d.probe);
+        if (d.neoProbe !== undefined) setNeoProbe(d.neoProbe);
+      } catch {
+        // ignore transient probe proxy error
       } finally {
         setProbeLoading(false);
       }
@@ -341,8 +356,11 @@ export function App() {
     if (dataset) params.set('dataset', dataset);
     params.set('symbols', symbolsKey);
     const qs = params.toString() ? `?${params.toString()}` : '';
-    fetch(`/api/session/${encodeURIComponent(session)}${qs}`)
-      .then((r) => r.json())
+    fetchJsonWithRetry<any>(
+      `/api/session/${encodeURIComponent(session)}${qs}`,
+      { headers: { Accept: 'application/json' } },
+      { maxRetries: 2, baseDelayMs: 700 },
+    )
       .then((d) => {
         if (!cancelled) {
           setSessionData(d);
@@ -578,38 +596,79 @@ export function App() {
     };
   }, [liveIsOffline, offlineRetryAttempt, triggerSsiReconnect, handleRefresh]);
 
-  // LIVE (opt-in): đồng bộ RAW → curated mỗi 30 giây mà không xóa trắng cache khi chưa có dữ liệu mới
-  useEffect(() => {
-    if (!autoRefresh || boot?.settings?.mode !== 'LIVE') return;
-    const timer = window.setInterval(async () => {
-      let shouldReload = false;
+  const runNodeLiveSync = useCallback(
+    async (isAuto: boolean) => {
+      if (boot?.settings?.mode !== 'LIVE') return;
+      if (!isAuto) setLiveSyncBusy(true);
       try {
         const qs = dataset ? `?dataset=${encodeURIComponent(dataset)}` : '';
         const syncRes = await fetch(`/api/live-sync${qs}`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ auto: true }),
-        }).catch(() => null);
-        if (syncRes && syncRes.ok) {
-          const syncJson = await syncRes.json().catch(() => null);
-          if ((syncJson?.flushedCount ?? 0) > 0 || syncJson?.autoStatus?.lastStatus === 'completed') {
-            shouldReload = true;
-          }
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ auto: isAuto }),
+        });
+        const syncJson = await parseApiJsonResponse<any>(syncRes);
+        if (syncJson?.liveStatus) {
+          setLiveStatus(syncJson.liveStatus);
         }
-        const res = await fetch(`/api/live-status${qs}`);
-        if (res.ok) {
-          const data = await res.json();
-          setLiveStatus(data.liveStatus || null);
+        if (syncJson?.autoStatus) {
+          setLiveAutoStatus(syncJson.autoStatus);
+        }
+        if (!isAuto && syncJson?.output) {
+          setLiveSyncNotice(String(syncJson.output));
+        }
+
+        const shouldReload = shouldReloadBootstrapAfterLiveSync({
+          flushedCount: syncJson?.flushedCount,
+          rebuilt: syncJson?.rebuilt,
+          previousAutoRunIso: lastLiveAutoRunIsoRef.current,
+          nextAutoRunIso: syncJson?.autoStatus?.lastRunAtIso ?? null,
+        });
+        if (syncJson?.autoStatus?.lastRunAtIso) {
+          lastLiveAutoRunIsoRef.current = syncJson.autoStatus.lastRunAtIso;
+        }
+        if (shouldReload) {
+          await loadBootstrap(dataset);
         }
       } catch {
         // ignore transient polling error
+      } finally {
+        if (!isAuto) setLiveSyncBusy(false);
       }
-      if (shouldReload) {
-        await loadBootstrap(dataset);
-      }
+    },
+    [boot?.settings?.mode, dataset, loadBootstrap],
+  );
+
+  // Real-time SSE push từ Node.js LiveAutoValidationCoordinator / LIVE-SYNC
+  useEffect(() => {
+    if (!lastLiveSyncEvent) return;
+    if (lastLiveSyncEvent.autoStatus) {
+      setLiveAutoStatus(lastLiveSyncEvent.autoStatus);
+    }
+    const shouldReload = shouldApplySseLiveSyncEvent({
+      autoRefresh,
+      mode: boot?.settings?.mode,
+      event: lastLiveSyncEvent,
+      lastAppliedEventTsMs: lastSseLiveSyncTsRef.current,
+      previousAutoRunIso: lastLiveAutoRunIsoRef.current,
+    });
+    lastSseLiveSyncTsRef.current = Math.max(lastSseLiveSyncTsRef.current, lastLiveSyncEvent.tsMs);
+    if (lastLiveSyncEvent.autoStatus?.lastRunAtIso) {
+      lastLiveAutoRunIsoRef.current = lastLiveSyncEvent.autoStatus.lastRunAtIso;
+    }
+    if (shouldReload) {
+      void loadBootstrap(dataset);
+    }
+  }, [lastLiveSyncEvent, autoRefresh, boot?.settings?.mode, dataset, loadBootstrap]);
+
+  // LIVE (mặc định bật tự động): đồng bộ Node.js archive & Walk-Forward mỗi 30 giây + SSE realtime
+  useEffect(() => {
+    if (!autoRefresh || boot?.settings?.mode !== 'LIVE') return;
+    const timer = window.setInterval(() => {
+      void runNodeLiveSync(true);
     }, 30_000);
     return () => window.clearInterval(timer);
-  }, [autoRefresh, boot?.settings?.mode, dataset, loadBootstrap]);
+  }, [autoRefresh, boot?.settings?.mode, runNodeLiveSync]);
 
   const handleDatasetChange = useCallback(
     async (newDs: string) => {
@@ -937,7 +996,35 @@ export function App() {
   if (bootErr) {
     return (
       <div style={{ padding: 32, maxWidth: 720, margin: '40px auto' }}>
-        <div className="callout error">Không đọc được dữ liệu đã chuẩn hóa: {bootErr}</div>
+        <div className="callout error" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div>
+            <strong>Không đọc được dữ liệu đã chuẩn hóa:</strong> {bootErr}
+          </div>
+          <div style={{ fontSize: 13, color: '#cbd5e1', lineHeight: 1.5 }}>
+            Lưu ý: Khi chạy qua URL preview Cloud Run, lỗi HTTP 429 (<em>Rate exceeded</em>), trang HTML (
+            <em>&lt;!doctype...</em>) hoặc thông báo cổng 502/503 (<em>The page c...</em>) thường xảy ra nếu
+            gửi quá nhiều yêu cầu liên tiếp, phiên xác thực preview hết hạn hoặc máy chủ vừa khởi động lại.
+          </div>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn primary"
+              onClick={() => {
+                setBootErr('');
+                void loadBootstrap();
+              }}
+            >
+              <RefreshCw size={14} /> Thử tải lại dữ liệu
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => window.location.reload()}
+            >
+              <RotateCcw size={14} /> Tải lại trang
+            </button>
+          </div>
+        </div>
       </div>
     );
   }
@@ -1402,14 +1489,30 @@ export function App() {
                 </div>
               )}
               {mode === 'LIVE' && (
-                <label className="auto-refresh-label">
-                  <input
-                    type="checkbox"
-                    checked={autoRefresh}
-                    onChange={(e) => setAutoRefresh(e.target.checked)}
-                  />
-                  <span>Tự đồng bộ &amp; làm mới mỗi 5s (LIVE)</span>
-                </label>
+                <>
+                  <label className="auto-refresh-label">
+                    <input
+                      type="checkbox"
+                      checked={autoRefresh}
+                      onChange={(e) => setAutoRefresh(e.target.checked)}
+                    />
+                    <span>Tự động LIVE-SYNC &amp; Walk-Forward (Node · SSE + 30s)</span>
+                  </label>
+                  <button
+                    type="button"
+                    className="btn btn-full"
+                    style={{ marginTop: 6, fontSize: 11.5, padding: '5px 8px' }}
+                    onClick={() => void runNodeLiveSync(false)}
+                    disabled={liveSyncBusy}
+                  >
+                    {liveSyncBusy ? 'Đang đồng bộ LIVE…' : 'Đồng bộ LIVE ngay'}
+                  </button>
+                  {liveSyncNotice && (
+                    <div style={{ fontSize: 10.5, color: '#94a3b8', marginTop: 4, lineHeight: 1.35 }}>
+                      {liveSyncNotice}
+                    </div>
+                  )}
+                </>
               )}
               {liveAutoStatus && (
                 <div className="live-status-card">

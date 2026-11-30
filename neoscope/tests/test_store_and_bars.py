@@ -213,7 +213,7 @@ def test_bars_aggregate_deltas_and_ohlclike_mid(settings):
     rows = []
     for i in range(24):  # 2 phút × 12 nhịp
         px = 100.0 + i * 0.1
-        rows.append(snap_row(t0 + pd.Timedelta(seconds=5 * i),
+        rows.append(snap_row(t0 + pd.to_timedelta(5 * i, unit="s"),
                              bid=(px, px - 1, px - 2), ask=(px + 2, px + 3, px + 4),
                              d_vol=100.0, d_val=1e7))
     bars = build_bars(snaps_frame(rows), settings)
@@ -232,7 +232,7 @@ def test_bars_return_is_nan_across_lunch_gap(settings):
     for h, m in ((11, 28), (11, 29), (13, 0), (13, 1)):
         ts = pd.Timestamp(f"2026-11-03 {h:02d}:{m:02d}:00", tz=VN_TZ)
         for k in range(3):
-            rows.append(snap_row(ts + pd.Timedelta(seconds=5 * k),
+            rows.append(snap_row(ts + pd.to_timedelta(5 * k, unit="s"),
                                  bid=(100.0 if h < 12 else 110.0, 99, 98),
                                  ask=(102.0 if h < 12 else 112.0, 103, 104)))
     bars = build_bars(snaps_frame(rows), settings)
@@ -257,7 +257,7 @@ def test_bars_illiq_matches_definition(settings):
     rows = []
     for i in range(24):
         px = 100.0 if i < 12 else 101.0   # bước nhảy 1% giữa hai phút
-        rows.append(snap_row(t0 + pd.Timedelta(seconds=5 * i),
+        rows.append(snap_row(t0 + pd.to_timedelta(5 * i, unit="s"),
                              bid=(px, px - 1, px - 2), ask=(px + 2, px + 3, px + 4),
                              d_vol=1000.0, d_val=1e8))
     bars = build_bars(snaps_frame(rows), settings)

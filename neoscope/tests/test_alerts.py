@@ -45,7 +45,7 @@ def _make_snaps(dates=DATES, seed=11, spike: dict | None = None) -> pd.DataFrame
         t0 = pd.Timestamp(year=y, month=m, day=d, hour=10, tz=VN_TZ)
         for sym, grp in (("HPG", "large"), ("PDR", "thin")):
             for i in range(N_TICKS):
-                rows.append(snap_row(t0 + pd.Timedelta(seconds=5 * i), sym,
+                rows.append(snap_row(t0 + pd.to_timedelta(5 * i, unit="s"), sym,
                                      session_date=ds, group=grp,
                                      d_vol=1000.0, d_val=1e8))
     df = snaps_frame(rows)
@@ -106,7 +106,7 @@ def _reference_alerts(settings, snaps: pd.DataFrame) -> pd.DataFrame:
                     if streak < persist:
                         continue
                     ts_j = pd.Timestamp(row["ts"])
-                    if last_fire is not None and ts_j - last_fire < pd.Timedelta(seconds=float(cfg.cooldown_s)):
+                    if last_fire is not None and ts_j - last_fire < pd.to_timedelta(float(cfg.cooldown_s), unit="s"):
                         continue
                     last_fire, streak = ts_j, 0
                     out.append({"session_date": ds, "symbol": sym, "ts": ts_j,

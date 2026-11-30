@@ -158,7 +158,7 @@ def obi_direction_table(bars: pd.DataFrame, test_dates: list[str]) -> pd.DataFra
     grp_key = ["symbol", "session_date"]
     b["ret_next"] = b.groupby(grp_key)["ret_bps"].shift(-1)
     dt_next = b.groupby(grp_key)["bar_ts"].shift(-1) - b["bar_ts"]
-    b.loc[dt_next > pd.Timedelta(seconds=90), "ret_next"] = np.nan
+    b.loc[dt_next > pd.to_timedelta(90, unit="s"), "ret_next"] = np.nan
     m = b[["obi_last", "ret_next"]].dropna()
     if m.empty:
         return pd.DataFrame()
@@ -204,8 +204,8 @@ def alert_precision_recall(alerts: pd.DataFrame, settings: Settings,
     if not truth or alerts.empty:
         return pd.DataFrame()
     tdf = pd.DataFrame(truth)
-    tdf["start"] = pd.to_datetime(tdf["start_ts"]) - pd.Timedelta(seconds=tolerance_s)
-    tdf["end"] = pd.to_datetime(tdf["end_ts"]) + pd.Timedelta(seconds=tolerance_s)
+    tdf["start"] = pd.to_datetime(tdf["start_ts"]) - pd.to_timedelta(tolerance_s, unit="s")
+    tdf["end"] = pd.to_datetime(tdf["end_ts"]) + pd.to_timedelta(tolerance_s, unit="s")
     matched_events: set[int] = set()
     tp_flags = []
     for _, a in alerts.iterrows():

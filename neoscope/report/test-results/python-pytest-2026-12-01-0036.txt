@@ -1,0 +1,203 @@
+Command: python -m pytest -q
+Working directory: C:\Users\PC\Downloads\workspace\neoscope
+Python: Python 3.13.17
+Pytest: pytest 9.2.0
+Git HEAD: 4958817d5b3187afe8fab9d2ae28490d45f2dbac
+Worktree dirty before run: True
+Started: 2026-12-01 00:36:59 +07:00
+
+........................................................................ [ 39%]
+........................................................................ [ 78%]
+........................................                                 [100%]
+============================== warnings summary ===============================
+tests/test_alerts.py: 9720 warnings
+  C:\Users\PC\Downloads\workspace\neoscope\tests\test_alerts.py:48: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    rows.append(snap_row(t0 + pd.Timedelta(seconds=5 * i), sym,
+
+tests/test_alerts.py: 10 warnings
+  C:\Users\PC\Downloads\workspace\neoscope\src\neoscope\analytics\alerts.py:136: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    cooldown = pd.Timedelta(seconds=float(cfg.cooldown_s))
+
+tests/test_alerts.py::test_incremental_equals_reference_baseline
+tests/test_alerts.py::test_incremental_equals_reference_baseline
+tests/test_alerts.py::test_incremental_equals_reference_baseline
+tests/test_alerts.py::test_incremental_equals_reference_baseline
+tests/test_alerts.py::test_incremental_equals_reference_baseline
+tests/test_alerts.py::test_incremental_equals_reference_baseline
+tests/test_alerts.py::test_incremental_equals_reference_baseline
+  C:\Users\PC\Downloads\workspace\neoscope\tests\test_alerts.py:109: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    if last_fire is not None and ts_j - last_fire < pd.Timedelta(seconds=float(cfg.cooldown_s)):
+
+tests/test_calibration.py: 193 warnings
+  C:\Users\PC\Downloads\workspace\neoscope\tests\test_calibration.py:31: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    "bar_ts": [T0 + pd.Timedelta(minutes=i) for i in range(n)],
+
+tests/test_calibration.py::test_kappa_recovers_hand_computed_slope
+tests/test_calibration.py::test_kappa_negative_slope_clipped_to_economic_prior
+tests/test_calibration.py::test_kappa_excludes_non_adjacent_bars
+tests/test_calibration.py::test_kappa_too_few_samples_returns_zero_not_crash
+  C:\Users\PC\Downloads\workspace\neoscope\src\neoscope\analytics\calibration.py:72: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    b.loc[dt_next > pd.Timedelta(seconds=90), "ret_next"] = np.nan
+
+tests/test_calibration.py::test_kappa_excludes_non_adjacent_bars
+  C:\Users\PC\Downloads\workspace\neoscope\tests\test_calibration.py:53: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    bars.loc[30:, "bar_ts"] = bars.loc[30:, "bar_ts"] + pd.Timedelta(minutes=1)
+
+tests/test_calibration.py: 32 warnings
+  C:\Users\PC\Downloads\workspace\neoscope\tests\test_calibration.py:72: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    "bar_ts": T0 + pd.Timedelta(minutes=i)})
+
+tests/test_calibration.py: 600 warnings
+  C:\Users\PC\Downloads\workspace\neoscope\tests\test_calibration.py:111: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    snaps = snaps_frame([snap_row(T0 + pd.Timedelta(seconds=5 * i))
+
+tests/test_calibration.py: 50 warnings
+  C:\Users\PC\Downloads\workspace\neoscope\tests\test_calibration.py:114: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    "bar_ts": [T0 + pd.Timedelta(minutes=i) for i in range(n_min)],
+
+tests/test_calibration.py::test_static_features_sigma_uses_only_completed_bars
+  C:\Users\PC\Downloads\workspace\neoscope\tests\test_calibration.py:122: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    ts0 = T0 + pd.Timedelta(minutes=7, seconds=20)
+
+tests/test_calibration.py::test_static_features_sigma_uses_only_completed_bars
+tests/test_calibration.py::test_static_features_sigma_uses_only_completed_bars
+tests/test_calibration.py::test_static_features_arrival_snap_is_last_at_or_before_order
+tests/test_calibration.py::test_static_features_arrival_snap_is_last_at_or_before_order
+tests/test_calibration.py::test_predict_models_in_book_all_agree_on_deterministic_cost
+tests/test_calibration.py::test_predict_models_beyond_book_full_adds_drift_and_risk
+  C:\Users\PC\Downloads\workspace\neoscope\src\neoscope\analytics\calibration.py:122: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    completed = bars_sym["bar_ts"] + pd.Timedelta(seconds=freq_s) <= ts0
+
+tests/test_calibration.py::test_static_features_sigma_uses_only_completed_bars
+  C:\Users\PC\Downloads\workspace\neoscope\tests\test_calibration.py:128: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    mutated.loc[mutated["bar_ts"] >= T0 + pd.Timedelta(minutes=7), "ret_bps"] = 1e6
+
+tests/test_calibration.py::test_static_features_arrival_snap_is_last_at_or_before_order
+  C:\\Users\\PC\\Downloads\\workspace\\neoscope\\tests\\test_calibration.py:138: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.\n    ts0 = T0 + pd.Timedelta(minutes=7, seconds=22)  # gi\u1eefa hai nh\u1ecbp 5s
+
+tests/test_calibration.py::test_static_features_before_first_snap_returns_none
+  C:\Users\PC\Downloads\workspace\neoscope\tests\test_calibration.py:152: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    order = {"ts": T0 - pd.Timedelta(seconds=1), "side": -1, "qty_shares": 1000.0}
+
+tests/test_calibration.py::test_predict_models_in_book_all_agree_on_deterministic_cost
+  C:\Users\PC\Downloads\workspace\neoscope\tests\test_calibration.py:158: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    order = {"ts": T0 + pd.Timedelta(minutes=7, seconds=20), "side": -1, "qty_shares": 1000.0}
+
+tests/test_calibration.py::test_predict_models_beyond_book_full_adds_drift_and_risk
+  C:\Users\PC\Downloads\workspace\neoscope\tests\test_calibration.py:173: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    order = {"ts": T0 + pd.Timedelta(minutes=7, seconds=20), "side": -1, "qty_shares": qty}
+
+tests/test_lhs.py: 480 warnings
+  C:\Users\PC\Downloads\workspace\neoscope\tests\test_lhs.py:34: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    "bar_ts": t0 + pd.Timedelta(minutes=i),
+
+tests/test_liquidity.py: 160 warnings
+  C:\Users\PC\Downloads\workspace\neoscope\tests\test_liquidity.py:53: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    rows.append(snap_row(t0 + pd.Timedelta(seconds=5 * i), bvol=v,
+
+tests/test_liquidity.py: 10 warnings
+  C:\Users\PC\Downloads\workspace\neoscope\tests\test_liquidity.py:80: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    df = snaps_frame([snap_row(t0 + pd.Timedelta(seconds=5 * i)) for i in range(10)])
+
+tests/test_microstructure.py::test_add_cols_nulls_book_indicators_on_invalid_flags
+  C:\Users\PC\Downloads\workspace\neoscope\tests\test_microstructure.py:89: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    snap_row(t0 + pd.Timedelta(seconds=5), flags=("CROSSED_BOOK",)),
+
+tests/test_microstructure.py::test_add_cols_nulls_book_indicators_on_invalid_flags
+  C:\Users\PC\Downloads\workspace\neoscope\tests\test_microstructure.py:90: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    snap_row(t0 + pd.Timedelta(seconds=10), flags=("ATO_ATC",)),
+
+tests/test_microstructure.py::test_add_cols_nulls_book_indicators_on_invalid_flags
+  C:\Users\PC\Downloads\workspace\neoscope\tests\test_microstructure.py:91: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    snap_row(t0 + pd.Timedelta(seconds=15), flags=("BEYOND_BAND",)),
+
+tests/test_microstructure.py::test_add_cols_nulls_book_indicators_on_invalid_flags
+  C:\Users\PC\Downloads\workspace\neoscope\tests\test_microstructure.py:92: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    snap_row(t0 + pd.Timedelta(seconds=20), flags=("NULL_FIELD",)),
+
+tests/test_simulator.py: 360 warnings
+  C:\Users\PC\Downloads\workspace\neoscope\tests\test_simulator.py:24: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    return snaps_frame([snap_row(T0 + pd.Timedelta(seconds=5 * i),
+
+tests/test_simulator.py::test_in_book_fill_equals_ladder_deterministically
+tests/test_simulator.py::test_beyond_book_participation_cap_hand_computed
+tests/test_simulator.py::test_unfilled_marked_to_mid_with_flag
+tests/test_simulator.py::test_zero_liquidity_residual_is_opportunity_cost_not_free
+tests/test_simulator.py::test_buy_side_mirror_and_tax_asymmetry
+  C:\Users\PC\Downloads\workspace\neoscope\src\neoscope\simulator\matching.py:84: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    t_end = ts0 + pd.Timedelta(seconds=horizon_s)
+
+tests/test_simulator.py::test_no_arrival_snapshot_refuses_to_simulate
+  C:\Users\PC\Downloads\workspace\neoscope\tests\test_simulator.py:99: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    sim = simulate_order(snaps, T0 - pd.Timedelta(seconds=10), -1, 1000.0,
+
+tests/test_simulator.py: 2700 warnings
+  C:\Users\PC\Downloads\workspace\neoscope\tests\test_simulator.py:111: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    rows.append(snap_row(t + pd.Timedelta(seconds=5 * i)))
+
+tests/test_simulator.py::test_generate_orders_deterministic_and_session_safe
+tests/test_simulator.py::test_generate_orders_deterministic_and_session_safe
+tests/test_simulator.py::test_generate_orders_deterministic_and_session_safe
+tests/test_simulator.py::test_generate_orders_deterministic_and_session_safe
+tests/test_simulator.py::test_generate_orders_deterministic_and_session_safe
+tests/test_simulator.py::test_generate_orders_deterministic_and_session_safe
+  C:\Users\PC\Downloads\workspace\neoscope\src\neoscope\simulator\matching.py:147: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    t_min = phase["ts"].min() + pd.Timedelta(minutes=3)
+
+tests/test_simulator.py::test_generate_orders_deterministic_and_session_safe
+tests/test_simulator.py::test_generate_orders_deterministic_and_session_safe
+tests/test_simulator.py::test_generate_orders_deterministic_and_session_safe
+tests/test_simulator.py::test_generate_orders_deterministic_and_session_safe
+tests/test_simulator.py::test_generate_orders_deterministic_and_session_safe
+tests/test_simulator.py::test_generate_orders_deterministic_and_session_safe
+  C:\Users\PC\Downloads\workspace\neoscope\src\neoscope\simulator\matching.py:148: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    t_max = phase["ts"].max() - pd.Timedelta(seconds=horizon_s + 30)
+
+tests/test_simulator.py: 120 warnings
+  C:\Users\PC\Downloads\workspace\neoscope\src\neoscope\simulator\matching.py:159: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    ts = t_min + pd.Timedelta(seconds=offset)
+
+tests/test_simulator.py: 120 warnings
+  C:\Users\PC\Downloads\workspace\neoscope\src\neoscope\simulator\matching.py:165: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    or session_of_time((ts + pd.Timedelta(seconds=horizon_s)).time())
+
+tests/test_simulator.py: 40 warnings
+  C:\Users\PC\Downloads\workspace\neoscope\tests\test_simulator.py:125: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    s1 = session_of_time((r["ts"] + pd.Timedelta(seconds=180)).time())
+
+tests/test_store_and_bars.py: 24 warnings
+  C:\Users\PC\Downloads\workspace\neoscope\tests\test_store_and_bars.py:216: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    rows.append(snap_row(t0 + pd.Timedelta(seconds=5 * i),
+
+tests/test_store_and_bars.py: 12 warnings
+  C:\Users\PC\Downloads\workspace\neoscope\tests\test_store_and_bars.py:235: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    rows.append(snap_row(ts + pd.Timedelta(seconds=5 * k),
+
+tests/test_store_and_bars.py: 24 warnings
+  C:\Users\PC\Downloads\workspace\neoscope\tests\test_store_and_bars.py:260: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    rows.append(snap_row(t0 + pd.Timedelta(seconds=5 * i),
+
+tests/test_validation.py: 240 warnings
+  C:\Users\PC\Downloads\workspace\neoscope\tests\test_validation.py:119: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    "bar_ts": pd.Timestamp("2026-11-10 10:00", tz=VN_TZ) + pd.Timedelta(minutes=i),
+
+tests/test_validation.py::test_obi_direction_quintiles_monotone_out_of_sample
+  C:\Users\PC\Downloads\workspace\neoscope\src\neoscope\analytics\validation.py:161: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    b.loc[dt_next > pd.Timedelta(seconds=90), "ret_next"] = np.nan
+
+tests/test_validation.py: 320 warnings
+  C:\Users\PC\Downloads\workspace\neoscope\tests\test_validation.py:138: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    "bar_ts": pd.Timestamp("2026-11-10 10:00", tz=VN_TZ) + pd.Timedelta(minutes=i),
+
+tests/test_validation.py::test_alert_precision_recall_tolerance_window
+  C:\Users\PC\Downloads\workspace\neoscope\src\neoscope\analytics\validation.py:207: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    tdf["start"] = pd.to_datetime(tdf["start_ts"]) - pd.Timedelta(seconds=tolerance_s)
+
+tests/test_validation.py::test_alert_precision_recall_tolerance_window
+  C:\Users\PC\Downloads\workspace\neoscope\src\neoscope\analytics\validation.py:208: DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+    tdf["end"] = pd.to_datetime(tdf["end_ts"]) + pd.Timedelta(seconds=tolerance_s)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+
+Exit code: 0
+Finished: 2026-12-01 00:37:12 +07:00

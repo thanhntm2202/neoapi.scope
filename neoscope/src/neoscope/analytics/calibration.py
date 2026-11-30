@@ -69,7 +69,7 @@ def fit_kappa(bars_train: pd.DataFrame) -> pd.DataFrame:
     grp_key = ["symbol", "session_date"]
     b["ret_next"] = b.groupby(grp_key)["ret_bps"].shift(-1)
     dt_next = b.groupby(grp_key)["bar_ts"].shift(-1) - b["bar_ts"]
-    b.loc[dt_next > pd.Timedelta(seconds=90), "ret_next"] = np.nan
+    b.loc[dt_next > pd.to_timedelta(90, unit="s"), "ret_next"] = np.nan
     rows = []
     for grp, g in b.groupby("group"):
         m = g[["obi_last", "ret_next"]].dropna()
@@ -119,7 +119,7 @@ def static_features(order: dict, snaps_sym: pd.DataFrame, bars_sym: pd.DataFrame
     # σ trượt trong phiên — CHỈ dùng bar ĐÃ HOÀN CHỈNH tại t0 (chống nhìn trước:
     # bar chứa t0 có mid_close ở cuối phút, tức tương lai so với thời điểm đặt lệnh)
     freq_s = int(settings.bars.freq_s)
-    completed = bars_sym["bar_ts"] + pd.Timedelta(seconds=freq_s) <= ts0
+    completed = bars_sym["bar_ts"] + pd.to_timedelta(freq_s, unit="s") <= ts0
     bs = bars_sym[completed]
     sig = np.nan
     if len(bs) >= 5:

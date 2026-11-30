@@ -21,7 +21,7 @@ FEE, TAX = 0.0015, 0.001
 
 def _snaps(n: int = 60, d_vol: float = 1000.0) -> pd.DataFrame:
     """Sổ bid 100/99/98 × 1000/2000/3000, ask 102/103/104, mid 101 bất biến."""
-    return snaps_frame([snap_row(T0 + pd.Timedelta(seconds=5 * i),
+    return snaps_frame([snap_row(T0 + pd.to_timedelta(5 * i, unit="s"),
                                  d_vol=d_vol, d_val=d_vol * 101.0)
                         for i in range(n)])
 
@@ -96,7 +96,7 @@ def test_buy_side_mirror_and_tax_asymmetry():
 
 def test_no_arrival_snapshot_refuses_to_simulate():
     snaps = _snaps()
-    sim = simulate_order(snaps, T0 - pd.Timedelta(seconds=10), -1, 1000.0,
+    sim = simulate_order(snaps, T0 - pd.to_timedelta(10, unit="s"), -1, 1000.0,
                          0.15, 180.0, FEE, TAX)
     assert not sim.ok and "NO_ARRIVAL_SNAP" in sim.flags
     assert np.isnan(sim.realized_is_bps)
@@ -108,7 +108,7 @@ def test_generate_orders_deterministic_and_session_safe():
     for start, minutes in (("09:15", 135), ("13:00", 90)):
         t = pd.Timestamp(f"2026-11-03 {start}:00", tz=VN_TZ)
         for i in range(minutes * 12):
-            rows.append(snap_row(t + pd.Timedelta(seconds=5 * i)))
+            rows.append(snap_row(t + pd.to_timedelta(5 * i, unit="s")))
     session = snaps_frame(rows)
     kw = dict(symbols=["HPG"], orders_per_symbol=40, size_range_vnd=(5e7, 5e9),
               seed=123, horizon_s=180.0)
@@ -122,5 +122,5 @@ def test_generate_orders_deterministic_and_session_safe():
     from neoscope.constants import session_of_time
     for _, r in o1.iterrows():
         s0 = session_of_time(r["ts"].time())
-        s1 = session_of_time((r["ts"] + pd.Timedelta(seconds=180)).time())
+        s1 = session_of_time((r["ts"] + pd.to_timedelta(180, unit="s")).time())
         assert s0 == s1 and s0 in {"LO_AM", "LO_PM"}  # không bắc qua nghỉ trưa
