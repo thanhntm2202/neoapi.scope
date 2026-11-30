@@ -32,10 +32,10 @@ Tầng phân tích chỉ làm việc trên namespace dữ liệu đang được 
 
 ### Vận hành và ranh giới tin cậy
 
-- Thông tin xác thực được đọc từ biến môi trường; tệp `.env` được loại trừ khỏi hệ thống quản lý phiên bản. Tuyệt đối không đặt khóa API trong tệp YAML, manifest, log, đầu ra notebook hoặc ảnh chụp màn hình.
+- Thông tin xác thực (`SSI_*`, `NEO_*`, `SMTP_*`) được đọc từ biến môi trường trên server; tệp `.env` được loại trừ khỏi hệ thống quản lý phiên bản. Tuyệt đối không đặt khóa API hoặc mật khẩu SMTP trong tệp YAML, manifest, log, giao diện trình duyệt hoặc ảnh chụp màn hình.
 - Quyền truy cập dữ liệu thị trường (entitlement) và phạm vi sử dụng hợp pháp chịu sự điều chỉnh của hợp đồng với nhà cung cấp dữ liệu, không do phần mềm quyết định.
-- Dữ liệu RAW được ghi theo hướng nối thêm (append-only) trong suốt phiên; mọi bước xử lý sau thu thập đều có thể tái lập lại từ RAW. Phân quyền hệ thống tệp và chính sách sao lưu thuộc trách nhiệm triển khai vận hành.
-- Bộ quét RSS phía máy chủ áp dụng danh sách cho phép URL HTTPS/HTTP (`isAllowedFeedUrl`), chặn IP nội bộ/SSRF, làm sạch XML/HTML và kiểm tra liên kết ngoài an toàn (`http://` / `https://`) trên giao diện.
+- Dữ liệu RAW được ghi theo hướng nối thêm (append-only) trong suốt phiên; mọi bước xử lý sau thu thập đều có thể tái lập lại từ RAW. `LiveAutoValidationCoordinator` tự động tái dựng kết quả walk-forward OOS đa phiên cho `LIVE_SSI` bằng TypeScript mà không phụ thuộc `.venv` Python.
+- Bộ quét RSS phía máy chủ áp dụng danh sách cho phép URL HTTPS/HTTP (`isAllowedFeedUrl`), chặn IP nội bộ/SSRF, làm sạch XML/HTML và kiểm tra liên kết ngoài an toàn (`http://` / `https://`) trên giao diện. Dịch vụ gửi cảnh báo email (`EmailAlertService`) kiểm tra hợp lệ từng email, mã hóa HTML nội dung thư và giới hạn lưu trữ an toàn trong thư mục `data/`.
 - CLI mặc định gắn dashboard vào địa chỉ loopback cục bộ và giữ nguyên cấu hình CSRF/CORS mặc định. Khi triển khai lên môi trường production, cần có reverse proxy có xác thực, TLS, kiểm soát mạng, header bảo mật, quản lý bí mật, chính sách lưu trữ/kiểm toán, giám sát và đánh giá mô hình đe dọa (threat model).
 - Nguyên mẫu này không đưa ra bất kỳ tuyên bố nào về chứng nhận ISO 27001, SOC 2, chứng nhận từ sở giao dịch hay khả năng chịu tải vận hành production.
 
@@ -51,4 +51,6 @@ Tầng phân tích chỉ làm việc trên namespace dữ liệu đang được 
 | Đo lường, batch TWAP & kiểm chứng | `src/neoscope/finance/`, `src/neoscope/analytics/`, `server/*Math.ts`, `server/twapBatchBenchmark.ts` |
 | Mô phỏng khớp lệnh giấy | `src/neoscope/simulator/matching.py`, `server/executionMath.ts`, `server/twapReplayMath.ts` |
 | Tin tức RSS & SSE phía máy chủ | `server/news/*`, `src/news/*` |
+| Tự động đồng bộ Walk-Forward `LIVE_SSI` | `server/liveResultsBuilder.ts`, `server/liveValidationMath.ts` |
+| Trung tâm Thông báo Cảnh báo qua Email | `server/emailAlerts.ts`, `src/components/EmailAlertModal.tsx` |
 | Dashboard nghiên cứu chỉ đọc | `server.ts`, `src/App.tsx`, `src/components/*`, `src/neoscope/app/` |

@@ -8,6 +8,7 @@ import {
   CheckSquare,
   Database,
   LayoutDashboard,
+  Mail,
   Menu,
   Newspaper,
   Pause,
@@ -28,6 +29,7 @@ import {
 } from './components/ThemeParts';
 import { NeoScopeLogo, NeoScopeWordmark } from './components/NeoScopeBrand';
 import { GlossaryModal, TermHelpButton } from './components/GlossaryModal';
+import { EmailAlertModal, type EmailAlertConfigClient } from './components/EmailAlertModal';
 import { fmtNum } from './lib/format';
 import {
   computeMarkerPercent,
@@ -152,6 +154,13 @@ export function App() {
   const [ssiReconnecting, setSsiReconnecting] = useState(false);
   const [offlineRetryAttempt, setOfflineRetryAttempt] = useState(0);
   const [glossaryOpen, setGlossaryOpen] = useState(false);
+  const [emailModalOpen, setEmailModalOpen] = useState(false);
+  const [emailAlertSummary, setEmailAlertSummary] = useState<{
+    enabled: boolean;
+    watchedCount: number;
+    recipientCount?: number;
+  } | null>(null);
+  const [liveAutoStatus, setLiveAutoStatus] = useState<any>(null);
   const [chaosBanner, setChaosBanner] = useState<{
     msg: string;
     severity: 'warning' | 'info' | 'error';
@@ -268,6 +277,29 @@ export function App() {
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (!cancelled && d) setProviderStatus(d);
+      })
+      .catch(() => {});
+    fetch('/api/alerts/email-config')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!cancelled && d?.config) {
+          const recCount = Array.isArray(d.config.recipientEmails)
+            ? d.config.recipientEmails.length
+            : d.config.recipientEmail
+              ? 1
+              : 0;
+          setEmailAlertSummary({
+            enabled: Boolean(d.config.enabled),
+            watchedCount: Array.isArray(d.config.watchedSymbols) ? d.config.watchedSymbols.length : 0,
+            recipientCount: recCount,
+          });
+        }
+      })
+      .catch(() => {});
+    fetch('/api/live-sync/auto-status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!cancelled && d) setLiveAutoStatus(d);
       })
       .catch(() => {});
     return () => {
@@ -1369,8 +1401,55 @@ export function App() {
                   <span>Tự đồng bộ &amp; làm mới mỗi 5s (LIVE)</span>
                 </label>
               )}
+              {liveAutoStatus && (
+                <div className="live-status-card">
+                  <div>
+                    Walk-Forward tự động:{' '}
+                    <strong>
+                      {liveAutoStatus.running
+                        ? 'Đang tính…'
+                        : liveAutoStatus.lastStatus === 'completed'
+                          ? `${liveAutoStatus.sessionsIncluded} phiên`
+                          : 'Chờ phiên mới'}
+                    </strong>
+                  </div>
+                  {liveAutoStatus.lastRunAtVn && (
+                    <div style={{ fontSize: 10.5, color: '#94a3b8' }}>
+                      Cập nhật: {liveAutoStatus.lastRunAtVn}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </details>
+
+          <button
+            type="button"
+            id="open-email-alert-modal-btn"
+            className="btn btn-full"
+            style={{
+              marginBottom: 6,
+              justifyContent: 'space-between',
+              borderColor: emailAlertSummary?.enabled ? 'rgba(52, 211, 153, 0.45)' : undefined,
+            }}
+            onClick={() => setEmailModalOpen(true)}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Mail size={14} color={emailAlertSummary?.enabled ? '#34d399' : '#38bdf8'} />
+              Thông báo Email
+            </span>
+            <span
+              className="mono"
+              style={{
+                fontSize: 10.5,
+                color: emailAlertSummary?.enabled ? '#34d399' : '#94a3b8',
+              }}
+            >
+              {emailAlertSummary?.enabled
+                ? `Bật · ${emailAlertSummary.watchedCount} mã`
+                : 'Tắt'}
+            </span>
+          </button>
 
           <TermHelpButton onClick={() => setGlossaryOpen(true)} />
 
@@ -1664,6 +1743,8 @@ export function App() {
               focusedAlert={focusedAlert}
               onConsumeFocusedAlert={handleConsumeFocusedAlert}
               onSimulateAtAlert={handleSimulateAtAlert}
+              onOpenEmailModal={() => setEmailModalOpen(true)}
+              emailAlertSummary={emailAlertSummary}
             />
           )}
           {page === 'validation' && (
@@ -1825,6 +1906,21 @@ export function App() {
         open={glossaryOpen}
         onClose={() => setGlossaryOpen(false)}
         onJumpToPage={(p) => setPage(p)}
+      />
+
+      <EmailAlertModal
+        open={emailModalOpen}
+        onClose={() => setEmailModalOpen(false)}
+        allSymbols={allSymsList}
+        largeSymbols={settings?.watchlist?.large}
+        thinSymbols={settings?.watchlist?.thin}
+        onSaved={(cfg: EmailAlertConfigClient) =>
+          setEmailAlertSummary({
+            enabled: Boolean(cfg.enabled),
+            watchedCount: cfg.watchedSymbols.length,
+            recipientCount: cfg.recipientEmails?.length ?? (cfg.recipientEmail ? 1 : 0),
+          })
+        }
       />
     </div>
   );

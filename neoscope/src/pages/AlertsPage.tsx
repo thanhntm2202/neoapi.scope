@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BellPlus, CandlestickChart, Download, FileCode2, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { BellPlus, CandlestickChart, Download, FileCode2, Mail, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { DeepAlertCard } from '../components/DeepAlertCard';
 import { PlotlyChart } from '../components/PlotlyChart';
 import { KpiGrid } from '../components/ThemeParts';
@@ -52,6 +52,8 @@ interface AlertsPageProps {
   focusedAlert?: { session_date: string; symbol: string; ts_ms: number; type?: string } | null;
   onConsumeFocusedAlert?: () => void;
   onSimulateAtAlert?: (symbol: string, tsMs: number, sessionDate?: string) => void;
+  onOpenEmailModal?: () => void;
+  emailAlertSummary?: { enabled: boolean; watchedCount: number; recipientCount?: number } | null;
 }
 
 const PRIO_LABEL: Record<string, string> = {
@@ -73,6 +75,8 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
   focusedAlert,
   onConsumeFocusedAlert,
   onSimulateAtAlert,
+  onOpenEmailModal,
+  emailAlertSummary,
 }) => {
   const alerts: any[] = useMemo(() => results?.alerts || [], [results]);
   const alertPr: any[] = useMemo(() => results?.alert_pr || [], [results]);
@@ -649,11 +653,42 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
 
   return (
     <div>
-      <h2 className="page-subheader">Cảnh báo · Điều gì bất thường, xảy ra khi nào và vì sao?</h2>
-      <p className="page-caption">
-        Ngưỡng cảnh báo được tính tự động theo từng mã và khung giờ 15 phút (tôn trọng hình chữ U
-        trong ngày), yêu cầu vượt đồng thời ngưỡng thống kê, phân vị 99% và duy trì tối thiểu 3 nhịp liên tiếp.
-      </p>
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'flex-start',
+          justifyContent: 'space-between',
+          gap: 12,
+        }}
+      >
+        <div style={{ flex: '1 1 480px' }}>
+          <h2 className="page-subheader">Cảnh báo · Điều gì bất thường, xảy ra khi nào và vì sao?</h2>
+          <p className="page-caption">
+            Ngưỡng cảnh báo được tính tự động theo từng mã và khung giờ 15 phút (tôn trọng hình chữ U
+            trong ngày), yêu cầu vượt đồng thời ngưỡng thống kê, phân vị 99% và duy trì tối thiểu 3 nhịp liên tiếp.
+          </p>
+        </div>
+        {onOpenEmailModal && (
+          <button
+            type="button"
+            id="alerts-page-email-btn"
+            className="btn"
+            style={{
+              alignSelf: 'center',
+              borderColor: emailAlertSummary?.enabled ? 'rgba(52, 211, 153, 0.45)' : 'rgba(56, 189, 248, 0.4)',
+            }}
+            onClick={onOpenEmailModal}
+          >
+            <Mail size={14} color={emailAlertSummary?.enabled ? '#34d399' : '#38bdf8'} />
+            <span>
+              {emailAlertSummary?.enabled
+                ? `Email cảnh báo: Bật · ${emailAlertSummary.watchedCount} mã · ${emailAlertSummary.recipientCount ?? 1} email`
+                : 'Trung tâm Email cảnh báo'}
+            </span>
+          </button>
+        )}
+      </div>
 
       {liveOverlayEnabled && realtimeSnapshot && (
         <div className="card-panel" id="live-alerts-surveillance-panel" style={{ marginBottom: 14 }}>

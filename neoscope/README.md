@@ -40,12 +40,12 @@ Bàn làm việc web chạy tại cổng `3000` (giao diện dark neon-tech lấ
 ```bash
 npm install
 npm run dev      # Khởi chạy Express API + Vite SPA tại http://localhost:3000
-npm test         # Chạy 164 ca kiểm thử đơn vị TypeScript (164/164 PASS qua node:test / tsx --test)
+npm test         # Chạy 173 ca kiểm thử đơn vị TypeScript (173/173 PASS qua node:test / tsx --test)
 npm run build    # Đóng gói bản production với Vite
 npm run lint     # Kiểm tra kiểu TypeScript nghiêm ngặt (tsc --noEmit)
 ```
 
-> **Lưu ý khi phát sinh lại kết quả `LIVE_SSI`:** Nếu thêm phiên thu trực tiếp mới vào `data/curated/LIVE_SSI_*`, chạy `npm run build:live-results` (trong thư mục `neoscope`) để tính lại bộ kiểm chứng walk-forward, LHS IC, OBI và cảnh báo vào `data/results/SSI/`.
+> **Tự động cập nhật kết quả `LIVE_SSI`:** `LiveAutoValidationCoordinator` (`server/liveResultsBuilder.ts`) tự động phát hiện phiên `LIVE_SSI` mới hoặc sổ lệnh vừa cập nhật để tính lại toàn bộ kiểm chứng walk-forward OOS, LHS IC, OBI và cảnh báo bằng TypeScript/Node.js khi khởi động server, định kỳ mỗi 5 phút và ngay khi nhấn đồng bộ (`POST /api/live-sync`) mà không cần `.venv` Python. Lệnh thủ công `npm run build:live-results` vẫn được giữ lại khi cần ép chạy từ CLI.
 
 ### 2. Pipeline dữ liệu & phân tích Python (CLI + Streamlit)
 
@@ -111,8 +111,8 @@ Luồng Synthetic theo seed ───────┘          │
 1. **Tổng quan (`1` · `/`):** KPI tổng hợp kèm biến động so với phiên trước, **Phát lại luồng RAW trực tiếp qua SSE (`5× / 20× / 50×`)** qua 4 trạm xử lý, **Theo dõi Dòng tiền & Room ngoại** (nội ngày + **MA10** 10 phiên + **Cảnh báo cạn Room**), biểu đồ VNINDEX & độ rộng watchlist, **Heatmap Thanh khoản** mật độ cao kèm tooltip, bảng băng nội phiên và danh sách mã với đường xu hướng LHS + xuất CSV.
 2. **Thanh khoản (`2` · `/liquidity`):** Đồng hồ 5 cấu phần LHS, Radar so sánh 2 mã, **What-If Sandbox** (trọng số + Spearman $\rho$), Hồ sơ thanh khoản chữ U theo khung 15 phút, Liquidity Beta Commonality, kiểm tra áp lực danh mục và **Radar Room & Dòng vốn ngoại**.
 3. **Mô phỏng chi phí (`3` · `/execution`):** Mô hình Implementation Shortfall, bậc sổ lệnh DOM 3 mức, **So sánh trực quan 2 phiên (`SessionComparisonPanel`)**, đường cong chi phí `50M–5B VND`, Biên tối ưu Almgren-Chriss (`1/2/4/8/12` đợt), **TWAP Replay tuần tự (`t₀ + i·Δt`)** và **Batch TWAP Benchmark đa thời điểm (30–50 mẫu `LO_AM`/`LO_PM`)** báo cáo trung vị/p90 `replenishmentGapBps` & tỷ lệ chưa khớp, kèm xuất Execution Playbook (`.md`/`.csv`).
-4. **Cảnh báo (`4` · `/alerts`):** Thẻ KPI MAD thích nghi, dòng thời gian, bằng chứng chi tiết từng cảnh báo, Precision/Recall đối chiếu nhãn gốc, **Cảnh báo tùy chỉnh (`localStorage` + `POST /api/alerts/custom-eval`)** với bảng vi phạm riêng và nút nhảy `Mô phỏng →`, Alert Rule & Threshold Lab, và Post-Alert Event Study (trên cả `SYNTHETIC` và `LIVE`).
-5. **Kiểm chứng (`5` · `/validation`):** Sai số Walk-Forward (`SYNTHETIC` 5 folds, `LIVE_SSI` 4 folds trên 6 phiên thực tế), Bootstrap theo cụm phiên, đường cong hiệu chỉnh đa mức tin cậy (`50/80/90/95%`), Failure Case Explorer, mức độ sẵn sàng Live vs Synthetic và xuất CSV báo cáo OOS.
+4. **Cảnh báo (`4` · `/alerts`):** Thẻ KPI MAD thích nghi, dòng thời gian, bằng chứng chi tiết từng cảnh báo, Precision/Recall đối chiếu nhãn gốc, **Cảnh báo tùy chỉnh (`localStorage` + `POST /api/alerts/custom-eval`)** với bảng vi phạm riêng và nút nhảy `Mô phỏng →`, Alert Rule & Threshold Lab, Post-Alert Event Study (trên cả `SYNTHETIC` và `LIVE`), và **Trung tâm Thông báo Cảnh báo qua Email** (tối đa 5 người nhận, 4 hồ sơ nhanh, lọc mã/loại/ưu tiên `P1–P3`, khung giờ HOSE/24-7, cooldown & giới hạn ngày, xem trước mẫu HTML thực tế, kiểm tra bắt tay SMTP, nhật ký gửi & xuất CSV).
+5. **Kiểm chứng (`5` · `/validation`):** Sai số Walk-Forward (`SYNTHETIC` 5 folds, `LIVE_SSI` 4 folds tự động đồng bộ khi có phiên mới), Bootstrap theo cụm phiên, đường cong hiệu chỉnh đa mức tin cậy (`50/80/90/95%`), Failure Case Explorer, mức độ sẵn sàng Live vs Synthetic và xuất CSV báo cáo OOS.
 6. **Tin tức (`6` · `/news`):** Tổng hợp RSS tài chính Việt Nam từ server (`VnExpress`, `CafeF`, `Tuổi Trẻ`, `VietnamNet` có bảo vệ SSRF + conditional HTTP cache), cập nhật **SSE thời gian thực (`/api/news/stream`, chu kỳ 30s)**, **Biểu đồ xu hướng tâm lý 7 ngày (Recharts)**, huy hiệu tâm lý 25 tiêu đề gần nhất, lọc chuyên mục (`Vĩ mô`, `Doanh nghiệp`, `Thị trường`) và tìm kiếm tức thời không phân biệt dấu theo từ khóa/mã cổ phiếu.
 7. **Dữ liệu & chất lượng (`7` · `/data-quality`):** Thăm dò trực tiếp song song SSI + NEO (`GET /stock/stockDetail`), ngữ cảnh SSI REST, **Bảng đối chiếu đa nguồn WS Curated vs SSI REST `DailyOHLCHistory` (`Δ Price bps`, `% Volume Coverage`)**, Chaos Fault Injection Lab, Ma trận hợp đồng nhà cung cấp, System Self-Check (`6/6 PASS`) + xuất `neoscope_audit_evidence.json`, bản đồ nhiệt cờ chất lượng và manifest SHA-256.
 8. **Phương pháp & giới hạn (`8` · `/methodology`):** Trình bày minh bạch toàn bộ công thức toán học, giả định mô hình và các giới hạn nghiên cứu.
@@ -121,17 +121,17 @@ Luồng Synthetic theo seed ───────┘          │
 - **Cơ bản & Phiên giao dịch:** `GET /api/health`, `POST /api/refresh`, `GET /api/bootstrap`, `GET /api/trends`, `GET /api/session/:date`, `GET /api/tape/:date/:symbol`, `GET /api/docs/:filename`
 - **Luồng RAW & Thời gian thực (SSE):** `GET /api/stream/replay`, `GET /api/realtime/state`, `GET /api/realtime/stream`, `POST /api/realtime/control`
 - **Thực thi, So sánh & Benchmark TWAP:** `GET /api/execution/timestamps`, `POST /api/execution/estimate`, `POST /api/execution/estimate-live`, `POST /api/execution/compare-sessions`, `POST /api/execution/simulate`, `POST /api/execution/twap-replay`, `POST /api/execution/twap-batch`
-- **Cảnh báo & Event Study:** `POST /api/alerts/custom-eval`, `POST /api/alerts/lab`, `GET /api/alerts/context`, `GET /api/alerts/spread-2sigma`, `GET /api/alerts/event-study`
+- **Cảnh báo, Email & Event Study:** `POST /api/alerts/custom-eval`, `POST /api/alerts/lab`, `GET /api/alerts/context`, `GET /api/alerts/spread-2sigma`, `GET /api/alerts/event-study`, `GET /api/alerts/email-config`, `PUT /api/alerts/email-config`, `POST /api/alerts/email-test`, `POST /api/alerts/email-preview`, `POST /api/alerts/email-verify`, `DELETE /api/alerts/email-logs`
 - **Thanh khoản & Dòng vốn ngoại:** `GET /api/liquidity/profile`, `GET /api/liquidity/price-tiers`, `GET /api/liquidity/lhs-history`, `GET /api/foreign/history`, `POST /api/portfolio/stress`
 - **Tin tức RSS & Tâm lý thời gian thực:** `GET /api/news`, `POST /api/news/refresh`, `GET /api/news/health`, `GET /api/news/sources`, `GET /api/news/stream` (SSE; biến môi trường tùy chọn `NEWS_TTL_MS`, `NEWS_POLL_MS`, `NEWS_DISABLED_FEEDS`, `NEWS_EXTRA_FEEDS`)
-- **Kiểm chứng, Đối chiếu & Kiểm toán:** `GET /api/validation/extra`, `GET /api/data-quality/reconciliation`, `GET /api/live-status`, `POST /api/live-sync`, `GET /api/provider/status`, `POST /api/provider/probe`, `GET /api/provider/rest-context`, `POST /api/system/chaos-demo`, `GET /api/system/self-check`, `GET /api/system/audit-evidence`
+- **Kiểm chứng, Đối chiếu & Kiểm toán:** `GET /api/validation/extra`, `GET /api/data-quality/reconciliation`, `GET /api/live-status`, `POST /api/live-sync`, `GET /api/live-sync/auto-status`, `GET /api/provider/status`, `POST /api/provider/probe`, `GET /api/provider/rest-context`, `POST /api/system/chaos-demo`, `GET /api/system/self-check`, `GET /api/system/audit-evidence`
 
 ---
 
 ## Tính tái lập và An toàn hệ thống
 
 - Mỗi phiên RAW lưu đầy đủ metadata nguồn cung cấp, dấu thời gian đến cục bộ (`Asia/Ho_Chi_Minh UTC+7`), số thứ tự gói tin (`seq`), mã băm cấu hình (`config_hash`), số lượng bản ghi và mã kiểm tra toàn vẹn `SHA-256`.
-- Khóa bí mật (`SSI_API_KEY`, `SSI_API_SECRET`, `NEO_USERNAME`, `NEO_PASSWORD`) **chỉ đọc từ biến môi trường phía server (`process.env`)**, không bao giờ gửi về trình duyệt hay ghi vào manifest/YAML/log. Tuyệt đối không commit tệp `.env` hoặc dữ liệu capture riêng tư.
+- Khóa bí mật (`SSI_API_KEY`, `SSI_API_SECRET`, `NEO_USERNAME`, `NEO_PASSWORD`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`) **chỉ đọc từ biến môi trường phía server (`process.env`)**, không bao giờ gửi về trình duyệt hay ghi vào manifest/YAML/log. Nếu chưa khai báo thông số `SMTP_*`, tính năng thông báo email tự động chuyển sang chế độ xem trước cục bộ an toàn mà không gửi thư ra ngoài. Tuyệt đối không commit tệp `.env` hoặc dữ liệu capture riêng tư.
 - Dữ liệu `NEO`, `SSI` và `SYNTHETIC` được lưu ở thư mục và namespace kết quả tách biệt hoàn toàn.
 - Mọi giá dùng trong phân tích đều quy đổi về VND chuẩn; tỷ lệ quy đổi đơn vị nguồn được ghi rõ trong manifest.
 - Chi phí khớp lệnh (cả mô hình cận dưới lý tưởng lẫn TWAP Replay tuần tự) đều là ước tính mô phỏng có giả định tường minh, không phải báo giá hay cam kết khớp lệnh của công ty chứng khoán.

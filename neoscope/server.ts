@@ -88,6 +88,8 @@ import { evaluateCustomAlertRules, type CustomAlertRule } from './src/lib/custom
 import { computeThreeLevelSpreads } from './src/lib/spreadLevels.js';
 import { readRawStockRecords, StreamingRawNormalizer } from './server/rawReplay.ts';
 import { createNewsRouter, startNewsScheduler } from './server/news/index.ts';
+import { LiveAutoValidationCoordinator } from './server/liveResultsBuilder.ts';
+import { EmailAlertService } from './server/emailAlerts.ts';
 
 const NGINX_PORT = process.env.NGINX_PORT ? Number(process.env.NGINX_PORT) : null;
 const ENV_PORT = process.env.PORT ? Number(process.env.PORT) : null;
@@ -170,10 +172,49 @@ async function createServer() {
   const foreignHistoryCache = new Map<string, any>();
   const liquidityProfileCache = new Map<string, any>();
 
-  app.post('/api/refresh', (_req, res) => {
+  const clearAnalyticsCaches = () => {
     dataCache.clear();
     foreignHistoryCache.clear();
     liquidityProfileCache.clear();
+  };
+
+  const liveAutoCoordinator = new LiveAutoValidationCoordinator({
+    onRebuilt: clearAnalyticsCaches,
+  });
+  const emailAlertService = new EmailAlertService();
+
+  // Hook live anomaly alerts (MAD_STREAM & ROOM_VELOCITY) to EmailAlertService
+  realtimeEngine.subscribe((delta) => {
+    if (!Array.isArray(delta.newAlerts) || delta.newAlerts.length === 0) return;
+    for (const a of delta.newAlerts) {
+      void emailAlertService
+        .maybeNotifyAlert({
+          symbol: a.symbol,
+          type: a.type,
+          priority: a.priority,
+          ts: a.ts,
+          ts_ms: a.ts_ms,
+          observed: a.observed,
+          median: a.median,
+          z: a.z,
+          session_date: a.session_date,
+          message: a.message,
+        })
+        .catch(() => {});
+    }
+  });
+
+  // Trigger non-blocking auto check at startup and every 5 minutes for new LIVE_SSI sessions
+  void realtimeStartPromise.then(() => {
+    void liveAutoCoordinator.checkAndRebuildIfNeeded({ trigger: 'startup-auto' }).catch(() => {});
+  });
+  const autoRebuildTimer = setInterval(() => {
+    void liveAutoCoordinator.checkAndRebuildIfNeeded({ trigger: 'periodic-5m' }).catch(() => {});
+  }, 5 * 60 * 1000);
+  autoRebuildTimer.unref?.();
+
+  app.post('/api/refresh', (_req, res) => {
+    clearAnalyticsCaches();
     res.json({ ok: true });
   });
 
@@ -194,6 +235,10 @@ async function createServer() {
     });
   });
 
+  app.get('/api/live-sync/auto-status', (_req, res) => {
+    res.json(liveAutoCoordinator.getStatus());
+  });
+
   app.post('/api/live-sync', async (req, res) => {
     try {
       const dataset = req.query.dataset ? String(req.query.dataset) : undefined;
@@ -206,29 +251,37 @@ async function createServer() {
         return res.status(400).json({ ok: false, error: 'Provider LIVE không hợp lệ.' });
       }
       const flushed = await realtimeEngine.flushLiveSessionToDisk();
-      dataCache.clear();
-      foreignHistoryCache.clear();
-      liquidityProfileCache.clear();
-      const result = await runLiveSync(provider);
-      if (!result.ok) {
-        if (result.error?.includes('No module named')) {
-          const hasFlushed = flushed.recordsFlushed > 0;
-          return res.json({
-            ok: true,
-            mode: hasFlushed ? 'node-archive' : 'node-realtime',
-            session: hasFlushed ? flushed.sessionName : null,
-            output: hasFlushed
+      clearAnalyticsCaches();
+
+      // Run pure TypeScript walk-forward rebuild if SSI so Node environment never depends on Python .venv
+      const autoStatus =
+        provider === 'SSI'
+          ? await liveAutoCoordinator.checkAndRebuildIfNeeded({
+              trigger: 'manual-live-sync',
+              force: true,
+            })
+          : null;
+
+      const pyResult = await runLiveSync(provider);
+      clearAnalyticsCaches();
+
+      if (pyResult.ok) {
+        return res.json({ ...pyResult, autoStatus });
+      }
+
+      const hasFlushed = flushed.recordsFlushed > 0;
+      return res.json({
+        ok: true,
+        mode: autoStatus?.lastStatus === 'completed' ? 'ts-auto-walkforward' : hasFlushed ? 'node-archive' : 'node-realtime',
+        session: hasFlushed ? flushed.sessionName : null,
+        autoStatus,
+        output:
+          autoStatus?.lastStatus === 'completed'
+            ? `Đã đồng bộ & tự động tính lại Walk-Forward OOS cho ${autoStatus.sessionsIncluded} phiên LIVE_SSI (MAE full: ${autoStatus.maeFullBps?.toFixed(2) ?? '—'} bps).`
+            : hasFlushed
               ? `Đã đồng bộ lưu trữ Node (${flushed.sessionName}: ${flushed.snapshots} snapshots, ${flushed.bars} bars).`
               : 'Đang chạy luồng Node.js realtime (chờ phiên LIVE ghi thêm dữ liệu).',
-          });
-        }
-        const running = result.error?.includes('đang chạy') ? 202 : 409;
-        return res.status(running).json(result);
-      }
-      dataCache.clear();
-      foreignHistoryCache.clear();
-      liquidityProfileCache.clear();
-      res.json(result);
+      });
     } catch (err: any) {
       res.status(500).json({ ok: false, error: err?.message || 'LIVE-SYNC thất bại.' });
     }
@@ -1872,6 +1925,24 @@ async function createServer() {
         bars: mergedBars,
         symbols: Array.isArray(symbols) && symbols.length ? symbols : settings.allSymbols,
       });
+
+      if (violations.length > 0) {
+        const top = violations[0];
+        void emailAlertService
+          .maybeNotifyAlert({
+            symbol: top.symbol,
+            type: 'CUSTOM_RULE',
+            priority: top.priority,
+            ts: top.ts,
+            ts_ms: top.ts_ms,
+            observed: top.observedValue,
+            median: top.threshold,
+            session_date: targetSession,
+            message: `${top.ruleName}: ${top.deviationText}`,
+          })
+          .catch(() => {});
+      }
+
       res.json({
         session: targetSession,
         totalEvaluatedRules: safeRules.filter((r) => r.enabled).length,
@@ -1880,6 +1951,73 @@ async function createServer() {
     } catch (err: any) {
       console.error('[alerts custom-eval error]', err);
       res.status(500).json({ error: err?.message || 'Internal server error' });
+    }
+  });
+
+  app.get('/api/alerts/email-config', (_req, res) => {
+    res.json(emailAlertService.getState());
+  });
+
+  app.put('/api/alerts/email-config', (req, res) => {
+    try {
+      const state = emailAlertService.updateConfig(req.body || {});
+      res.json({ ok: true, ...state });
+    } catch (err: any) {
+      res.status(400).json({ ok: false, error: err?.message || 'Cấu hình email không hợp lệ.' });
+    }
+  });
+
+  app.post('/api/alerts/email-test', async (req, res) => {
+    try {
+      const { recipientEmail, recipientEmails, symbol, alertType, priority } = (req.body || {}) as {
+        recipientEmail?: string;
+        recipientEmails?: string[] | string;
+        symbol?: string;
+        alertType?: string;
+        priority?: 'P1' | 'P2' | 'P3';
+      };
+      const result = await emailAlertService.sendTestEmail({
+        recipientEmail,
+        recipientEmails,
+        symbol,
+        alertType,
+        priority,
+      });
+      res.json({ ok: result.record.status !== 'FAILED', ...result });
+    } catch (err: any) {
+      res.status(400).json({ ok: false, error: err?.message || 'Không thể gửi email test.' });
+    }
+  });
+
+  app.post('/api/alerts/email-preview', (req, res) => {
+    try {
+      const { symbol, alertType, priority } = (req.body || {}) as {
+        symbol?: string;
+        alertType?: string;
+        priority?: 'P1' | 'P2' | 'P3';
+      };
+      const preview = emailAlertService.getPreview({ symbol, alertType, priority });
+      res.json({ ok: true, preview });
+    } catch (err: any) {
+      res.status(400).json({ ok: false, error: err?.message || 'Không thể tạo bản xem trước email.' });
+    }
+  });
+
+  app.post('/api/alerts/email-verify', async (_req, res) => {
+    try {
+      const result = await emailAlertService.verifySmtpConnection();
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ ok: false, configured: false, latencyMs: null, message: err?.message || 'Lỗi kiểm tra SMTP.' });
+    }
+  });
+
+  app.delete('/api/alerts/email-logs', (_req, res) => {
+    try {
+      const state = emailAlertService.clearLogs();
+      res.json({ ok: true, ...state });
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: err?.message || 'Không thể xóa nhật ký email.' });
     }
   });
 
