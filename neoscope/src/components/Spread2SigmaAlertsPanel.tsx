@@ -21,6 +21,7 @@ export const Spread2SigmaAlertsPanel: React.FC<Spread2SigmaAlertsPanelProps> = (
   const [loading, setLoading] = useState<boolean>(false);
   const [err, setErr] = useState<string>('');
   const [symFilter, setSymFilter] = useState<string>('ALL');
+  const symbolsKey = useMemo(() => symbols.join(','), [symbols]);
 
   useEffect(() => {
     if (!session) return;
@@ -29,7 +30,7 @@ export const Spread2SigmaAlertsPanel: React.FC<Spread2SigmaAlertsPanelProps> = (
     setErr('');
     const params = new URLSearchParams({ session, sigma: '2' });
     if (dataset) params.set('dataset', dataset);
-    if (symbols.length) params.set('symbols', symbols.join(','));
+    if (symbolsKey) params.set('symbols', symbolsKey);
     fetch(`/api/alerts/spread-2sigma?${params.toString()}`)
       .then(async (r) => {
         const d = await r.json();
@@ -48,7 +49,7 @@ export const Spread2SigmaAlertsPanel: React.FC<Spread2SigmaAlertsPanelProps> = (
     return () => {
       cancelled = true;
     };
-  }, [dataset, session, symbols]);
+  }, [dataset, session, symbolsKey]);
 
   const baselines: any[] = useMemo(() => data?.baselines || [], [data]);
   const allAlerts: any[] = useMemo(() => data?.alerts || [], [data]);

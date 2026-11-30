@@ -31,18 +31,19 @@ export const PriceTierHeatmapPanel: React.FC<PriceTierHeatmapPanelProps> = ({
   const [diskData, setDiskData] = useState<any>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [err, setErr] = useState<string>('');
+  const symbolsKey = useMemo(() => symbols.join(','), [symbols]);
 
   useEffect(() => {
     if (preferredSymbol && symbols.includes(preferredSymbol)) {
-      setSym(preferredSymbol);
+      setSym((prev) => (prev === preferredSymbol ? prev : preferredSymbol));
     }
-  }, [preferredSymbol, symbols]);
+  }, [preferredSymbol, symbolsKey, symbols]);
 
   useEffect(() => {
     if (symbols.length && (!sym || !symbols.includes(sym))) {
       setSym(symbols[0]);
     }
-  }, [symbols, sym]);
+  }, [symbolsKey, symbols, sym]);
 
   const liveResult = useMemo(() => {
     if (!liveOverlayEnabled || !sym || !liveTicksBySymbol) return null;

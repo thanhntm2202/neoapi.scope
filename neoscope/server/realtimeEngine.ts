@@ -710,10 +710,10 @@ export class RealtimeSurveillanceEngine {
       }
     }
 
-    if (this.enableLiveProbe) {
-      await this.probeLiveProviders().catch(() => {});
-    }
     this.scheduleLoop();
+    if (this.enableLiveProbe) {
+      void this.probeLiveProviders().catch(() => {});
+    }
   }
 
   stop(): void {

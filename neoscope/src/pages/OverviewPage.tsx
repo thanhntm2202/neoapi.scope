@@ -91,6 +91,8 @@ function calcDelta(
   };
 }
 
+const EMPTY_SYMS: string[] = [];
+
 export const OverviewPage: React.FC<OverviewPageProps> = ({
   dataset,
   session,
@@ -108,7 +110,13 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
   onInspectAlert,
   onJumpToPage,
 }) => {
-  const availableSyms: string[] = sessionData?.availableTapeSymbols || [];
+  const availableSyms = useMemo<string[]>(
+    () => sessionData?.availableTapeSymbols || EMPTY_SYMS,
+    [sessionData?.availableTapeSymbols],
+  );
+  const symbolsKey = useMemo(() => symbols.join(','), [symbols]);
+  const consumePreferredTapeSymRef = useRef(onConsumePreferredTapeSym);
+  consumePreferredTapeSymRef.current = onConsumePreferredTapeSym;
   const [tapeSym, setTapeSym] = useState<string>('');
   const [tapeRows, setTapeRows] = useState<any[]>([]);
   const [tapeLoading, setTapeLoading] = useState(false);
@@ -145,12 +153,12 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
   useEffect(() => {
     if (preferredTapeSym && availableSyms.includes(preferredTapeSym)) {
-      setTapeSym(preferredTapeSym);
-      onConsumePreferredTapeSym?.();
+      setTapeSym((prev) => (prev === preferredTapeSym ? prev : preferredTapeSym));
+      consumePreferredTapeSymRef.current?.();
       const el = document.getElementById('intraday-tape-section');
       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
-  }, [preferredTapeSym, availableSyms, onConsumePreferredTapeSym]);
+  }, [preferredTapeSym, availableSyms]);
 
   useEffect(() => {
     if (availableSyms.length && (!tapeSym || !availableSyms.includes(tapeSym))) {
@@ -169,12 +177,12 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
   useEffect(() => {
     if (!session || !tapeSym) {
-      setTapeRows([]);
+      setTapeRows((prev) => (prev.length === 0 ? prev : EMPTY_SYMS as any[]));
       return;
     }
     let cancelled = false;
     setTapeLoading(true);
-    setHoveredVnIso(null);
+    setHoveredVnIso((prev) => (prev === null ? prev : null));
     const qs = dataset ? `?dataset=${encodeURIComponent(dataset)}` : '';
     fetch(`/api/tape/${encodeURIComponent(session)}/${encodeURIComponent(tapeSym)}${qs}`)
       .then((r) => r.json())
@@ -196,7 +204,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
     let cancelled = false;
     const params = new URLSearchParams();
     if (dataset) params.set('dataset', dataset);
-    params.set('symbols', symbols.join(','));
+    params.set('symbols', symbolsKey);
     fetch(`/api/trends?${params.toString()}`)
       .then((r) => r.json())
       .then((d) => {
@@ -208,17 +216,17 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [dataset, symbols.join(',')]);
+  }, [dataset, symbolsKey]);
 
   useEffect(() => {
     if (!tapeSym) {
-      setForeignHistory(null);
+      setForeignHistory((prev: any) => (prev === null ? prev : null));
       return;
     }
     const ctrl = new AbortController();
     const params = new URLSearchParams({ symbol: tapeSym, limit: '10' });
     if (dataset) params.set('dataset', dataset);
-    if (symbols.length) params.set('symbols', symbols.join(','));
+    if (symbolsKey) params.set('symbols', symbolsKey);
     fetch(`/api/foreign/history?${params.toString()}`, { signal: ctrl.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
@@ -226,7 +234,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
       })
       .catch(() => {});
     return () => ctrl.abort();
-  }, [dataset, tapeSym, symbols.join(',')]);
+  }, [dataset, tapeSym, symbolsKey]);
 
   const stopSseReplay = () => {
     if (sseSourceRef.current) {
@@ -316,7 +324,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
       time: fmtVnHms(r.ts),
       raw: r,
     }));
-  }, [sessionData]);
+  }, [sessionData?.alertPulse]);
 
   // Breadth chart
   const breadthData = useMemo(() => {
@@ -356,7 +364,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
         yaxis: 'y2',
       },
     ];
-  }, [sessionData]);
+  }, [sessionData?.indices]);
 
   // LHS ranking at latest bar
   const { rankData, latestBarTime } = useMemo(() => {
@@ -395,7 +403,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
         },
       ],
     };
-  }, [sessionData]);
+  }, [sessionData?.barsLhs, sessionData?.watchlist]);
 
   const liveTapeRows = useMemo(() => {
     if (!liveOverlayEnabled || !realtimeSnapshot || !tapeSym) return [];
@@ -462,6 +470,122 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
       roomRecordsInCapture: Number(liveStatus?.foreign_room_audit?.room_records_with_fields || 0),
     };
   }, [filteredTapeRows, provider, liveStatus, foreignHistory]);
+
+  const roomChartData = useMemo(() => {
+    if (!foreignTracker.roomSeries.length) return [];
+    const xs = foreignTracker.roomSeries.map((r) => toVnIsoLocal(r.ts));
+    return [
+      {
+        type: 'scatter',
+        mode: 'lines+markers',
+        name: 'Room còn lại (tr cp)',
+        x: xs,
+        y: foreignTracker.roomSeries.map((r) => r.remain / 1e6),
+        line: { color: C_LARGE, width: 2 },
+        marker: { size: 4, color: C_LARGE },
+        hovertemplate: 'Room còn lại: %{y:.3f} tr cp<extra></extra>',
+      },
+      {
+        type: 'scatter',
+        mode: 'lines',
+        name: 'Room tổng (tr cp)',
+        x: xs,
+        y: foreignTracker.roomSeries.map((r) => r.total / 1e6),
+        line: { color: C_MUTED, width: 1, dash: 'dash' },
+        hovertemplate: 'Room tổng: %{y:.3f} tr cp<extra></extra>',
+      },
+      {
+        type: 'scatter',
+        mode: 'lines',
+        name: 'Tỷ lệ còn lại (%)',
+        x: xs,
+        y: foreignTracker.roomSeries.map((r) => r.remainPct),
+        yaxis: 'y2',
+        line: { color: C_GOOD, width: 2 },
+        hovertemplate: 'Còn lại: %{y:.2f}%<extra></extra>',
+      },
+    ];
+  }, [foreignTracker.roomSeries]);
+
+  const flowChartData = useMemo(() => {
+    if (!foreignTracker.flowSeries.length) return [];
+    const xs = foreignTracker.flowSeries.map((r) => toVnIsoLocal(r.ts));
+    return [
+      {
+        type: 'bar',
+        name: 'Net từng nhịp (đ)',
+        x: xs,
+        y: foreignTracker.flowSeries.map((r) => r.net),
+        marker: { color: foreignTracker.flowSeries.map((r) => (r.net >= 0 ? C_GOOD : C_BAD)), opacity: 0.72 },
+        hovertemplate: 'Net nhịp: %{y:,.0f} đ<extra></extra>',
+      },
+      {
+        type: 'scatter',
+        mode: 'lines',
+        name: 'Lũy kế ròng (đ)',
+        x: xs,
+        y: foreignTracker.flowSeries.map((r) => r.cumulativeNet),
+        yaxis: 'y2',
+        line: { color: '#fbbf24', width: 2.3 },
+        hovertemplate: 'Lũy kế: %{y:,.0f} đ<extra></extra>',
+      },
+    ];
+  }, [foreignTracker.flowSeries]);
+
+  const foreignHistChartData = useMemo(() => {
+    if (!Array.isArray(foreignHistory?.series)) return [];
+    const xs = foreignHistory.series.map((pt: any) => String(pt.session).slice(5));
+    return [
+      {
+        type: 'bar',
+        name: 'Ròng từng phiên (tỷ đ)',
+        x: xs,
+        y: foreignHistory.series.map((pt: any) => (pt.foreignNetVnd != null ? pt.foreignNetVnd / 1e9 : null)),
+        marker: {
+          color: foreignHistory.series.map((pt: any) =>
+            (pt.foreignNetVnd ?? 0) >= 0 ? 'rgba(52, 211, 153, 0.72)' : 'rgba(248, 113, 113, 0.72)',
+          ),
+        },
+        hovertemplate: '%{x}: %{y:+.2f} tỷ đ<extra></extra>',
+      },
+      {
+        type: 'scatter',
+        mode: 'lines+markers',
+        name: 'MA10 ròng (tỷ đ)',
+        x: xs,
+        y: foreignHistory.series.map((pt: any) => (pt.netFlowMa10Vnd != null ? pt.netFlowMa10Vnd / 1e9 : null)),
+        line: { color: '#38bdf8', width: 2.3 },
+        marker: { size: 5, color: '#38bdf8' },
+        hovertemplate: '%{x} MA10: %{y:+.2f} tỷ đ<extra></extra>',
+      },
+    ];
+  }, [foreignHistory]);
+
+  const foreignRoomHistChartData = useMemo(() => {
+    if (!Array.isArray(foreignHistory?.series)) return [];
+    const xs = foreignHistory.series.map((pt: any) => String(pt.session).slice(5));
+    return [
+      {
+        type: 'bar',
+        name: 'Δ Room/phiên (đpt)',
+        x: xs,
+        y: foreignHistory.series.map((pt: any) => pt.dailyRoomDeltaPctPts),
+        marker: {
+          color: foreignHistory.series.map((pt: any) =>
+            (pt.dailyRoomDeltaPctPts ?? 0) >= 0 ? 'rgba(52, 211, 153, 0.65)' : 'rgba(248, 113, 113, 0.65)',
+          ),
+        },
+      },
+      {
+        type: 'scatter',
+        mode: 'lines+markers',
+        name: 'MA10 Δ Room (đpt)',
+        x: xs,
+        y: foreignHistory.series.map((pt: any) => pt.roomDeltaMa10PctPts),
+        line: { color: '#38bdf8', width: 2.2 },
+      },
+    ];
+  }, [foreignHistory]);
 
   // Match session alerts for the active symbol & visible tape window onto the Mid price line
   const alertMarkers = useMemo(() => {
@@ -1162,29 +1286,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
 
             {foreignTracker.roomSeries.length > 0 ? (
               <PlotlyChart
-                data={[
-                  {
-                    type: 'scatter', mode: 'lines+markers', name: 'Room còn lại (tr cp)',
-                    x: foreignTracker.roomSeries.map((r) => toVnIsoLocal(r.ts)),
-                    y: foreignTracker.roomSeries.map((r) => r.remain / 1e6),
-                    line: { color: C_LARGE, width: 2 }, marker: { size: 4, color: C_LARGE },
-                    hovertemplate: 'Room còn lại: %{y:.3f} tr cp<extra></extra>',
-                  },
-                  {
-                    type: 'scatter', mode: 'lines', name: 'Room tổng (tr cp)',
-                    x: foreignTracker.roomSeries.map((r) => toVnIsoLocal(r.ts)),
-                    y: foreignTracker.roomSeries.map((r) => r.total / 1e6),
-                    line: { color: C_MUTED, width: 1, dash: 'dash' },
-                    hovertemplate: 'Room tổng: %{y:.3f} tr cp<extra></extra>',
-                  },
-                  {
-                    type: 'scatter', mode: 'lines', name: 'Tỷ lệ còn lại (%)',
-                    x: foreignTracker.roomSeries.map((r) => toVnIsoLocal(r.ts)),
-                    y: foreignTracker.roomSeries.map((r) => r.remainPct),
-                    yaxis: 'y2', line: { color: C_GOOD, width: 2 },
-                    hovertemplate: 'Còn lại: %{y:.2f}%<extra></extra>',
-                  },
-                ]}
+                data={roomChartData}
                 height={280}
                 layout={{
                   xaxis: { title: 'Giờ (UTC+7)' },
@@ -1353,26 +1455,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                 </div>
                 {foreignTracker.flowSeries.length > 0 ? (
                   <PlotlyChart
-                    data={[
-                      {
-                        type: 'bar',
-                        name: 'Net từng nhịp (đ)',
-                        x: foreignTracker.flowSeries.map((r) => toVnIsoLocal(r.ts)),
-                        y: foreignTracker.flowSeries.map((r) => r.net),
-                        marker: { color: foreignTracker.flowSeries.map((r) => r.net >= 0 ? C_GOOD : C_BAD), opacity: 0.72 },
-                        hovertemplate: 'Net nhịp: %{y:,.0f} đ<extra></extra>',
-                      },
-                      {
-                        type: 'scatter',
-                        mode: 'lines',
-                        name: 'Lũy kế ròng (đ)',
-                        x: foreignTracker.flowSeries.map((r) => toVnIsoLocal(r.ts)),
-                        y: foreignTracker.flowSeries.map((r) => r.cumulativeNet),
-                        yaxis: 'y2',
-                        line: { color: '#fbbf24', width: 2.3 },
-                        hovertemplate: 'Lũy kế: %{y:,.0f} đ<extra></extra>',
-                      },
-                    ]}
+                    data={flowChartData}
                     height={220}
                     layout={{
                       xaxis: { title: 'Giờ (UTC+7)' },
@@ -1389,30 +1472,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                   foreignHistory.series.filter((pt: any) => pt.foreignNetVnd !== null).length >= 2 && (
                   <div style={{ marginTop: 10 }}>
                     <PlotlyChart
-                      data={[
-                        {
-                          type: 'bar',
-                          name: 'Ròng từng phiên (tỷ đ)',
-                          x: foreignHistory.series.map((pt: any) => String(pt.session).slice(5)),
-                          y: foreignHistory.series.map((pt: any) => pt.foreignNetVnd != null ? pt.foreignNetVnd / 1e9 : null),
-                          marker: {
-                            color: foreignHistory.series.map((pt: any) =>
-                              (pt.foreignNetVnd ?? 0) >= 0 ? 'rgba(52, 211, 153, 0.72)' : 'rgba(248, 113, 113, 0.72)',
-                            ),
-                          },
-                          hovertemplate: '%{x}: %{y:+.2f} tỷ đ<extra></extra>',
-                        },
-                        {
-                          type: 'scatter',
-                          mode: 'lines+markers',
-                          name: 'MA10 ròng (tỷ đ)',
-                          x: foreignHistory.series.map((pt: any) => String(pt.session).slice(5)),
-                          y: foreignHistory.series.map((pt: any) => pt.netFlowMa10Vnd != null ? pt.netFlowMa10Vnd / 1e9 : null),
-                          line: { color: '#38bdf8', width: 2.3 },
-                          marker: { size: 5, color: '#38bdf8' },
-                          hovertemplate: '%{x} MA10: %{y:+.2f} tỷ đ<extra></extra>',
-                        },
-                      ]}
+                      data={foreignHistChartData}
                       height={220}
                       title={`Đối chiếu Dòng tiền Ngoại 10 phiên vs Đường MA10 (${tapeSym})`}
                       layout={{
@@ -1442,27 +1502,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                 {Array.isArray(foreignHistory?.series) &&
                   foreignHistory.series.filter((pt: any) => pt.dailyRoomDeltaPctPts !== null).length >= 2 && (
                   <PlotlyChart
-                    data={[
-                      {
-                        type: 'bar',
-                        name: 'Δ Room/phiên (đpt)',
-                        x: foreignHistory.series.map((pt: any) => String(pt.session).slice(5)),
-                        y: foreignHistory.series.map((pt: any) => pt.dailyRoomDeltaPctPts),
-                        marker: {
-                          color: foreignHistory.series.map((pt: any) =>
-                            (pt.dailyRoomDeltaPctPts ?? 0) >= 0 ? 'rgba(52, 211, 153, 0.65)' : 'rgba(248, 113, 113, 0.65)',
-                          ),
-                        },
-                      },
-                      {
-                        type: 'scatter',
-                        mode: 'lines+markers',
-                        name: 'MA10 Δ Room (đpt)',
-                        x: foreignHistory.series.map((pt: any) => String(pt.session).slice(5)),
-                        y: foreignHistory.series.map((pt: any) => pt.roomDeltaMa10PctPts),
-                        line: { color: '#38bdf8', width: 2.2 },
-                      },
-                    ]}
+                    data={foreignRoomHistChartData}
                     height={220}
                     title={`Biến động Room Ngoại 10 phiên vs MA10 (${tapeSym} · ${provider})`}
                     layout={{
@@ -1891,7 +1931,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                 data={tapeData}
                 height={tapeExpanded ? Math.max(500, window.innerHeight - 210) : showSpreadPane ? 500 : 440}
                 crosshair
-                onHoverX={setHoveredVnIso}
+                onHoverX={(xVal) => setHoveredVnIso((prev) => (prev === xVal ? prev : xVal))}
                 onClickPoint={(pt) => {
                   if (pt.customdata?.session_date && pt.customdata?.symbol && onInspectAlert) {
                     onInspectAlert(pt.customdata);

@@ -106,6 +106,7 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
   preferredTsMs,
   onConsumePreferredTsMs,
 }) => {
+  const symbolsKey = useMemo(() => symbols.join(','), [symbols]);
   const [sym, setSym] = useState<string>(symbols[0] || '');
   const [bookSource, setBookSource] = useState<'historical' | 'live'>('historical');
   const [side, setSide] = useState<1 | -1>(-1);
@@ -367,8 +368,8 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
   useEffect(() => {
     const others = symbols.filter((s) => s !== sym);
     if (!others.length) {
-      setCompareSym('');
-      setCompareEstimate(null);
+      setCompareSym((prev) => (prev === '' ? prev : ''));
+      setCompareEstimate((prev: any) => (prev === null ? prev : null));
       return;
     }
     if (compareSym && compareSym !== sym && others.includes(compareSym)) return;
@@ -380,8 +381,9 @@ export const ExecutionPage: React.FC<ExecutionPageProps> = ({
       : thinSet.has(sym)
         ? others.find((s) => largeSet.has(s))
         : undefined;
-    setCompareSym(contrast || others[0]);
-  }, [sym, symbols, settings, compareSym]);
+    const nextCompare = contrast || others[0];
+    setCompareSym((prev) => (prev === nextCompare ? prev : nextCompare));
+  }, [sym, symbolsKey, symbols, settings, compareSym]);
 
   useEffect(() => {
     if (!session || !compareSym || compareSym === sym || !selectedTs) {

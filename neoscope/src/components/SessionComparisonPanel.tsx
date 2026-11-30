@@ -78,11 +78,12 @@ export const SessionComparisonPanel: React.FC<SessionComparisonPanelProps> = ({
 
   useEffect(() => {
     if (!orderedOtherSessions.length) {
-      setSessionB('');
+      setSessionB((prev) => (prev === '' ? prev : ''));
       return;
     }
     if (!sessionB || sessionB === sessionA || !orderedOtherSessions.includes(sessionB)) {
-      setSessionB(orderedOtherSessions[0]);
+      const next = orderedOtherSessions[0];
+      setSessionB((prev) => (prev === next ? prev : next));
     }
   }, [orderedOtherSessions, sessionA, sessionB]);
 

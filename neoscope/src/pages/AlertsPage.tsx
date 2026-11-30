@@ -14,6 +14,11 @@ import {
   type CustomAlertRule,
   type CustomAlertViolation,
 } from '../lib/customAlerts';
+import {
+  appendUniqueString,
+  resolveFocusedAlertDisposition,
+  reuseArrayIfEqual,
+} from '../lib/effectStateGuards';
 import type { ClientRealtimeState } from '../hooks/useRealtimeStream';
 import {
   C_ACCENT,
@@ -89,26 +94,32 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
     [alerts],
   );
 
+  const symbolsKey = useMemo(() => symbols.join(','), [symbols]);
+  const consumeFocusedAlertRef = useRef(onConsumeFocusedAlert);
+  consumeFocusedAlertRef.current = onConsumeFocusedAlert;
+
   const [selSessions, setSelSessions] = useState<string[]>([session]);
   const [selTypes, setSelTypes] = useState<string[]>(allTypes);
   const [selSyms, setSelSyms] = useState<string[]>(symbols);
   const [selPriorities, setSelPriorities] = useState<string[]>(allPriorities);
 
   useEffect(() => {
-    setSelSessions(allSessions.includes(session) ? [session] : allSessions);
+    const next = allSessions.includes(session) ? [session] : allSessions;
+    setSelSessions((prev) => reuseArrayIfEqual(prev, next));
   }, [session, allSessions]);
 
   useEffect(() => {
-    setSelTypes(allTypes);
+    setSelTypes((prev) => reuseArrayIfEqual(prev, allTypes));
   }, [allTypes]);
 
   useEffect(() => {
     const def = symbols.filter((s) => allAlertSymbols.includes(s));
-    setSelSyms(def.length ? def : allAlertSymbols);
-  }, [symbols, allAlertSymbols]);
+    const next = def.length ? def : allAlertSymbols;
+    setSelSyms((prev) => reuseArrayIfEqual(prev, next));
+  }, [symbolsKey, symbols, allAlertSymbols]);
 
   useEffect(() => {
-    setSelPriorities(allPriorities);
+    setSelPriorities((prev) => reuseArrayIfEqual(prev, allPriorities));
   }, [allPriorities]);
 
   const filtered = useMemo(() => {
@@ -142,37 +153,37 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
 
   useEffect(() => {
     if (!focusedAlert) return;
-    setSelSessions((prev) =>
-      prev.includes(focusedAlert.session_date) ? prev : [...prev, focusedAlert.session_date],
-    );
-    setSelSyms((prev) =>
-      prev.includes(focusedAlert.symbol) ? prev : [...prev, focusedAlert.symbol],
-    );
-    const matchIdx = sortedForPick.findIndex(
-      (a) =>
-        a.session_date === focusedAlert.session_date &&
-        a.symbol === focusedAlert.symbol &&
-        a.ts_ms === focusedAlert.ts_ms &&
-        (!focusedAlert.type || a.type === focusedAlert.type),
-    );
-    if (matchIdx >= 0) {
+    const disposition = resolveFocusedAlertDisposition(focusedAlert, alerts, sortedForPick);
+    if (disposition.action === 'match') {
       skipNextResetRef.current = true;
-      setPickIdx(matchIdx);
-      onConsumeFocusedAlert?.();
+      setPickIdx((prev) => (prev === disposition.matchIdx ? prev : disposition.matchIdx));
+      consumeFocusedAlertRef.current?.();
       window.setTimeout(() => {
         document
           .getElementById('alert-evidence-panel')
           ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }, 120);
+      return;
     }
-  }, [focusedAlert, sortedForPick, onConsumeFocusedAlert]);
+    if (disposition.action === 'missing_consume') {
+      consumeFocusedAlertRef.current?.();
+      return;
+    }
+    setSelSessions((prev) => appendUniqueString(prev, focusedAlert.session_date));
+    setSelSyms((prev) => appendUniqueString(prev, focusedAlert.symbol));
+    if (focusedAlert.type) {
+      const targetType = focusedAlert.type;
+      setSelTypes((prev) => appendUniqueString(prev, targetType));
+    }
+    setSelPriorities((prev) => reuseArrayIfEqual(prev, allPriorities));
+  }, [focusedAlert, alerts, sortedForPick, allPriorities]);
 
   useEffect(() => {
     if (skipNextResetRef.current) {
       skipNextResetRef.current = false;
       return;
     }
-    setPickIdx(0);
+    setPickIdx((prev) => (prev === 0 ? prev : 0));
   }, [session, dataset, sortedForPick.length]);
 
   const pickedAlert = sortedForPick[Math.min(pickIdx, Math.max(sortedForPick.length - 1, 0))];
@@ -278,7 +289,7 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
         setCustomEvalLoading(false);
       }
     },
-    [dataset, symbols],
+    [dataset, symbolsKey],
   );
 
   useEffect(() => {
@@ -382,7 +393,7 @@ export const AlertsPage: React.FC<AlertsPageProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [dataset, eventStudyType, symbols]);
+  }, [dataset, eventStudyType, symbolsKey]);
 
   const runThresholdLab = useCallback(
     async (overrides?: { z?: number; pct?: number; persist?: number; cooldown?: number }) => {

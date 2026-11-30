@@ -24,18 +24,19 @@ export const LhsHistoryAreaPanel: React.FC<LhsHistoryAreaPanelProps> = ({
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [err, setErr] = useState<string>('');
+  const symbolsKey = useMemo(() => symbols.join(','), [symbols]);
 
   useEffect(() => {
     if (preferredSymbol && symbols.includes(preferredSymbol)) {
-      setSym(preferredSymbol);
+      setSym((prev) => (prev === preferredSymbol ? prev : preferredSymbol));
     }
-  }, [preferredSymbol, symbols]);
+  }, [preferredSymbol, symbolsKey, symbols]);
 
   useEffect(() => {
     if (symbols.length && (!sym || !symbols.includes(sym))) {
       setSym(symbols[0]);
     }
-  }, [symbols, sym]);
+  }, [symbolsKey, symbols, sym]);
 
   useEffect(() => {
     if (!sym) {
@@ -50,7 +51,7 @@ export const LhsHistoryAreaPanel: React.FC<LhsHistoryAreaPanelProps> = ({
       limit: '10',
     });
     if (dataset) params.set('dataset', dataset);
-    if (symbols.length) params.set('symbols', symbols.join(','));
+    if (symbolsKey) params.set('symbols', symbolsKey);
     fetch(`/api/liquidity/lhs-history?${params.toString()}`)
       .then(async (r) => {
         const d = await r.json();
@@ -69,7 +70,7 @@ export const LhsHistoryAreaPanel: React.FC<LhsHistoryAreaPanelProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [dataset, sym, symbols]);
+  }, [dataset, sym, symbolsKey]);
 
   const areaTraces = useMemo(() => {
     const series: any[] = data?.series || [];

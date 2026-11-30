@@ -99,6 +99,10 @@ const NAV_ANALYSIS: { id: PageId; label: string; icon: React.ReactNode; kbd: str
   { id: 'news', label: 'Tin tức', icon: <Newspaper size={15} />, kbd: '6' },
 ];
 
+const EMPTY_STRINGS: string[] = [];
+const EMPTY_ARR: any[] = [];
+const EMPTY_OBJ: Record<string, any> = {};
+
 const NAV_ADMIN: { id: PageId; label: string; icon: React.ReactNode; kbd: string }[] = [
   { id: 'data-quality', label: 'Dữ liệu & chất lượng', icon: <Database size={15} />, kbd: '7' },
   { id: 'methodology', label: 'Phương pháp & giới hạn', icon: <BookOpen size={15} />, kbd: '8' },
@@ -566,25 +570,91 @@ export function App() {
     return () => window.clearInterval(timer);
   }, [autoRefresh, boot?.settings?.mode, dataset, handleRefresh]);
 
-  const handleDatasetChange = async (newDs: string) => {
-    datasetRef.current = newDs;
-    setDataset(newDs);
-    setDatasetSwitching(true);
-    setSessionData(null);
-    setSymbolSignals([]);
-    await loadBootstrap(newDs);
-  };
+  const handleDatasetChange = useCallback(
+    async (newDs: string) => {
+      datasetRef.current = newDs;
+      setDataset(newDs);
+      setDatasetSwitching(true);
+      setSessionData(null);
+      setSymbolSignals([]);
+      await loadBootstrap(newDs);
+    },
+    [loadBootstrap],
+  );
 
-  const toggleSymbol = (sym: string) => {
+  const toggleSymbol = useCallback((sym: string) => {
     setSignalMode('none');
     setSymbols((prev) =>
       prev.includes(sym) ? prev.filter((x) => x !== sym) : [...prev, sym],
     );
-  };
+  }, []);
 
-  const ensureSymbolActive = (sym: string) => {
+  const ensureSymbolActive = useCallback((sym: string) => {
     setSymbols((prev) => (prev.includes(sym) ? prev : [...prev, sym]));
-  };
+  }, []);
+
+  const handleConsumePreferredTapeSym = useCallback(() => setPreferredTapeSym(null), []);
+  const handleConsumePreferredSym = useCallback(() => setPreferredSym(null), []);
+  const handleConsumePreferredExecTsMs = useCallback(() => setPreferredExecTsMs(null), []);
+  const handleConsumeFocusedAlert = useCallback(() => setFocusedAlert(null), []);
+  const handleSelectSession = useCallback((nextSess: string) => setSession(nextSess), []);
+  const handleSelectDataset = useCallback(
+    (nextDs: string) => {
+      void handleDatasetChange(nextDs);
+    },
+    [handleDatasetChange],
+  );
+  const handleInspectAlert = useCallback(
+    (a: { session_date: string; symbol: string; ts_ms: number; type?: string }) => {
+      setFocusedAlert({
+        session_date: a.session_date,
+        symbol: a.symbol,
+        ts_ms: a.ts_ms,
+        type: a.type,
+      });
+      setPage('alerts');
+    },
+    [],
+  );
+  const handleJumpToPage = useCallback(
+    (targetPage: 'liquidity' | 'execution-cost', sym: string) => {
+      ensureSymbolActive(sym);
+      setPreferredSym(sym);
+      setPage(targetPage);
+    },
+    [ensureSymbolActive],
+  );
+  const bootSessions = useMemo<string[]>(() => boot?.sessions || EMPTY_STRINGS, [boot?.sessions]);
+  const bootSessionCapabilities = useMemo<any[]>(
+    () => boot?.sessionCapabilities || EMPTY_ARR,
+    [boot?.sessionCapabilities],
+  );
+  const handleSimulateAtAlert = useCallback(
+    (sym: string, tsMs: number, sessionDate?: string) => {
+      if (sessionDate && bootSessions.includes(sessionDate)) {
+        setSession(sessionDate);
+      }
+      ensureSymbolActive(sym);
+      setPreferredSym(sym);
+      setPreferredExecTsMs(tsMs);
+      setPage('execution-cost');
+    },
+    [bootSessions, ensureSymbolActive],
+  );
+  const handleSelectNewsTicker = useCallback(
+    (sym: string) => {
+      ensureSymbolActive(sym);
+      setPreferredTapeSym(sym);
+      setPage('overview');
+    },
+    [ensureSymbolActive],
+  );
+  const handleChaosBanner = useCallback(
+    (msg: string | null, severity?: 'warning' | 'info' | 'error') => {
+      setChaosBanner(msg ? { msg, severity: severity || 'warning' } : null);
+    },
+    [],
+  );
 
   const settings = boot?.settings;
   const mode = settings?.mode || 'SYNTHETIC';
@@ -721,6 +791,21 @@ export function App() {
     [sessionData, liveOverlayEnabled, realtime, provider, isLiveOverride, symbols, allSymsList, symbolSignals],
   );
 
+  const effectiveDayAlerts = useMemo<any[]>(
+    () => effectiveSessionData?.dayAlerts || EMPTY_ARR,
+    [effectiveSessionData?.dayAlerts],
+  );
+  const bootQuality = useMemo<any[]>(() => boot?.quality || EMPTY_ARR, [boot?.quality]);
+  const bootQualityMeta = useMemo<any[]>(
+    () => boot?.quality_meta || EMPTY_ARR,
+    [boot?.quality_meta],
+  );
+  const bootFlagDescriptions = useMemo<Record<string, string>>(
+    () => boot?.flag_descriptions || EMPTY_OBJ,
+    [boot?.flag_descriptions],
+  );
+  const bootManifests = useMemo<any[]>(() => boot?.manifests || EMPTY_ARR, [boot?.manifests]);
+
   const lhsSliceKey = useMemo(
     () => `${dataset}:${effectiveProvider}:${[...symbols].sort().join(',')}`,
     [dataset, effectiveProvider, symbols],
@@ -733,11 +818,11 @@ export function App() {
     prevLhsSliceKeyRef.current = lhsSliceKey;
     const nowMs = Date.now();
     if (keyChanged) {
-      setLhsNowSamples(
-        latestLhsNow !== null && Number.isFinite(latestLhsNow)
-          ? appendLhsNowSample([], latestLhsNow, nowMs)
-          : [],
-      );
+      if (latestLhsNow !== null && Number.isFinite(latestLhsNow)) {
+        setLhsNowSamples(appendLhsNowSample([], latestLhsNow, nowMs));
+      } else {
+        setLhsNowSamples((prev) => (prev.length === 0 ? prev : EMPTY_ARR));
+      }
       return;
     }
     if (latestLhsNow !== null && Number.isFinite(latestLhsNow)) {
@@ -1526,21 +1611,9 @@ export function App() {
               liveOverlayEnabled={liveOverlayEnabled}
               lhsNowSamples={lhsNowSamples}
               preferredTapeSym={preferredTapeSym}
-              onConsumePreferredTapeSym={() => setPreferredTapeSym(null)}
-              onInspectAlert={(a) => {
-                setFocusedAlert({
-                  session_date: a.session_date,
-                  symbol: a.symbol,
-                  ts_ms: a.ts_ms,
-                  type: a.type,
-                });
-                setPage('alerts');
-              }}
-              onJumpToPage={(targetPage, sym) => {
-                ensureSymbolActive(sym);
-                setPreferredSym(sym);
-                setPage(targetPage);
-              }}
+              onConsumePreferredTapeSym={handleConsumePreferredTapeSym}
+              onInspectAlert={handleInspectAlert}
+              onJumpToPage={handleJumpToPage}
             />
           )}
           {page === 'liquidity' && (
@@ -1555,28 +1628,28 @@ export function App() {
               realtimeSnapshot={realtime as ClientRealtimeState | null}
               liveOverlayEnabled={liveOverlayEnabled}
               preferredSym={preferredSym}
-              onConsumePreferredSym={() => setPreferredSym(null)}
+              onConsumePreferredSym={handleConsumePreferredSym}
             />
           )}
           {page === 'execution-cost' && (
             <ExecutionPage
               dataset={datasetMode}
               session={session}
-              sessions={boot.sessions || []}
-              sessionCapabilities={boot.sessionCapabilities || []}
+              sessions={bootSessions}
+              sessionCapabilities={bootSessionCapabilities}
               sessionReadiness={sessionData?.sessionReadiness || null}
-              onSelectSession={(nextSess) => setSession(nextSess)}
-              onSelectDataset={(nextDs) => void handleDatasetChange(nextDs)}
+              onSelectSession={handleSelectSession}
+              onSelectDataset={handleSelectDataset}
               onEnsureSymbolActive={ensureSymbolActive}
               symbols={symbols}
               settings={settings}
-              sessionAlerts={effectiveSessionData?.dayAlerts || []}
+              sessionAlerts={effectiveDayAlerts}
               realtimeSnapshot={realtime as ClientRealtimeState | null}
               liveOverlayEnabled={liveOverlayEnabled}
               preferredSym={preferredSym}
-              onConsumePreferredSym={() => setPreferredSym(null)}
+              onConsumePreferredSym={handleConsumePreferredSym}
               preferredTsMs={preferredExecTsMs}
-              onConsumePreferredTsMs={() => setPreferredExecTsMs(null)}
+              onConsumePreferredTsMs={handleConsumePreferredExecTsMs}
             />
           )}
           {page === 'alerts' && (
@@ -1589,16 +1662,8 @@ export function App() {
               realtimeSnapshot={realtime as ClientRealtimeState | null}
               liveOverlayEnabled={liveOverlayEnabled}
               focusedAlert={focusedAlert}
-              onConsumeFocusedAlert={() => setFocusedAlert(null)}
-              onSimulateAtAlert={(sym, tsMs, sessionDate) => {
-                if (sessionDate && (boot.sessions || []).includes(sessionDate)) {
-                  setSession(sessionDate);
-                }
-                ensureSymbolActive(sym);
-                setPreferredSym(sym);
-                setPreferredExecTsMs(tsMs);
-                setPage('execution-cost');
-              }}
+              onConsumeFocusedAlert={handleConsumeFocusedAlert}
+              onSimulateAtAlert={handleSimulateAtAlert}
             />
           )}
           {page === 'validation' && (
@@ -1607,11 +1672,7 @@ export function App() {
           {page === 'news' && (
             <NewsPanel
               knownSymbols={allSymsList}
-              onSelectTicker={(sym) => {
-                ensureSymbolActive(sym);
-                setPreferredTapeSym(sym);
-                setPage('overview');
-              }}
+              onSelectTicker={handleSelectNewsTicker}
             />
           )}
           {page === 'data-quality' && (
@@ -1619,20 +1680,18 @@ export function App() {
               dataset={datasetMode}
               activeSession={session}
               allSymbols={allSymsList}
-              quality={boot.quality || []}
-              qualityMeta={boot.quality_meta || []}
-              flagDescriptions={boot.flag_descriptions || {}}
-              manifests={boot.manifests || []}
-              sessions={boot.sessions || []}
+              quality={bootQuality}
+              qualityMeta={bootQualityMeta}
+              flagDescriptions={bootFlagDescriptions}
+              manifests={bootManifests}
+              sessions={bootSessions}
               provider={effectiveProvider}
               providerStatus={providerStatus}
               providerProbe={providerProbe}
               neoProbe={neoProbe}
               probeLoading={probeLoading}
               onRunProviderProbe={handleRunProviderProbe}
-              onChaosBanner={(msg, severity) =>
-                setChaosBanner(msg ? { msg, severity: severity || 'warning' } : null)
-              }
+              onChaosBanner={handleChaosBanner}
             />
           )}
           {page === 'methodology' && <MethodologyPage />}

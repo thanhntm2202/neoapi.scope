@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Download, GitCompareArrows, RefreshCw } from 'lucide-react';
 import { downloadCsv, fmtNum } from '../lib/format';
 
@@ -37,24 +37,29 @@ export const CrossSourceReconciliationPanel: React.FC<CrossSourceReconciliationP
   const [report, setReport] = useState<any>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
+  const sessionsKey = useMemo(() => sessions.join(','), [sessions]);
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
 
   useEffect(() => {
-    if (!sessions.length) {
-      setReconSession('');
+    const curSessions = sessionsRef.current;
+    if (!curSessions.length) {
+      setReconSession((prev) => (prev === '' ? prev : ''));
       return;
     }
-    if (!reconSession || !sessions.includes(reconSession)) {
-      setReconSession(
-        (activeSession && sessions.includes(activeSession) ? activeSession : '') ||
-          sessions[sessions.length - 1],
-      );
+    if (!reconSession || !curSessions.includes(reconSession)) {
+      const next =
+        (activeSession && curSessions.includes(activeSession) ? activeSession : '') ||
+        curSessions[curSessions.length - 1];
+      setReconSession((prev) => (prev === next ? prev : next));
     }
-  }, [sessions, activeSession, reconSession]);
+  }, [sessionsKey, activeSession, reconSession]);
 
   const loadReconciliation = useCallback(
     async (forceRest = false) => {
-      if (!sessions.length) return;
-      if (reconSession && !sessions.includes(reconSession)) return;
+      const curSessions = sessionsRef.current;
+      if (!curSessions.length) return;
+      if (reconSession && !curSessions.includes(reconSession)) return;
       setLoading(true);
       setError('');
       try {
@@ -73,7 +78,7 @@ export const CrossSourceReconciliationPanel: React.FC<CrossSourceReconciliationP
         setLoading(false);
       }
     },
-    [dataset, reconSession, market, sessions],
+    [dataset, reconSession, market, sessionsKey],
   );
 
   useEffect(() => {

@@ -38,6 +38,10 @@ import {
 import { buildIntradayHeatmapMatrix, HeatmapMetric, SortDir, sortWatchlist, WatchlistSortKey } from '../lib/tradingview';
 import { classifySpreadCostTier, computeThreeLevelSpreads } from '../lib/spreadLevels';
 import { roomRiskBand, RoomRiskBand } from '../lib/foreignFlow';
+import {
+  mergePortfolioWeights,
+  resolveSecondaryComparisonSymbol,
+} from '../lib/effectStateGuards';
 import type { ClientRealtimeState } from '../hooks/useRealtimeStream';
 
 interface LiquidityPageProps {
@@ -159,6 +163,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
       .sort((a: any, b: any) => b.lhs - a.lhs);
   }, [validBars, selectedTime]);
 
+  const symbolsKey = useMemo(() => symbols.join(','), [symbols]);
   const symOptions: string[] = useMemo(() => atT.map((r: any) => String(r.symbol)), [atT]);
   const [selectedSym, setSelectedSym] = useState<string>('');
   const [radarSym, setRadarSym] = useState<string>('');
@@ -169,24 +174,27 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
   const [foreignHistoryErr, setForeignHistoryErr] = useState<string>('');
   const [foreignTapeRows, setForeignTapeRows] = useState<any[]>([]);
   const [foreignTapeLoading, setForeignTapeLoading] = useState<boolean>(false);
+  const consumePreferredSymRef = useRef(onConsumePreferredSym);
+  consumePreferredSymRef.current = onConsumePreferredSym;
 
   useEffect(() => {
     if (preferredSym && symOptions.includes(preferredSym)) {
-      setSelectedSym(preferredSym);
-      setRadarSym(preferredSym);
-      setSymA(preferredSym);
-      onConsumePreferredSym?.();
+      setSelectedSym((prev) => (prev === preferredSym ? prev : preferredSym));
+      setRadarSym((prev) => (prev === preferredSym ? prev : preferredSym));
+      setSymA((prev) => (prev === preferredSym ? prev : preferredSym));
+      consumePreferredSymRef.current?.();
     }
-  }, [preferredSym, symOptions, onConsumePreferredSym]);
+  }, [preferredSym, symOptions]);
 
   useEffect(() => {
-    if (symOptions.length) {
-      if (!selectedSym || !symOptions.includes(selectedSym)) setSelectedSym(symOptions[0]);
-      if (!radarSym || !symOptions.includes(radarSym)) setRadarSym(symOptions[0]);
-      if (!symA || !symOptions.includes(symA)) setSymA(symOptions[0]);
-      if (!symB || !symOptions.includes(symB) || symB === symA) {
-        setSymB(symOptions.find((x: string) => x !== (symA || symOptions[0])) || symOptions[0]);
-      }
+    if (!symOptions.length) return;
+    if (!selectedSym || !symOptions.includes(selectedSym)) setSelectedSym(symOptions[0]);
+    if (!radarSym || !symOptions.includes(radarSym)) setRadarSym(symOptions[0]);
+    const nextA = symA && symOptions.includes(symA) ? symA : symOptions[0];
+    if (nextA !== symA) setSymA(nextA);
+    const nextB = resolveSecondaryComparisonSymbol(symOptions, nextA, symB);
+    if (nextB && nextB !== symB) {
+      setSymB(nextB);
     }
   }, [symOptions, selectedSym, radarSym, symA, symB]);
 
@@ -198,7 +206,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
     setForeignHistoryErr('');
     const p = new URLSearchParams({ symbol: activeSym, limit: '10' });
     if (dataset) p.set('dataset', dataset);
-    if (symbols.length) p.set('symbols', symbols.join(','));
+    if (symbolsKey) p.set('symbols', symbolsKey);
     fetch(`/api/foreign/history?${p.toString()}`, { signal: ctrl.signal })
       .then(async (r) => {
         const d = await r.json();
@@ -215,7 +223,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
         if (!ctrl.signal.aborted) setForeignHistoryLoading(false);
       });
     return () => ctrl.abort();
-  }, [dataset, radarSym, selectedSym, symbols.join(',')]);
+  }, [dataset, radarSym, selectedSym, symbolsKey]);
 
   useEffect(() => {
     const activeSym = radarSym || selectedSym || symbols[0] || '';
@@ -238,7 +246,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
         if (!ctrl.signal.aborted) setForeignTapeLoading(false);
       });
     return () => ctrl.abort();
-  }, [dataset, session, radarSym, selectedSym, symbols.join(',')]);
+  }, [dataset, session, radarSym, selectedSym, symbolsKey]);
 
   const pickedRow = useMemo(() => {
     return atT.find((r: any) => r.symbol === selectedSym) || atT[0];
@@ -584,12 +592,12 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
   const [uShapeMetric, setUShapeMetric] = useState<'spread' | 'depth' | 'volume'>('spread');
 
   useEffect(() => {
-    if (!symbols.length) return;
+    if (!symbolsKey) return;
     let cancelled = false;
     setProfileLoading(true);
     const params = new URLSearchParams();
     if (dataset) params.set('dataset', dataset);
-    params.set('symbols', symbols.join(','));
+    params.set('symbols', symbolsKey);
     fetch(`/api/liquidity/profile?${params.toString()}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
@@ -602,7 +610,7 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [dataset, symbols]);
+  }, [dataset, symbolsKey]);
 
   const uShapeChartData = useMemo(() => {
     const pts: any[] = profileData?.uShape || [];
@@ -719,15 +727,8 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
 
   useEffect(() => {
     if (!symbols.length) return;
-    setPortWeights((prev) => {
-      const next: Record<string, number> = {};
-      const defaultW = Math.round((100 / symbols.length) * 10) / 10;
-      for (const s of symbols) {
-        next[s] = prev[s] !== undefined ? prev[s] : defaultW;
-      }
-      return next;
-    });
-  }, [symbols]);
+    setPortWeights((prev) => mergePortfolioWeights(prev, symbols));
+  }, [symbolsKey, symbols]);
 
   const applyPortPreset = (kind: 'equal' | 'large_heavy' | 'thin_heavy') => {
     const largeSet = new Set<string>(settings?.watchlist?.large || []);
@@ -770,20 +771,35 @@ export const LiquidityPage: React.FC<LiquidityPageProps> = ({
     }
   }, [dataset, session, symbols, portTotalVnd, portSide, portWeights]);
 
-  const portContextKey = `${dataset}|${session}|${symbols.join(',')}`;
+  const portContextKey = `${dataset}|${session}|${symbolsKey}`;
   const lastPortContextRef = useRef<string>('');
+  const lastAutoStressKeyRef = useRef<string>('');
   useEffect(() => {
     if (lastPortContextRef.current && lastPortContextRef.current !== portContextKey) {
       setPortStress(null);
+      lastAutoStressKeyRef.current = '';
     }
     lastPortContextRef.current = portContextKey;
   }, [portContextKey]);
 
+  const portWeightsKey = useMemo(
+    () => symbols.map((s) => `${s}:${portWeights[s] ?? ''}`).join(','),
+    [symbols, portWeights],
+  );
+  const autoStressKey = `${portContextKey}|${portTotalVnd}|${portSide}|${portWeightsKey}`;
+
   useEffect(() => {
-    if (symbols.length && session && Object.keys(portWeights).length > 0 && !portStress) {
-      runPortfolioStress();
+    if (
+      symbols.length &&
+      session &&
+      Object.keys(portWeights).length > 0 &&
+      !portStress &&
+      lastAutoStressKeyRef.current !== autoStressKey
+    ) {
+      lastAutoStressKeyRef.current = autoStressKey;
+      void runPortfolioStress();
     }
-  }, [symbols.length, session, portWeights, portStress, runPortfolioStress]);
+  }, [symbols.length, session, portWeights, portStress, autoStressKey, runPortfolioStress]);
 
   if (!dayBars.length) {
     return (

@@ -32,6 +32,14 @@ export const PlotlyChart: React.FC<PlotlyChartProps> = ({
   const elRef = useRef<HTMLDivElement | null>(null);
   const isMountedRef = useRef(true);
   const renderPromiseRef = useRef<Promise<any> | null>(null);
+  const lastRenderSigRef = useRef<{
+    dataJson: string;
+    layoutJson: string;
+    height: number;
+    title: string | null;
+    crosshair: boolean;
+  } | null>(null);
+  const lastPlotTimeRef = useRef<number>(0);
   const onHoverRef = useRef(onHoverX);
   onHoverRef.current = onHoverX;
   const onClickRef = useRef(onClickPoint);
@@ -40,6 +48,27 @@ export const PlotlyChart: React.FC<PlotlyChartProps> = ({
   useEffect(() => {
     const el = elRef.current;
     if (!el) return;
+    let dataJson = '';
+    let layoutJson = '';
+    try {
+      dataJson = JSON.stringify(data);
+      layoutJson = JSON.stringify(layout);
+    } catch {
+      dataJson = String(Math.random());
+      layoutJson = String(Math.random());
+    }
+    const prevSig = lastRenderSigRef.current;
+    if (
+      prevSig &&
+      prevSig.dataJson === dataJson &&
+      prevSig.layoutJson === layoutJson &&
+      prevSig.height === height &&
+      prevSig.title === title &&
+      prevSig.crosshair === crosshair
+    ) {
+      return;
+    }
+    lastRenderSigRef.current = { dataJson, layoutJson, height, title, crosshair };
     let cancelled = false;
 
     const spikeOpts = crosshair
@@ -167,49 +196,84 @@ export const PlotlyChart: React.FC<PlotlyChartProps> = ({
       });
     };
 
-    try {
-      const plotPromise = Promise.resolve(
-        Plotly.react(el, data, mergedLayout, {
-          responsive: true,
-          displayModeBar: 'hover',
-          displaylogo: false,
-          modeBarButtonsToRemove: ['lasso2d', 'select2d'],
-        })
-      ).then(() => {
-        if (!cancelled && isMountedRef.current && el.isConnected && typeof plotlyEl.on === 'function') {
-          if (typeof plotlyEl.removeListener === 'function') {
-            plotlyEl.removeListener('plotly_hover', handleHover);
-            plotlyEl.removeListener('plotly_unhover', handleUnhover);
-            plotlyEl.removeListener('plotly_click', handleClick);
-          }
-          plotlyEl.on('plotly_hover', handleHover);
-          plotlyEl.on('plotly_unhover', handleUnhover);
-          plotlyEl.on('plotly_click', handleClick);
-        }
-      }).catch(() => {
-        // Ignore transient Plotly abort during rapid unmount
+    const runPlot = () => {
+      if (cancelled || !isMountedRef.current || !el.isConnected) return;
+      lastPlotTimeRef.current = performance.now();
+      try {
+        const plotPromise = Promise.resolve(
+          Plotly.react(el, data, mergedLayout, {
+            responsive: true,
+            displayModeBar: 'hover',
+            displaylogo: false,
+            modeBarButtonsToRemove: ['lasso2d', 'select2d'],
+          }),
+        )
+          .then(() => {
+            if (!cancelled && isMountedRef.current && el.isConnected && typeof plotlyEl.on === 'function') {
+              if (typeof plotlyEl.removeListener === 'function') {
+                plotlyEl.removeListener('plotly_hover', handleHover);
+                plotlyEl.removeListener('plotly_unhover', handleUnhover);
+                plotlyEl.removeListener('plotly_click', handleClick);
+              }
+              plotlyEl.on('plotly_hover', handleHover);
+              plotlyEl.on('plotly_unhover', handleUnhover);
+              plotlyEl.on('plotly_click', handleClick);
+            }
+          })
+          .catch(() => {
+            // Ignore transient Plotly abort during rapid unmount
+          });
+        renderPromiseRef.current = plotPromise;
+      } catch {
+        // Ignore synchronous Plotly guard error during unmount
+      }
+    };
+
+    let rafId: number | null = null;
+    let throttleTimer: number | null = null;
+    const elapsed = performance.now() - lastPlotTimeRef.current;
+    const minIntervalMs = 2500;
+    if (lastPlotTimeRef.current === 0 || elapsed >= minIntervalMs) {
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        runPlot();
       });
-      renderPromiseRef.current = plotPromise;
-    } catch {
-      // Ignore synchronous Plotly guard error during unmount
+    } else {
+      throttleTimer = window.setTimeout(() => {
+        throttleTimer = null;
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          runPlot();
+        });
+      }, Math.max(80, minIntervalMs - elapsed));
     }
 
+    let lastWidth = el.clientWidth;
+    let resizeTimer: number | null = null;
     const safeResize = () => {
       if (
-        !cancelled &&
-        isMountedRef.current &&
-        el &&
-        el.isConnected &&
-        el.offsetParent !== null &&
-        el.clientWidth > 0 &&
-        el.clientHeight > 0
+        cancelled ||
+        !isMountedRef.current ||
+        !el ||
+        !el.isConnected ||
+        el.offsetParent === null ||
+        el.clientWidth <= 0 ||
+        el.clientHeight <= 0
       ) {
+        return;
+      }
+      if (el.clientWidth === lastWidth) return;
+      lastWidth = el.clientWidth;
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => {
+        resizeTimer = null;
+        if (cancelled || !isMountedRef.current || !el.isConnected) return;
         try {
           Promise.resolve(Plotly.Plots.resize(el)).catch(() => {});
         } catch {
           // Ignore resize during teardown
         }
-      }
+      }, 150);
     };
 
     const ro = new ResizeObserver(safeResize);
@@ -218,6 +282,18 @@ export const PlotlyChart: React.FC<PlotlyChartProps> = ({
 
     return () => {
       cancelled = true;
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      if (throttleTimer !== null) {
+        window.clearTimeout(throttleTimer);
+        throttleTimer = null;
+      }
+      if (resizeTimer !== null) {
+        window.clearTimeout(resizeTimer);
+        resizeTimer = null;
+      }
       ro.disconnect();
       window.removeEventListener('resize', safeResize);
       if (typeof plotlyEl.removeListener === 'function') {
@@ -233,6 +309,7 @@ export const PlotlyChart: React.FC<PlotlyChartProps> = ({
     const el = elRef.current;
     return () => {
       isMountedRef.current = false;
+      lastRenderSigRef.current = null;
       const pending = renderPromiseRef.current;
       const purgeSafely = () => {
         if (!el || isMountedRef.current) return;
