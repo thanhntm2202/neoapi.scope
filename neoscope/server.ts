@@ -161,7 +161,7 @@ async function createServer() {
   app.use(express.json({ limit: '2mb' }));
 
   const realtimeEngine = new RealtimeSurveillanceEngine(undefined, { persistArchive: true });
-  await realtimeEngine.start();
+  const realtimeStartPromise = realtimeEngine.start();
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true, service: 'neoscope', realtimeRunning: realtimeEngine.getSnapshot().running });
@@ -2716,12 +2716,16 @@ async function createServer() {
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false },
-      appType: 'spa',
-    });
+    const [, vite] = await Promise.all([
+      realtimeStartPromise,
+      createViteServer({
+        server: { middlewareMode: true, hmr: false },
+        appType: 'spa',
+      }),
+    ]);
     app.use(vite.middlewares);
   } else {
+    await realtimeStartPromise;
     const distDir = path.join(REPO_ROOT, 'dist');
     app.use(express.static(distDir));
     app.use((req, res, next) => {
