@@ -87,6 +87,52 @@ function vnNowString(nowMs = Date.now()): string {
   return new Date(nowMs + 7 * 3600 * 1000).toISOString().replace('T', ' ').slice(0, 19) + ' (UTC+7)';
 }
 
+function ssiResponseRows(payload: any, endpoint: string): any[] {
+  if (Array.isArray(payload)) {
+    return payload;
+  }
+  if (!payload || typeof payload !== 'object') {
+    throw new Error(`SSI ${endpoint} response không phải JSON hợp lệ.`);
+  }
+  const statusVal = String(payload.status ?? payload.code ?? '').trim().toLowerCase();
+  const isExplicitError = statusVal !== '' && !['success', '200', '0', 'ok', 'true'].includes(statusVal);
+  if (isExplicitError) {
+    const errMsg = String(payload.message || payload.error || payload.msg || `status=${payload.status ?? payload.code}`);
+    throw new Error(`SSI ${endpoint} trả lỗi (${errMsg}).`);
+  }
+  if (payload.data === null) {
+    return [];
+  }
+  const rows = Array.isArray(payload.data)
+    ? payload.data
+    : payload.data?.items || payload.data?.rows || payload.data?.content || payload.items;
+  if (!Array.isArray(rows)) {
+    throw new Error(`SSI ${endpoint} response không chứa danh sách dữ liệu.`);
+  }
+  return rows;
+}
+
+function mapSsiOhlcRows(items: any[]): SsiRestContextResult['ohlcRows'] {
+  const rows: SsiRestContextResult['ohlcRows'] = [];
+  for (const it of items) {
+    if (!it || typeof it !== 'object') continue;
+    const rawOpen = it.open ?? it.Open ?? it.openPrice ?? it.OpenPrice;
+    const rawHigh = it.high ?? it.High ?? it.highPrice ?? it.HighPrice;
+    const rawLow = it.low ?? it.Low ?? it.lowPrice ?? it.LowPrice;
+    const rawClose = it.close ?? it.Close ?? it.closePrice ?? it.ClosePrice;
+    const rawVol = it.volume ?? it.Volume;
+    rows.push({
+      tradingDate: String(it.tradingDate || it.TradingDate || it.trading_date || it.Date || it.date || ''),
+      open: rawOpen !== null && rawOpen !== undefined && Number.isFinite(Number(rawOpen)) ? Number(rawOpen) : null,
+      high: rawHigh !== null && rawHigh !== undefined && Number.isFinite(Number(rawHigh)) ? Number(rawHigh) : null,
+      low: rawLow !== null && rawLow !== undefined && Number.isFinite(Number(rawLow)) ? Number(rawLow) : null,
+      close: rawClose !== null && rawClose !== undefined && Number.isFinite(Number(rawClose)) ? Number(rawClose) : null,
+      volume: rawVol !== null && rawVol !== undefined && Number.isFinite(Number(rawVol)) ? Number(rawVol) : null,
+    });
+  }
+  return rows;
+}
+
 export async function testNeoApiConnection(
   settings: NeoScopeSettings,
   fetchImpl: typeof fetch = fetch,
@@ -337,75 +383,56 @@ export async function fetchSsiRestContext(
     const headers = { Authorization: `Bearer ${String(token)}`, Accept: 'application/json' };
     let ssiListedMatched: boolean | null = null;
     let catalogCount: number | null = null;
-    if (sharedRestLimiter.tryConsume(1)) {
-      const secUrl = isV2
-        ? `${effBaseUrl}/${secPath}?pageIndex=1&pageSize=1000&market=${encodeURIComponent(market)}`
-        : `${effBaseUrl}/${secPath}?board=${encodeURIComponent(market)}`;
-      const secRes = await fetchImpl(secUrl, { headers, signal: controller.signal });
-      if (secRes.ok) {
-        const secJson = (await secRes.json()) as any;
-        const items = Array.isArray(secJson)
-          ? secJson
-          : Array.isArray(secJson?.data)
-            ? secJson.data
-            : secJson?.data?.items || secJson?.data?.rows || [];
-        if (Array.isArray(items)) {
-          catalogCount = items.length;
-          ssiListedMatched = items.some(
-            (it: any) => String(it?.Symbol || it?.symbol || '').toUpperCase() === symbol,
-          );
-        }
-      }
+    if (!sharedRestLimiter.tryConsume(1)) {
+      throw new Error(`SSI REST vượt giới hạn nội bộ ${rateLimitRps} req/s trước khi truy vấn Securities.`);
     }
+    const secUrl = isV2
+      ? `${effBaseUrl}/${secPath}?pageIndex=1&pageSize=1000&market=${encodeURIComponent(market)}`
+      : `${effBaseUrl}/${secPath}?board=${encodeURIComponent(market)}`;
+    const secRes = await fetchImpl(secUrl, { headers, signal: controller.signal });
+    if (!secRes.ok) {
+      throw new Error(`SSI Securities trả HTTP ${secRes.status}.`);
+    }
+    const secItems = ssiResponseRows(await secRes.json(), 'Securities');
+    catalogCount = secItems.length;
+    ssiListedMatched = secItems.some(
+      (it: any) => String(it?.symbol || it?.Symbol || '').toUpperCase() === symbol,
+    );
 
-    const ohlcRows: SsiRestContextResult['ohlcRows'] = [];
-    if (sharedRestLimiter.tryConsume(1)) {
-      const fromSlash = fromDate.replace(/-/g, '/');
-      const toSlash = toDate.replace(/-/g, '/');
-      const q = isV2
-        ? new URLSearchParams({
-            symbol,
-            market,
-            fromDate: formatDdMmYyyy(fromDate),
-            toDate: formatDdMmYyyy(toDate),
-            pageIndex: '1',
-            pageSize: '30',
-            ascending: 'true',
-          })
-        : new URLSearchParams({
-            symbol,
-            from: `${fromSlash} 00:00:00`,
-            to: `${toSlash} 23:59:59`,
-            timeFrame: '1d',
-            pageIndex: '1',
-            pageSize: '30',
-          });
-      const ohlcRes = await fetchImpl(`${effBaseUrl}/${ohlcPath}?${q.toString()}`, {
-        headers,
-        signal: controller.signal,
-      });
-      if (ohlcRes.ok) {
-        const ohlcJson = (await ohlcRes.json()) as any;
-        const items = Array.isArray(ohlcJson)
-          ? ohlcJson
-          : Array.isArray(ohlcJson?.data)
-            ? ohlcJson.data
-            : ohlcJson?.data?.items || ohlcJson?.data?.rows || [];
-        if (Array.isArray(items)) {
-          const slice = isV2 ? items.slice(-10) : [...items].slice(0, 10).reverse();
-          for (const it of slice) {
-            ohlcRows.push({
-              tradingDate: String(it.TradingDate || it.tradingDate || it.trading_date || it.Date || ''),
-              open: Number.isFinite(Number(it.Open ?? it.open)) ? Number(it.Open ?? it.open) : null,
-              high: Number.isFinite(Number(it.High ?? it.high)) ? Number(it.High ?? it.high) : null,
-              low: Number.isFinite(Number(it.Low ?? it.low)) ? Number(it.Low ?? it.low) : null,
-              close: Number.isFinite(Number(it.Close ?? it.close)) ? Number(it.Close ?? it.close) : null,
-              volume: Number.isFinite(Number(it.Volume ?? it.volume)) ? Number(it.Volume ?? it.volume) : null,
-            });
-          }
-        }
-      }
+    let ohlcRows: SsiRestContextResult['ohlcRows'] = [];
+    if (!sharedRestLimiter.tryConsume(1)) {
+      throw new Error(`SSI REST vượt giới hạn nội bộ ${rateLimitRps} req/s trước khi truy vấn OHLC.`);
     }
+    const fromSlash = fromDate.replace(/-/g, '/');
+    const toSlash = toDate.replace(/-/g, '/');
+    const q = isV2
+      ? new URLSearchParams({
+          symbol,
+          market,
+          fromDate: formatDdMmYyyy(fromDate),
+          toDate: formatDdMmYyyy(toDate),
+          pageIndex: '1',
+          pageSize: '30',
+          ascending: 'true',
+        })
+      : new URLSearchParams({
+          symbol,
+          from: `${fromSlash} 00:00:00`,
+          to: `${toSlash} 23:59:59`,
+          timeFrame: '1d',
+          pageIndex: '1',
+          pageSize: '30',
+        });
+    const ohlcRes = await fetchImpl(`${effBaseUrl}/${ohlcPath}?${q.toString()}`, {
+      headers,
+      signal: controller.signal,
+    });
+    if (!ohlcRes.ok) {
+      throw new Error(`SSI OHLC trả HTTP ${ohlcRes.status}.`);
+    }
+    const items = ssiResponseRows(await ohlcRes.json(), 'OHLC');
+    const slice = isV2 ? items.slice(-10) : [...items].slice(0, 10).reverse();
+    ohlcRows = mapSsiOhlcRows(slice);
 
     if (ohlcRows.length > 0) {
       cachedRestOhlcBySymbol.set(symbol, ohlcRows);
@@ -413,7 +440,7 @@ export async function fetchSsiRestContext(
 
     const latencyMs = Date.now() - t0;
     return {
-      ok: true,
+      ok: ohlcRows.length > 0,
       source: 'LIVE_SSI_REST',
       symbol,
       market,
@@ -427,7 +454,9 @@ export async function fetchSsiRestContext(
         catalogCount,
       },
       ohlcRows,
-      message: `Đã lấy ngữ cảnh REST SSI FastConnect ${authOutcome.apiVersion} cho ${symbol} (${market}) trong ${latencyMs} ms — ${ohlcRows.length} phiên OHLC gần nhất.`,
+      message: ohlcRows.length
+        ? `Đã lấy ngữ cảnh REST SSI FastConnect ${authOutcome.apiVersion} cho ${symbol} (${market}) trong ${latencyMs} ms — ${ohlcRows.length} phiên OHLC gần nhất.`
+        : `SSI REST kết nối và xác thực thành công nhưng không trả OHLC cho ${symbol} trong khoảng ${fromDate}–${toDate}. Kiểm tra ngày truy vấn, quyền Market Data và dữ liệu được SSI cấp.`,
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -526,10 +555,11 @@ export async function fetchSsiDailyOhlcBatch(
     const toSlash = toIso.replace(/-/g, '/');
 
     let fetchedCount = 0;
+    let failedCount = 0;
+    let lastHttpStatus: number | null = null;
     for (const sym of cleanSymbols) {
-      if (!sharedRestLimiter.tryConsume(1)) {
+      while (!sharedRestLimiter.tryConsume(1)) {
         await new Promise((r) => setTimeout(r, Math.ceil(1000 / Math.max(1, rateLimitRps))));
-        sharedRestLimiter.tryConsume(1);
       }
       const q = isV2
         ? new URLSearchParams({
@@ -554,35 +584,25 @@ export async function fetchSsiDailyOhlcBatch(
         headers,
         signal: controller.signal,
       });
-      if (!ohlcRes.ok) continue;
-      const ohlcJson = (await ohlcRes.json()) as any;
-      const items = Array.isArray(ohlcJson)
-        ? ohlcJson
-        : Array.isArray(ohlcJson?.data)
-          ? ohlcJson.data
-          : ohlcJson?.data?.items || ohlcJson?.data?.rows || [];
-      if (Array.isArray(items) && items.length > 0) {
-        const rows: SsiRestContextResult['ohlcRows'] = [];
-        for (const it of items) {
-          rows.push({
-            tradingDate: String(it.TradingDate || it.tradingDate || it.trading_date || it.Date || ''),
-            open: Number.isFinite(Number(it.Open ?? it.open)) ? Number(it.Open ?? it.open) : null,
-            high: Number.isFinite(Number(it.High ?? it.high)) ? Number(it.High ?? it.high) : null,
-            low: Number.isFinite(Number(it.Low ?? it.low)) ? Number(it.Low ?? it.low) : null,
-            close: Number.isFinite(Number(it.Close ?? it.close)) ? Number(it.Close ?? it.close) : null,
-            volume: Number.isFinite(Number(it.Volume ?? it.volume)) ? Number(it.Volume ?? it.volume) : null,
-          });
-        }
+      if (!ohlcRes.ok) {
+        failedCount += 1;
+        lastHttpStatus = ohlcRes.status;
+        continue;
+      }
+      const items = ssiResponseRows(await ohlcRes.json(), `OHLC(${sym})`);
+      if (items.length > 0) {
+        const rows = mapSsiOhlcRows(items);
         ohlcBySymbol[sym] = rows;
         cachedRestOhlcBySymbol.set(sym, rows);
         fetchedCount += 1;
       }
     }
 
+    const failedNote = failedCount > 0 ? ` (${failedCount} mã lỗi HTTP ${lastHttpStatus ?? 'mạng'})` : '';
     return {
-      restSource: 'LIVE_SSI_REST',
+      restSource: fetchedCount > 0 || failedCount === 0 ? 'LIVE_SSI_REST' : 'SAFE_FALLBACK',
       checkedAtVn,
-      message: `Đã đồng bộ DailyOHLC REST SSI (${authOutcome.apiVersion}) cho ${fetchedCount}/${cleanSymbols.length} mã trong ${Date.now() - t0} ms.`,
+      message: `Đã đồng bộ DailyOHLC REST SSI (${authOutcome.apiVersion}) cho ${fetchedCount}/${cleanSymbols.length} mã trong ${Date.now() - t0} ms${failedNote}.`,
       ohlcBySymbol,
     };
   } catch (err) {

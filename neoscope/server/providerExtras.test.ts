@@ -160,3 +160,81 @@ test('buildSystemSelfCheck reports read-only safety and curated ledger status cl
   assert.equal(res.overallOk, true);
   assert.equal(res.passCount, res.totalCount);
 });
+
+test('fetchSsiRestContext surfaces HTTP/API errors, handles data=null cleanly, and maps openPrice/closePrice', async () => {
+  const { fetchSsiDailyOhlcBatch } = await import('./providerExtras.ts');
+  const prevKey = process.env.SSI_API_KEY;
+  const prevSecret = process.env.SSI_API_SECRET;
+  process.env.SSI_API_KEY = 'ckey';
+  process.env.SSI_API_SECRET = 'csec';
+
+  try {
+    const s = loadSettings();
+    await new Promise((r) => setTimeout(r, 650));
+
+    const httpErrRes = await fetchSsiRestContext(
+      s,
+      { symbol: 'FPT', market: 'HOSE', fromDate: '2026-11-01', toDate: '2026-11-16' },
+      async (url) => {
+        const u = String(url);
+        if (u.includes('auth/token')) {
+          return new Response(JSON.stringify({ status: 'Success', data: { accessToken: 'tok' } }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ message: 'Forbidden' }), { status: 403 });
+      },
+    );
+    assert.equal(httpErrRes.ok, false);
+    assert.equal(httpErrRes.source, 'SAFE_FALLBACK');
+    assert.ok(httpErrRes.message.includes('403'));
+
+    await new Promise((r) => setTimeout(r, 650));
+    const nullDataRes = await fetchSsiRestContext(
+      s,
+      { symbol: 'FPT', market: 'HOSE', fromDate: '2026-11-01', toDate: '2026-11-16' },
+      async (url) => {
+        const u = String(url);
+        if (u.includes('auth/token')) {
+          return new Response(JSON.stringify({ status: 'Success', data: { accessToken: 'tok' } }), { status: 200 });
+        }
+        if (u.includes('securitiesByBoard')) {
+          return new Response(JSON.stringify({ status: 'Success', data: [{ symbol: 'FPT', board: 'HOSE' }] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ status: 'Success', data: null }), { status: 200 });
+      },
+    );
+    assert.equal(nullDataRes.ok, false);
+    assert.equal(nullDataRes.source, 'LIVE_SSI_REST');
+    assert.equal(nullDataRes.ohlcRows.length, 0);
+
+    await new Promise((r) => setTimeout(r, 650));
+    const batchRes = await fetchSsiDailyOhlcBatch(
+      s,
+      { symbols: ['FPT', 'SSI'], sessionDate: '2026-11-27', market: 'HOSE' },
+      async (url) => {
+        const u = String(url);
+        if (u.includes('auth/token')) {
+          return new Response(JSON.stringify({ status: 'Success', data: { accessToken: 'tok' } }), { status: 200 });
+        }
+        if (u.includes('symbol=SSI')) {
+          return new Response('rate limited', { status: 429 });
+        }
+        return new Response(
+          JSON.stringify({
+            status: 'Success',
+            data: [{ tradingDate: '27/11/2026', openPrice: 131000, closePrice: 132500, volume: 1500000 }],
+          }),
+          { status: 200 },
+        );
+      },
+    );
+    assert.equal(batchRes.restSource, 'LIVE_SSI_REST');
+    assert.equal(batchRes.ohlcBySymbol.FPT?.[0]?.close, 132500);
+    assert.ok(batchRes.message.includes('1/2'));
+    assert.ok(batchRes.message.includes('429'));
+  } finally {
+    if (prevKey === undefined) delete process.env.SSI_API_KEY;
+    else process.env.SSI_API_KEY = prevKey;
+    if (prevSecret === undefined) delete process.env.SSI_API_SECRET;
+    else process.env.SSI_API_SECRET = prevSecret;
+  }
+});

@@ -5,11 +5,11 @@ hủy lệnh và không khởi tạo Trading client của SSI. Kiểm chứng: t
 `placeOrder|amendOrder|cancelOrder|/order` trong `src/neoscope/ssi_api/`
 (kết quả mong đợi: không khớp).
 
-Hai nhóm API phục vụ trực tiếp bài toán vi cấu trúc:
-  1. Lịch sử OHLC ngày (DailyOHLCHistory) — bối cảnh dài hạn cho LHS/ILLIQ,
+Hai endpoint API phục vụ trực tiếp bài toán vi cấu trúc:
+  1. ``/api/v3/data/ohlc`` với ``timeFrame=1d`` — bối cảnh dài hạn cho LHS/ILLIQ,
      kiểm chứng chéo độ lớn giá và phát hiện cổ phiếu kiểu "penny"/tách lệch
      đơn vị so với luồng tick (giá nghìn đ VND ↔ VND).
-  2. Danh mục chứng khoán (Securities) — hợp lệ hóa watchlist trước khi gọi
+  2. ``/api/v3/data/securitiesByBoard`` — hợp lệ hóa watchlist trước khi gọi
      stream, tránh subscribe mã không tồn tại.
 
 Đường dẫn endpoint là cấu hình (settings.yaml → ssi_api.rest) vì SSI có thể đổi
@@ -22,6 +22,7 @@ from __future__ import annotations
 import threading
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -40,14 +41,51 @@ class SsiRestError(RuntimeError):
 
 
 def _first_key(data: dict[str, Any], *names: str) -> Any:
-    """Tìm trường theo nhiều tên (phân biệt hoa-thường, snake/camel) — parser phòng thủ."""
+    """Tìm trường đầu tiên khác None theo nhiều tên (phân biệt/không phân biệt hoa-thường)."""
     lowered = {k.lower(): v for k, v in data.items()}
     for name in names:
-        if name in data:
+        if name in data and data[name] is not None:
             return data[name]
-        if name.lower() in lowered:
-            return lowered[name.lower()]
+        low = name.lower()
+        if low in lowered and lowered[low] is not None:
+            return lowered[low]
     return None
+
+
+def _extract_items(body: dict[str, Any]) -> list[Any]:
+    """Trích danh sách bản ghi an toàn kể cả khi `data` là null, list hoặc dict."""
+    data = body.get("data")
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        for key in ("items", "rows", "content"):
+            val = data.get(key)
+            if isinstance(val, list):
+                return val
+        return []
+    body_items = body.get("items")
+    return body_items if isinstance(body_items, list) else []
+
+
+def _ssi_timestamp(value: str, *, end_of_day: bool = False) -> str:
+    text = value.strip()
+    if len(text) == 10 and text[4] in "-/" and text[7] in "-/":
+        text = text.replace("-", "/")
+        return f"{text} {'23:59:59' if end_of_day else '00:00:00'}"
+    return text
+
+
+def _normalize_trading_date(value: Any) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    head = text[:10]
+    for date_format in ("%Y-%m-%d", "%Y/%m/%d", "%d/%m/%Y", "%d-%m-%Y"):
+        try:
+            return datetime.strptime(head, date_format).date().isoformat()
+        except ValueError:
+            continue
+    return ""
 
 
 @dataclass
@@ -68,7 +106,7 @@ class SsiTokenManager:
 
     @property
     def auth_path(self) -> str:
-        return str(self.rest.get("auth_path", "api/v3/Market/AccessToken"))
+        return str(self.rest.get("auth_path", "api/v3/auth/token"))
 
     @property
     def token_ttl_margin_s(self) -> float:
@@ -91,8 +129,21 @@ class SsiTokenManager:
         if not token:
             raise SsiRestError(_first_key(body, "code", "status"),
                                str(_first_key(body, "message", "error", "msg") or body))
-        expires_in = _first_key(data, "expiresIn", "expires_in", "expires")
-        ttl = float(expires_in) if isinstance(expires_in, (int, float)) else 300.0
+        expires_at = _first_key(data, "expiresAt", "expires_at")
+        if expires_at is not None:
+            try:
+                expiry = float(expires_at)
+                if expiry > 1e12:
+                    expiry /= 1000.0
+                ttl = max(0.0, expiry - time.time())
+            except (TypeError, ValueError):
+                ttl = 300.0
+        else:
+            expires_in = _first_key(data, "expiresIn", "expires_in", "expires")
+            try:
+                ttl = max(0.0, float(expires_in)) if expires_in is not None else 300.0
+            except (TypeError, ValueError):
+                ttl = 300.0
         return SsiToken(access_token=str(token), expires_at_mono=time.monotonic() + ttl)
 
     def get_token(self) -> str:
@@ -156,6 +207,8 @@ class SsiRestClient:
                 continue
             resp.raise_for_status()
             body = resp.json()
+            if isinstance(body, list):
+                return {"status": "Success", "data": body}
             if not isinstance(body, dict):
                 raise SsiRestError(None, "response không phải JSON object")
             status = str(_first_key(body, "status", "code") or "").lower()
@@ -170,14 +223,17 @@ class SsiRestClient:
     def daily_ohlc(self, symbol: str, market: str, from_date: str, to_date: str,
                    page_index: int = 1, page_size: int | None = None) -> dict[str, Any]:
         """Lịch sử OHLC ngày — đối chiếu mức giá dài hạn, ngưỡng biến động dài hạn."""
+        _ = market  # giữ trong chữ ký để tương thích nơi gọi; v3 /data/ohlc lọc theo symbol
+        size = int(page_size or self.rest.get("ohlc_page_size", 100))
         params: dict[str, Any] = {
-            "symbol": symbol.upper(), "market": market.upper(),
-            "fromDate": from_date, "toDate": to_date, "pageIndex": page_index,
-            "pageSize": int(page_size or self.rest.get("ohlc_page_size", 100)),
-            "ascending": "true",
+            "symbol": symbol.upper(),
+            "from": _ssi_timestamp(from_date),
+            "to": _ssi_timestamp(to_date, end_of_day=True),
+            "timeFrame": "1d",
+            "pageIndex": page_index,
+            "pageSize": size,
         }
-        return self._get(str(self.rest.get("ohlc_path", "api/v3/Market/DailyOHLCHistory")),
-                         params)
+        return self._get(str(self.rest.get("ohlc_path", "api/v3/data/ohlc")), params)
 
     def ohlc_frame(self, symbol: str, market: str, from_date: str, to_date: str) -> "pd.DataFrame":
         """Gom toàn bộ trang OHLC ngày thành DataFrame chuẩn hóa (một cột = một đại lượng).
@@ -190,30 +246,40 @@ class SsiRestClient:
 
         rows: list[dict[str, Any]] = []
         page = 1
-        total_pages = 1
-        while page <= total_pages:
-            body = self.daily_ohlc(symbol, market, from_date, to_date, page_index=page)
+        total_pages: int | None = None
+        page_size = int(self.rest.get("ohlc_page_size", 100))
+        while total_pages is None or page <= total_pages:
+            body = self.daily_ohlc(
+                symbol, market, from_date, to_date, page_index=page, page_size=page_size
+            )
             data = body.get("data")
-            items = data if isinstance(data, list) else (
-                data.get("items") or data.get("rows") or data.get("content") or
-                (body.get("items") if isinstance(body.get("items"), list) else []))
-            if not isinstance(items, list):
-                items = []
-            total_pages = int(_first_key(data if isinstance(data, dict) else body,
-                                         "totalPages", "total_pages", "TotalPage") or 1)
+            items = _extract_items(body)
+            page_count = _first_key(
+                data if isinstance(data, dict) else body,
+                "pagesCount", "pageCount", "totalPages", "total_pages", "TotalPage",
+            )
+            if page_count is not None:
+                try:
+                    total_pages = max(page, int(page_count))
+                except (TypeError, ValueError):
+                    pass
             for item in items:
                 if not isinstance(item, dict):
                     continue
                 rows.append({
                     "symbol": str(_first_key(item, "Symbol", "symbol") or symbol).upper(),
-                    "session_date": str(_first_key(item, "TradingDate", "trading_date", "Date", "date") or "")[:10],
-                    "open": _first_key(item, "Open", "open"),
-                    "high": _first_key(item, "High", "high"),
-                    "low": _first_key(item, "Low", "low"),
-                    "close": _first_key(item, "Close", "close"),
+                    "session_date": _normalize_trading_date(
+                        _first_key(item, "tradingDate", "TradingDate", "trading_date", "Date", "date")
+                    ),
+                    "open": _first_key(item, "open", "Open", "openPrice", "OpenPrice"),
+                    "high": _first_key(item, "high", "High", "highPrice", "HighPrice"),
+                    "low": _first_key(item, "low", "Low", "lowPrice", "LowPrice"),
+                    "close": _first_key(item, "close", "Close", "closePrice", "ClosePrice"),
                     "volume": _first_key(item, "Volume", "volume"),
                     "value": _first_key(item, "Value", "value"),
                 })
+            if not items or (total_pages is None and len(items) < page_size):
+                break
             page += 1
         frame = pd.DataFrame(rows)
         if frame.empty:
@@ -221,49 +287,45 @@ class SsiRestClient:
             return frame
         for col in ("open", "high", "low", "close", "volume", "value"):
             frame[col] = pd.to_numeric(frame[col], errors="coerce")
-        frame = frame.dropna(subset=["close"]).drop_duplicates(
-            subset=["symbol", "session_date"]).sort_values("session_date").reset_index(drop=True)
+        frame = frame.dropna(subset=["close", "session_date"])
+        frame = frame[frame["session_date"].astype(str).str.len() == 10]
         n_bad = int((frame["close"] <= 0).sum())
         if n_bad:
             logger.warning("SSI OHLC {}: {} bản ghi close ≤ 0 bị loại", symbol, n_bad)
             frame = frame[frame["close"] > 0]
-        return frame
+        return frame.drop_duplicates(
+            subset=["symbol", "session_date"], keep="last"
+        ).sort_values("session_date").reset_index(drop=True)
 
     # ----------------------------------------------- endpoint 2: danh mục CK
-    def securities(self, market: str | None = None, page_index: int = 1) -> dict[str, Any]:
+    def securities(self, market: str | None = None) -> dict[str, Any]:
         """Danh mục chứng khoán — hợp lệ hóa watchlist trước khi subscribe stream."""
-        params: dict[str, Any] = {"pageIndex": page_index,
-                                  "pageSize": int(self.rest.get("securities_page_size", 1000))}
+        params: dict[str, Any] = {}
         if market:
-            params["market"] = market.upper()
-        return self._get(str(self.rest.get("securities_path", "api/v3/Market/Securities")),
+            params["board"] = market.upper()
+        return self._get(str(self.rest.get("securities_path", "api/v3/data/securitiesByBoard")),
                          params)
 
     def securities_frame(self, market: str | None = None) -> "pd.DataFrame":
         """Gom danh mục CK thành DataFrame chuẩn hóa: symbol, market, type, lot."""
         import pandas as pd
 
-        rows: list[dict[str, Any]] = []
-        page, total_pages = 1, 1
-        while page <= total_pages:
-            body = self.securities(market, page_index=page)
-            data = body.get("data")
-            items = data if isinstance(data, list) else (
-                data.get("items") or data.get("rows") or data.get("content") or [])
-            if not isinstance(items, list):
-                items = []
-            total_pages = int(_first_key(data if isinstance(data, dict) else body,
-                                         "totalPages", "total_pages", "TotalPage") or 1)
-            for item in items:
-                if isinstance(item, dict):
-                    rows.append({
-                        "symbol": str(_first_key(item, "Symbol", "symbol") or "").upper(),
-                        "market": str(_first_key(item, "Market", "market") or market or ""),
-                        "type": _first_key(item, "StockType", "stock_type", "Type", "type"),
-                        "lot_size": _first_key(item, "LotSize", "lot_size", "LoT", "lot"),
-                    })
-            page += 1
-        frame = pd.DataFrame(rows).drop_duplicates(subset=["symbol"]).reset_index(drop=True)
+        body = self.securities(market)
+        items = _extract_items(body)
+        rows = [
+            {
+                "symbol": str(_first_key(item, "symbol", "Symbol") or "").upper(),
+                "market": str(
+                    _first_key(item, "board", "Board", "boardId", "Market", "market")
+                    or market or ""
+                ),
+                "type": _first_key(item, "stockType", "StockType", "stock_type", "Type", "type"),
+                "lot_size": _first_key(item, "lotSize", "LotSize", "lot_size", "LoT", "lot"),
+            }
+            for item in items if isinstance(item, dict)
+        ]
+        frame = pd.DataFrame(rows, columns=["symbol", "market", "type", "lot_size"])
+        frame = frame[frame["symbol"] != ""].drop_duplicates(subset=["symbol"]).reset_index(drop=True)
         return frame
 
     def validate_watchlist(self, symbols: list[str], market: str | None = None) -> dict[str, Any]:

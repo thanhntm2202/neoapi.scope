@@ -16,8 +16,8 @@ from loguru import logger
 from ..config import Settings
 from ..constants import bucket_of_time
 from ..data.normalize import StockNormalizer, normalize_index_record
-from ..data.store import (list_session_dirs, read_parquet, read_raw,
-                          session_date_of, write_parquet)
+from ..data.store import (list_session_dirs, mode_prefix, read_parquet,
+                          read_raw, session_date_of, write_parquet)
 from ..finance.liquidity import amihud_bps_per_bn
 from ..finance.microstructure import BPS, add_microstructure_cols
 
@@ -50,16 +50,18 @@ def process_session(settings: Settings, session_dir: Path, force: bool = False) 
     # bản ghi trước ĐÓ CỦA CÙNG MÃ trong thứ tự ghi nhận (seq). Theo dõi
     # riêng từng mã — không trộn nhịp của các mã khác nhau.
     last_arr: dict[str, datetime] = {}
+    parsed_recs: list[tuple[datetime, int, dict]] = []
     for rec in recs:  # recs theo thứ tự seq (thứ tự ghi nhận)
         ats = datetime.fromisoformat(rec["arrival_ts"])
-        sym = rec["data"].get("symbol")
+        sym = rec.get("data", {}).get("symbol")
         if sym is not None:
             if sym in last_arr and ats < last_arr[sym]:
                 rec["_out_of_order"] = True
             last_arr[sym] = max(last_arr.get(sym, ats), ats)
-    recs.sort(key=lambda r: (datetime.fromisoformat(r["arrival_ts"]), r["seq"]))
+        parsed_recs.append((ats, int(rec["seq"]), rec))
+    parsed_recs.sort(key=lambda item: (item[0], item[1]))
     rows = []
-    for rec in recs:
+    for _, _, rec in parsed_recs:
         row = norm.normalize(rec)
         if row is not None:
             rows.append(row)
@@ -69,9 +71,12 @@ def process_session(settings: Settings, session_dir: Path, force: bool = False) 
     snaps["session_date"] = date_str
     snaps["group"] = snaps["symbol"].map(settings.group_of)
     snaps = snaps.sort_values(["ts", "seq"]).reset_index(drop=True)
-    explicit_net = snaps["d_f_buy_val"] - snaps["d_f_sell_val"]
+    d_f_buy = pd.to_numeric(snaps["d_f_buy_val"], errors="coerce")
+    d_f_sell = pd.to_numeric(snaps["d_f_sell_val"], errors="coerce")
+    explicit_net = d_f_buy - d_f_sell
     if "d_f_net_val" in snaps.columns:
-        snaps["d_f_net_val"] = explicit_net.combine_first(snaps["d_f_net_val"])
+        existing_net = pd.to_numeric(snaps["d_f_net_val"], errors="coerce")
+        snaps["d_f_net_val"] = explicit_net.where(explicit_net.notna(), existing_net)
     else:
         snaps["d_f_net_val"] = explicit_net
     snaps = add_microstructure_cols(snaps)
@@ -110,6 +115,13 @@ def build_bars(snaps: pd.DataFrame, settings: Settings) -> pd.DataFrame:
     """Bar 1 phút từ snapshot 5s — nền tảng cho ILLIQ, σ, LHS, hiệu chỉnh κ."""
     freq = int(settings.bars.freq_s)
     lo = snaps[snaps["session"].isin(["LO_AM", "LO_PM"])].copy()
+    if lo.empty:
+        return pd.DataFrame(columns=[
+            "symbol", "bar_ts", "mid_open", "mid_close", "mid_high", "mid_low",
+            "spread_bps", "depth_bid_vnd", "depth_ask_vnd", "obi_mean", "obi_last",
+            "d_vol", "d_val", "d_f_buy_val", "d_f_sell_val", "d_f_net_val",
+            "n_snap", "n_flags", "session_date", "group", "ret_bps", "illiq", "bucket",
+        ])
     lo["bar_ts"] = lo["ts"].dt.floor(f"{freq}s")
     g = lo.groupby(["symbol", "bar_ts"], sort=True)
     bars = g.agg(
@@ -147,9 +159,27 @@ def build_bars(snaps: pd.DataFrame, settings: Settings) -> pd.DataFrame:
     return bars
 
 
+def _pending_raw_captures(settings: Settings) -> list[str]:
+    raw_dir = settings.data_path("raw")
+    if not raw_dir.exists():
+        return []
+    prefixes = (f"{mode_prefix(settings.dataset_mode)}_", f"{settings.dataset_mode}_")
+    return sorted(
+        p.name for p in raw_dir.iterdir()
+        if p.is_dir() and p.name.startswith(prefixes) and not (p / "manifest.json").exists()
+    )
+
+
 def process_all(settings: Settings, force: bool = False) -> list[Path]:
     dirs = list_session_dirs(settings.data_path(), mode=settings.dataset_mode)
     if not dirs:
+        pending = _pending_raw_captures(settings)
+        if pending:
+            raise RuntimeError(
+                f"Không có phiên RAW hoàn tất ở chế độ {settings.mode} / nguồn {settings.provider}. "
+                f"Capture chưa hoàn tất (thiếu manifest): {', '.join(pending)}. "
+                "Dừng recorder bằng Ctrl+C và đợi nó kết thúc, rồi chạy lại."
+            )
         raise RuntimeError(
             f"Không có phiên RAW nào ở chế độ {settings.mode} / nguồn {settings.provider}. "
             "Chạy `neoscope synth` (mô phỏng) hoặc `neoscope record` (LIVE) trước."
@@ -165,13 +195,7 @@ def process_all(settings: Settings, force: bool = False) -> list[Path]:
 
     if not processed:
         skipped = ", ".join(p.name for p in empty_sessions)
-        raw_dir = settings.data_path("raw")
-        pending = sorted(
-            p.name for p in raw_dir.iterdir()
-            if p.is_dir()
-            and p.name.startswith(f"{settings.dataset_mode}_")
-            and not (p / "manifest.json").exists()
-        ) if raw_dir.exists() else []
+        pending = _pending_raw_captures(settings)
         pending_hint = (
             f" Capture chưa hoàn tất (thiếu manifest): {', '.join(pending)}. "
             "Dừng recorder bằng Ctrl+C và đợi nó kết thúc, rồi chạy lại."
@@ -193,4 +217,13 @@ def load_curated(settings: Settings) -> dict[str, pd.DataFrame]:
             p = d / f"{key}.parquet"
             if p.exists():
                 frames[key].append(read_parquet(p))
-    return {k: (pd.concat(v, ignore_index=True) if v else pd.DataFrame()) for k, v in frames.items()}
+    out: dict[str, pd.DataFrame] = {}
+    for key, list_df in frames.items():
+        non_empty = [df for df in list_df if not df.empty]
+        if non_empty:
+            out[key] = pd.concat(non_empty, ignore_index=True)
+        elif list_df:
+            out[key] = list_df[0].iloc[0:0].copy()
+        else:
+            out[key] = pd.DataFrame()
+    return out
